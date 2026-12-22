@@ -1,0 +1,107 @@
+package de.schliweb.carrier.desktop;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
+
+import de.schliweb.carrier.core.Account;
+import de.schliweb.carrier.core.Block;
+import de.schliweb.carrier.core.Collector;
+import de.schliweb.carrier.core.Letter;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.UUID;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+public class DeskTest {
+    @Rule public final TemporaryFolder temporary = new TemporaryFolder();
+
+    private static final Desk.Listener NOBODY = new Desk.Listener() {
+        @Override
+        public void changed(String account) {}
+
+        @Override
+        public void state(String account, Collector.State state) {}
+    };
+
+    /** A keychain that is locked is not an empty one: a new key would make all letters unreadable. */
+    @Test
+    public void aRefusingKeychainCostsNothing() throws Exception {
+        Path folder = temporary.getRoot().toPath();
+        Secrets.Memory secrets = new Secrets.Memory();
+        Account account = new Account(Desk.newId(), "a", "localhost", 1, "u", "");
+        try (Desk desk = new Desk(folder, secrets, NOBODY)) {
+            desk.put(account, "p");
+        }
+        String key = secrets.get("key");
+        Path letters = folder.resolve("accounts").resolve(account.id()).resolve("letters-0.bin");
+        byte[] before = java.nio.file.Files.readAllBytes(letters);
+        Secrets locked = new Secrets() {
+            @Override
+            public String get(String id) throws IOException {
+                throw new IOException("locked");
+            }
+
+            @Override
+            public void put(String id, String password) {
+                throw new AssertionError("nothing may be replaced");
+            }
+
+            @Override
+            public void remove(String id) {
+                throw new AssertionError("nothing may be removed");
+            }
+
+            @Override
+            public boolean lasting() {
+                return true;
+            }
+        };
+        assertThrows(IOException.class, () -> new Desk(folder, locked, NOBODY));
+        assertArrayEquals(before, java.nio.file.Files.readAllBytes(letters));
+        assertEquals(key, secrets.get("key"));
+        try (Desk desk = new Desk(folder, secrets, NOBODY)) {
+            assertEquals(List.of(account), desk.collectors().stream().map(Collector::account).toList());
+            assertThrows("only one at a time", Desk.AlreadyRunning.class, () -> new Desk(folder, secrets, NOBODY));
+        }
+    }
+
+    /** Where the process cannot be shut in. */
+    @Test
+    public void onlyTextIsLeftWithoutASandbox() {
+        Letter letter = Letter.open(("Content-Type: text/html\r\n\r\n<p>eins <a href='https://a.example'>zwei</a></p><img src='cid:x'>"
+                + "<table><tr><td>a<td>b</table>").getBytes(java.nio.charset.StandardCharsets.US_ASCII)).letter();
+        Letter plain = Workshop.plain(letter);
+        assertEquals(1, plain.blocks().size());
+        assertEquals(Block.Kind.TEXT, plain.blocks().get(0).kind());
+        assertTrue(plain.blocks().get(0).runs().stream().allMatch(run -> run.link().isEmpty()));
+        assertTrue(plain.blocks().get(0).text().contains("eins zwei"));
+    }
+
+    /**
+     * The system's own store, for real. It writes into the user's keychain, under a name of its own, and takes
+     * out again what it put in: only with {@code -Psecrets}.
+     */
+    @Test
+    public void passwordsAreKeptChangedAndRemoved() throws Exception {
+        assumeTrue(System.getProperty("secrets") != null && System.getProperty("os.name").startsWith("Mac"));
+        Secrets s = new Secrets.Keychain("Carrier-Test");
+        String id = "test-" + UUID.randomUUID();
+        try {
+            assertNull(s.get(id));
+            s.put(id, "erstes");
+            s.put(id, " Pässwört mit € und 🔑 ");
+            assertEquals(" Pässwört mit € und 🔑 ", s.get(id));
+        } finally {
+            s.remove(id);
+        }
+        assertNull(s.get(id));
+        assertTrue(s.lasting());
+    }
+}

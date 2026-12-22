@@ -1,0 +1,47 @@
+.root { -fx-font-size: 13px; -paper: white; -ink: #1d1d1f; -soft: #6b6f76; -mark: #2f6fab; -line: #d9dce1;
+    -bar: #fff3d6; -bad: #b3261e; -hit: #b45309; -fx-accent: #2f6fab; -fx-focus-color: #2f6fab; }
+.dark { -fx-base: #2b2d31; -fx-background: #232529; -fx-control-inner-background: #1e2023; -paper: #1e2023; -ink: #e8e8ea;
+    -soft: #a0a5ad; -mark: #7db4e6; -line: #3c3f45; -bar: #4a3d1d; -bad: #ff9a8f; -hit: #ffb84d; }
+.quiet { -fx-text-fill: -soft; }
+.strong, .from { -fx-font-weight: bold; }
+.warning { -fx-text-fill: -bad; -fx-font-weight: bold; }
+.mono { -fx-font-family: monospace; }
+.host { -fx-font-size: 17px; -fx-font-weight: bold; }
+.bar { -fx-background-color: -bar; -fx-padding: 7 12 7 12; }
+.paper { -fx-background-color: -paper; }
+.paper .label { -fx-text-fill: -ink; }
+.paper .quiet { -fx-text-fill: -soft; }
+.head { -fx-border-color: transparent transparent -line transparent; }
+.subject { -fx-font-size: 18px; -fx-font-weight: bold; }
+.note { -fx-background-color: derive(-paper, -4%); -fx-background-radius: 4; -fx-padding: 5 9 5 9; }
+.dark .note { -fx-background-color: derive(-paper, 25%); }
+.paper .note.bad { -fx-text-fill: -bad; }
+.paper .scroll-pane, .paper .scroll-pane > .viewport, .paper .scroll-pane > .viewport > * { -fx-background-color: -paper; }
+.paper .scroll-pane { -fx-background-insets: 0; -fx-padding: 0; }
+.paper .text-area, .paper .text-area .content { -fx-background-color: -paper; -fx-background-insets: 0; -fx-background-radius: 0; }
+.run { -fx-fill: -ink; -fx-font-size: 14px; }
+.run.bold { -fx-font-weight: bold; }
+.run.italic { -fx-font-style: italic; }
+.run.mono, .pre .run { -fx-font-family: monospace; -fx-font-size: 13px; }
+.heading .run { -fx-font-weight: bold; -fx-font-size: 16px; }
+.run.link { -fx-fill: -mark; -fx-cursor: hand; }
+.run.hit { -fx-fill: -hit; -fx-font-weight: bold; }
+.quote { -fx-border-color: transparent transparent transparent -mark; -fx-border-width: 0 0 0 2; -fx-padding: 0 0 0 10; }
+.table { -fx-border-color: -line transparent transparent -line; }
+.cell { -fx-border-color: transparent -line -line transparent; -fx-padding: 4 8 4 8; }
+.table .cell { -fx-background-color: transparent; }
+.item { -fx-padding: 6 10 6 10; }
+.item .new .label { -fx-font-weight: bold; }
+.item .new .quiet { -fx-font-weight: normal; }
+.item:filled:selected .label, .tree-cell:filled:selected .label { -fx-text-fill: white; }
+.list-view:focused .item:filled:selected, .item:filled:selected { -fx-background-color: -fx-accent; }
+.tree-cell:filled:selected { -fx-background-color: -fx-accent; }
+.unread { -fx-text-fill: -mark; -fx-font-weight: bold; -fx-font-size: 12px; }
+.split-pane { -fx-padding: 0; -fx-background-insets: 0; }
+.list-view, .tree-view { -fx-background-insets: 0; -fx-padding: 0; }
+.list-cell:empty, .tree-cell:empty { -fx-background-color: transparent; -fx-border-width: 0; }
+.item:filled:odd { -fx-background-color: -fx-control-inner-background; }
+.item:filled { -fx-border-color: transparent transparent -line transparent; -fx-background-insets: 0; }
+.item:filled:odd:selected { -fx-background-color: -fx-accent; }
+.tree-cell { -fx-border-width: 0; -fx-background-insets: 0; }
+.text-input { -fx-prompt-text-fill: -soft; }

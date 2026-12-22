@@ -1,0 +1,647 @@
+package de.schliweb.carrier.core;
+
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import javax.net.ssl.SSLSocket;
+
+/**
+ * Talks to an IMAP server (RFC 9051 and 3501), and only reads there: folders are opened with EXAMINE and
+ * letters fetched with BODY.PEEK, so that not even the mark for "read" changes. There is no command in here
+ * that would change anything.
+ *
+ * <p>For one thread; only {@link #wake} and {@link #close} may come from others.
+ */
+final class Imap implements Closeable {
+    /** The server says no, and why. */
+    static final class Refused extends IOException {
+        private static final long serialVersionUID = 1L;
+        private final String code;
+
+        Refused(String code, String text) {
+            super(Clean.line(text));
+            this.code = code;
+        }
+
+        String code() {
+            return code;
+        }
+    }
+
+    /** User or password are wrong, or this way of logging in is not wanted. */
+    static final class LoginRefused extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        LoginRefused(String text) {
+            super(Clean.line(text));
+        }
+    }
+
+    record Listed(String name, String delimiter, Set<String> marks) {}
+
+    /** A folder after opening it. {@code modSeq} is 0 if the server does not count changes. */
+    record Opened(int exists, long uidValidity, long uidNext, long modSeq) {}
+
+    /** What a server says about letters, as it says it. */
+    interface Heard {
+        /** Any of the values may be missing: then it is -1 or null. */
+        default void letter(long uid, int flags, int size, long arrived, byte[] body) throws IOException {}
+
+        default void gone(List<long[]> uids) throws IOException {}
+    }
+
+    private static final int LONGEST_LINE = 16 << 20;
+    private static final int MOST_VALUES = 2_000_000;
+    private static final int DEEPEST = 30;
+    /** The tests have less patience. */
+    static volatile int timeout = 60_000;
+
+    private final SSLSocket socket;
+    private final InputStream in;
+    private final OutputStream out;
+    private Set<String> can = Set.of();
+    private int number;
+    private long literalLimit = 64 << 20;
+    private volatile boolean isWoken;
+    private boolean changesAreNews;
+    /** Said beside an answer to something else, so that {@link #idle} would never hear of it. */
+    private boolean hasNews;
+
+    Imap(String host, int port, String pin, String user, String password) throws IOException {
+        socket = Tls.connect(host, port, pin, 20_000);
+        try {
+            socket.setSoTimeout(timeout);
+            in = new BufferedInputStream(socket.getInputStream(), 1 << 16);
+            out = socket.getOutputStream();
+            Reply greeting = read();
+            if (!greeting.kind.equals("OK")) {
+                throw new Refused(greeting.code, greeting.text);
+            }
+            // The greeting is not asked for abilities: those before the login may be others.
+            command("CAPABILITY", null);
+            logIn(user, password);
+            command("CAPABILITY", null);
+            if (can.contains("QRESYNC") && can.contains("ENABLE")) {
+                command("ENABLE QRESYNC", null);
+                changesAreNews = true;
+            }
+        } catch (IOException | RuntimeException e) {
+            socket.close();
+            throw e;
+        }
+    }
+
+    private void logIn(String user, String password) throws IOException {
+        try {
+            if (can.contains("AUTH=PLAIN")) {
+                byte[] secret = ("\0" + user + "\0" + password).getBytes(StandardCharsets.UTF_8);
+                String tag = begin("AUTHENTICATE PLAIN");
+                try {
+                    Reply reply = read();
+                    while (!reply.kind.equals("+")) {
+                        if (reply.tag.equals(tag)) {
+                            finish(reply);
+                        }
+                        reply = read();
+                    }
+                    send(Base64.getEncoder().encodeToString(secret));
+                    finish(tag, null);
+                } finally {
+                    java.util.Arrays.fill(secret, (byte) 0);
+                }
+            } else if (!can.contains("LOGINDISABLED")) {
+                command("LOGIN " + quoted(bytes(user)) + " " + quoted(bytes(password)), null);
+            } else {
+                throw new LoginRefused("LOGINDISABLED");
+            }
+        } catch (Refused e) {
+            // Too many at once, or something the server has trouble with, is no wrong password.
+            if (e.code.startsWith("UNAVAILABLE") || e.code.startsWith("INUSE") || e.code.startsWith("LIMIT")
+                    || e.code.startsWith("SERVERBUG") || e.code.startsWith("CONTACTADMIN")) {
+                throw e;
+            }
+            throw new LoginRefused(e.getMessage());
+        }
+    }
+
+    boolean can(String what) {
+        return can.contains(what);
+    }
+
+    /** The server tells changes since the last time by itself when a folder is opened. */
+    boolean tellsChanges() {
+        return changesAreNews;
+    }
+
+    // ---- What is asked
+
+    List<Listed> list() throws IOException {
+        List<Listed> found = new ArrayList<>();
+        command("LIST \"\" \"*\"", reply -> {
+            if (reply.kind.equals("LIST") && reply.values.size() >= 3 && reply.values.get(0) instanceof List<?> marks) {
+                Set<String> all = new HashSet<>();
+                marks.forEach(mark -> all.add(string(mark).toLowerCase(Locale.ROOT)));
+                found.add(new Listed(string(reply.values.get(2)), string(reply.values.get(1)), all));
+            }
+        });
+        return found;
+    }
+
+    /**
+     * Opens a folder for reading only.
+     *
+     * @param since with {@link #tellsChanges}: the state known here, whose changes {@code heard} is told
+     */
+    Opened examine(String folder, Shelf.Folder since, Heard heard) throws IOException {
+        long[] found = {0, 0, 0, 0};
+        String command = "EXAMINE " + quoted(folder);
+        if (changesAreNews && since != null && since.modSeq() > 0) {
+            command += " (QRESYNC (" + since.uidValidity() + " " + since.modSeq() + "))";
+        } else if (can.contains("CONDSTORE")) {
+            command += " (CONDSTORE)";
+        }
+        command(command, reply -> {
+            if (reply.kind.equals("EXISTS")) {
+                found[0] = reply.count;
+            } else if (reply.code.startsWith("UIDVALIDITY ")) {
+                found[1] = number(reply.code.substring(12));
+            } else if (reply.code.startsWith("UIDNEXT ")) {
+                found[2] = number(reply.code.substring(8));
+            } else if (reply.code.startsWith("HIGHESTMODSEQ ")) {
+                found[3] = number(reply.code.substring(14));
+            } else {
+                tell(reply, heard);
+            }
+        });
+        hasNews = false;
+        return new Opened((int) Math.min(found[0], Integer.MAX_VALUE), found[1], found[2], Math.max(0, found[3]));
+    }
+
+    /** @param uids as "1:*" or "4,7:9" */
+    void fetch(String uids, String what, Heard heard) throws IOException {
+        command("UID FETCH " + uids + " " + what, reply -> tell(reply, heard));
+    }
+
+    /** The whole letter, or null if it is gone. */
+    byte[] letter(long uid, int limit) throws IOException {
+        byte[][] found = {null};
+        long before = literalLimit;
+        literalLimit = limit;
+        try {
+            fetch(String.valueOf(uid), "(UID BODY.PEEK[])", new Heard() {
+                @Override
+                public void letter(long one, int flags, int size, long arrived, byte[] body) {
+                    if (one == uid && body != null) {
+                        found[0] = body;
+                    }
+                }
+            });
+        } finally {
+            literalLimit = before;
+        }
+        return found[0];
+    }
+
+    /**
+     * Waits until something changes in the open folder, {@link #wake} is called, or some minutes are over.
+     *
+     * @return whether the server said something
+     */
+    boolean idle(long longest) throws IOException {
+        if (hasNews) {
+            hasNews = false;
+            return true;
+        }
+        String tag = begin("IDLE");
+        boolean[] isNews = {false};
+        try {
+            Reply reply = read();
+            while (!reply.kind.equals("+")) {
+                if (reply.tag.equals(tag)) {
+                    finish(reply);
+                    return false;
+                }
+                isNews[0] |= isNews(reply);
+                reply = read();
+            }
+            long start = System.nanoTime();
+            socket.setSoTimeout(1_000);
+            while (!isWoken && !isNews[0] && System.nanoTime() - start < longest * 1_000_000) {
+                long before = System.currentTimeMillis();
+                // Waits for the first byte only: a timeout in the middle of an answer would lose the rest.
+                in.mark(1);
+                int first;
+                try {
+                    first = in.read();
+                } catch (SocketTimeoutException e) {
+                    if (System.currentTimeMillis() - before > 60_000) {
+                        throw new IOException("the computer was asleep"); // and the connection is dead
+                    }
+                    continue;
+                }
+                if (first < 0) {
+                    throw new EOFException();
+                }
+                in.reset();
+                socket.setSoTimeout(timeout);
+                reply = read();
+                if (reply.kind.equals("BYE")) {
+                    throw new EOFException(reply.text);
+                }
+                isNews[0] |= isNews(reply);
+                socket.setSoTimeout(1_000);
+            }
+        } finally {
+            isWoken = false; // not at the beginning: it may have been called just before
+            socket.setSoTimeout(timeout / 2);
+        }
+        send("DONE");
+        finish(tag, more -> isNews[0] |= isNews(more));
+        socket.setSoTimeout(timeout);
+        hasNews = false;
+        return isNews[0];
+    }
+
+    private static boolean isNews(Reply reply) {
+        return Set.of("EXISTS", "EXPUNGE", "FETCH", "VANISHED").contains(reply.kind);
+    }
+
+    /** Ends {@link #idle} within about a second. */
+    void wake() {
+        isWoken = true;
+    }
+
+    // ---- Sending
+
+    private interface Each {
+        void take(Reply reply) throws IOException;
+    }
+
+    private void command(String text, Each each) throws IOException {
+        finish(begin(text), each);
+    }
+
+    private String begin(String text) throws IOException {
+        String tag = "a" + ++number;
+        send(tag + " " + text);
+        return tag;
+    }
+
+    private void send(String line) throws IOException {
+        if (line.indexOf('\r') >= 0 || line.indexOf('\n') >= 0 || line.indexOf('\0') >= 0) {
+            throw new IOException("not to be sent"); // it would be a second command
+        }
+        out.write((line + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+        out.flush();
+    }
+
+    private void finish(String tag, Each each) throws IOException {
+        while (true) {
+            Reply reply = read();
+            if (reply.tag.equals(tag)) {
+                if (each != null && !reply.code.isEmpty()) {
+                    each.take(reply);
+                }
+                finish(reply);
+                return;
+            }
+            if (reply.kind.equals("BYE")) {
+                throw new EOFException(Clean.line(reply.text));
+            }
+            if (each != null) {
+                each.take(reply);
+            }
+        }
+    }
+
+    private static void finish(Reply reply) throws Refused {
+        if (!reply.kind.equals("OK")) {
+            throw new Refused(reply.code, reply.text);
+        }
+    }
+
+    /** UTF-8, one sign for each byte. */
+    private static String bytes(String text) {
+        return new String(text.getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1);
+    }
+
+    /** Folder names go back to the server byte for byte as it sent them. */
+    private static String quoted(String text) throws IOException {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < 0x20 || c > 0xFF) {
+                throw new IOException("a sign that cannot be sent");
+            }
+        }
+        return '"' + text.replace("\\", "\\\\").replace("\"", "\\\"") + '"';
+    }
+
+    // ---- Reading
+
+    private static final class Reply {
+        String tag = "*";
+        String kind = "";
+        /** The number in front, as in "* 23 EXISTS". */
+        long count = -1;
+        /** What stands in brackets behind OK, NO and BAD, in capitals. */
+        String code = "";
+        String text = "";
+        List<Object> values = List.of();
+    }
+
+    private int room;
+    private int values;
+
+    private int next() throws IOException {
+        int c = in.read();
+        if (c < 0) {
+            throw new EOFException();
+        }
+        if (--room < 0) {
+            throw new IOException("the server's answer is too long");
+        }
+        return c;
+    }
+
+    private Reply read() throws IOException {
+        room = LONGEST_LINE;
+        values = MOST_VALUES;
+        Reply reply = new Reply();
+        reply.tag = word();
+        if (reply.tag.equals("+")) {
+            reply.kind = "+";
+            reply.text = rest();
+            return reply;
+        }
+        String kind = word().toUpperCase(Locale.ROOT);
+        if (!kind.isEmpty() && kind.chars().allMatch(c -> c >= '0' && c <= '9')) {
+            reply.count = number(kind);
+            kind = word().toUpperCase(Locale.ROOT);
+        }
+        reply.kind = kind;
+        if (Set.of("OK", "NO", "BAD", "BYE", "PREAUTH").contains(kind)) {
+            String text = rest();
+            int end = text.indexOf(']');
+            if (text.startsWith("[") && end > 0) {
+                reply.code = text.substring(1, end).toUpperCase(Locale.ROOT);
+                text = text.substring(end + 1);
+            }
+            reply.text = text.strip();
+            return reply;
+        }
+        reply.values = list(-1, 0);
+        hasNews |= kind.equals("EXISTS") || kind.equals("EXPUNGE") || kind.equals("VANISHED");
+        if (kind.equals("CAPABILITY")) {
+            Set<String> all = new HashSet<>();
+            reply.values.forEach(value -> all.add(string(value).toUpperCase(Locale.ROOT)));
+            can = all;
+        }
+        return reply;
+    }
+
+    /** Until a space, or before the line's end. */
+    private String word() throws IOException {
+        StringBuilder word = new StringBuilder();
+        while (true) {
+            in.mark(1);
+            int c = next();
+            if (c == ' ') {
+                return word.toString();
+            }
+            if (c == '\n') {
+                in.reset(); // rest() and list() want to see it
+                return word.toString();
+            }
+            if (c != '\r') {
+                word.append((char) c);
+            }
+        }
+    }
+
+    private String rest() throws IOException {
+        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        for (int c = next(); c != '\n'; c = next()) {
+            if (c != '\r') {
+                line.write(c);
+            }
+        }
+        return Codes.guess(line.toByteArray());
+    }
+
+    /** Values until {@code close}, or until the line's end if that is -1. Strings, byte arrays and lists. */
+    private List<Object> list(int close, int depth) throws IOException {
+        if (depth > DEEPEST) {
+            throw new IOException("the server's answer is nested too deeply");
+        }
+        List<Object> all = new ArrayList<>();
+        StringBuilder atom = new StringBuilder();
+        int brackets = 0;
+        while (true) {
+            int c = next();
+            if (brackets > 0 && c != '\n') { // BODY[HEADER.FIELDS (DATE)] is one word
+                brackets += c == '[' ? 1 : c == ']' ? -1 : 0;
+                atom.append((char) c);
+                continue;
+            }
+            if (c == '\r') {
+                continue;
+            }
+            if (atom.length() > 0 && (c == ' ' || c == '\n' || c == '(' || c == ')')) {
+                add(all, atom.toString());
+                atom.setLength(0);
+            }
+            if (c == '\n') {
+                if (close != -1) {
+                    throw new IOException("the server's answer ends too early");
+                }
+                return all;
+            }
+            if (c == ')') {
+                if (close != ')') {
+                    throw new IOException("the server's answer cannot be read");
+                }
+                return all;
+            }
+            if (c == '(') {
+                add(all, list(')', depth + 1));
+            } else if (c == '"' && atom.length() == 0) {
+                StringBuilder text = new StringBuilder();
+                for (c = next(); c != '"'; c = next()) {
+                    text.append((char) (c == '\\' ? next() : c));
+                }
+                add(all, text.toString());
+            } else if (c == '{' && atom.length() == 0) {
+                add(all, literal());
+            } else if (c != ' ') {
+                brackets += c == '[' ? 1 : 0;
+                atom.append((char) c);
+            }
+        }
+    }
+
+    private void add(List<Object> all, Object value) throws IOException {
+        if (--values < 0) {
+            throw new IOException("the server's answer is too long");
+        }
+        all.add(value);
+    }
+
+    private byte[] literal() throws IOException {
+        StringBuilder digits = new StringBuilder();
+        int c = next();
+        for (; c != '}'; c = next()) {
+            if (c != '+') {
+                digits.append((char) c);
+            }
+        }
+        c = next();
+        if (c == '\r') {
+            c = next();
+        }
+        long size = number(digits.toString());
+        if (c != '\n' || size < 0 || size > literalLimit) {
+            throw new IOException("the server's answer is too large: " + size);
+        }
+        // Not all at once: the server may only claim to have that much.
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream((int) Math.min(size, 1 << 20));
+        byte[] buffer = new byte[1 << 16];
+        while (size > 0) {
+            int read = in.read(buffer, 0, (int) Math.min(size, buffer.length));
+            if (read < 0) {
+                throw new EOFException();
+            }
+            bytes.write(buffer, 0, read);
+            size -= read;
+        }
+        return bytes.toByteArray();
+    }
+
+    private static void tell(Reply reply, Heard heard) throws IOException {
+        if (reply.kind.equals("VANISHED") && !reply.values.isEmpty()) {
+            heard.gone(ranges(string(reply.values.get(reply.values.size() - 1))));
+        }
+        if (!reply.kind.equals("FETCH") || reply.values.isEmpty() || !(reply.values.get(0) instanceof List<?> pairs)) {
+            return;
+        }
+        long uid = -1;
+        int flags = -1;
+        int size = -1;
+        long arrived = -1;
+        byte[] body = null;
+        for (int i = 0; i + 1 < pairs.size(); i += 2) {
+            String name = string(pairs.get(i)).toUpperCase(Locale.ROOT);
+            Object value = pairs.get(i + 1);
+            switch (name) {
+                case "UID" -> uid = number(string(value));
+                case "RFC822.SIZE" -> size = (int) Math.max(0, Math.min(number(string(value)), Integer.MAX_VALUE));
+                case "INTERNALDATE" -> arrived = date(string(value));
+                case "FLAGS" -> {
+                    flags = 0;
+                    if (value instanceof List<?> all) {
+                        for (Object one : all) {
+                            flags |= switch (string(one).toLowerCase(Locale.ROOT)) {
+                                case "\\seen" -> Entry.SEEN;
+                                case "\\answered" -> Entry.ANSWERED;
+                                case "\\flagged" -> Entry.FLAGGED;
+                                case "\\deleted" -> Entry.DELETED;
+                                case "\\draft" -> Entry.DRAFT;
+                                default -> 0;
+                            };
+                        }
+                    }
+                }
+                default -> {
+                    if (name.startsWith("BODY[")) {
+                        body = value instanceof byte[] bytes ? bytes
+                                : string(value).equals("NIL") ? new byte[0] : string(value).getBytes(StandardCharsets.ISO_8859_1);
+                    }
+                }
+            }
+        }
+        if (uid > 0) {
+            heard.letter(uid, flags, size, arrived, body);
+        }
+    }
+
+    static String string(Object value) {
+        return value instanceof byte[] bytes ? new String(bytes, StandardCharsets.ISO_8859_1)
+                : value instanceof String text ? text : "";
+    }
+
+    static long number(String text) {
+        try {
+            return Long.parseLong(text.strip());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** "4,7:9" as pairs of first and last. */
+    static List<long[]> ranges(String text) {
+        List<long[]> all = new ArrayList<>();
+        for (String one : text.split(",")) {
+            int colon = one.indexOf(':');
+            long first = number(colon < 0 ? one : one.substring(0, colon));
+            long last = colon < 0 ? first : number(one.substring(colon + 1));
+            if (first > 0 && last > 0) {
+                all.add(new long[] {Math.min(first, last), Math.max(first, last)});
+            }
+        }
+        return all;
+    }
+
+    private static final java.time.format.DateTimeFormatter DATE =
+            java.time.format.DateTimeFormatter.ofPattern("d-MMM-yyyy HH:mm:ss Z", Locale.US);
+
+    static long date(String text) {
+        try {
+            return java.time.OffsetDateTime.parse(text.strip(), DATE).toInstant().toEpochMilli();
+        } catch (java.time.DateTimeException e) {
+            return -1;
+        }
+    }
+
+    /** A folder's name as people write it: IMAP has an encoding of its own for it. */
+    static String shown(String name) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < name.length(); i++) {
+            int end = name.charAt(i) == '&' ? name.indexOf('-', i) : -1;
+            if (end < 0) {
+                out.append(name.charAt(i));
+            } else if (end == i + 1) {
+                out.append('&');
+                i = end;
+            } else {
+                byte[] coded = name.substring(i + 1, end).replace(',', '/').getBytes(StandardCharsets.ISO_8859_1);
+                out.append(new String(Codes.base64(coded, 0, coded.length), StandardCharsets.UTF_16BE));
+                i = end;
+            }
+        }
+        // Newer servers send UTF-8 instead.
+        String text = out.toString();
+        boolean isBytes = text.chars().allMatch(c -> c < 256) && text.chars().anyMatch(c -> c > 127) && text.equals(name);
+        return Clean.line(isBytes ? Codes.guess(text.getBytes(StandardCharsets.ISO_8859_1)) : text);
+    }
+
+    /** At once, also in the middle of an answer. */
+    @Override
+    public void close() {
+        try {
+            socket.close();
+        } catch (IOException e) {
+            // it is of no use any more anyway
+        }
+    }
+}

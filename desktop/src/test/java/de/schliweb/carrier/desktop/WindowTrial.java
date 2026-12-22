@@ -1,0 +1,567 @@
+package de.schliweb.carrier.desktop;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import de.schliweb.carrier.core.Account;
+import de.schliweb.carrier.core.Collector.Doing;
+import de.schliweb.carrier.core.Post;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javafx.application.Platform;
+import javafx.scene.Node;
+import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.Dialog;
+import javafx.scene.control.Label;
+import javafx.scene.control.TextField;
+import javafx.scene.image.PixelFormat;
+import javafx.scene.image.WritableImage;
+import javafx.scene.text.Text;
+import javafx.stage.Stage;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.BeforeClass;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+/** The whole app against the test server, in a window that is never shown: nobody's work is disturbed. */
+public class WindowTrial {
+    @Rule public final TemporaryFolder temporary = new TemporaryFolder();
+    private static volatile Throwable unexpected;
+    private final Secrets secrets = new Secrets.Memory() {
+        @Override
+        public boolean lasting() {
+            return true;
+        }
+    };
+    /** Fills in the next dialog, and says whether it is confirmed. Without one, a dialog is a mistake. */
+    private final List<java.util.function.Predicate<Dialog<?>>> fillers = new ArrayList<>();
+    private final List<String> browsed = new ArrayList<>();
+    private File savedAs;
+    private Post post;
+    private Window window;
+    private Path data;
+
+    @BeforeClass
+    public static void startFx() throws Exception {
+        Locale.setDefault(Locale.GERMANY);
+        CountDownLatch ready = new CountDownLatch(1);
+        try {
+            Platform.startup(ready::countDown);
+            Platform.setImplicitExit(false);
+        } catch (IllegalStateException e) {
+            ready.countDown();
+        }
+        assertTrue(ready.await(30, TimeUnit.SECONDS));
+        run(() -> Thread.currentThread().setUncaughtExceptionHandler((thread, e) -> unexpected = e));
+    }
+
+    @Before
+    public void open() throws Exception {
+        post = new Post();
+        data = temporary.newFolder("data").toPath();
+    }
+
+    @After
+    public void close() throws Exception {
+        if (window != null) {
+            run(window::close);
+        }
+        post.close();
+        Throwable e = unexpected;
+        unexpected = null;
+        if (e != null) {
+            throw new AssertionError(e);
+        }
+        assertEquals("dialogs that did not come", 0, fillers.size());
+    }
+
+    private void start() {
+        if (window != null) {
+            run(window::close);
+        }
+        window = get(() -> {
+            Window made = new Window(new Stage(), listener -> new Desk(data, secrets, listener));
+            made.dialogs = new Dialogs(null) {
+                @Override
+                <T> Optional<T> show(Dialog<T> dialog) {
+                    return fill(dialog);
+                }
+
+                @Override
+                File save(String name) {
+                    return savedAs == null ? null : new File(savedAs, name);
+                }
+            };
+            made.browser = browsed::add;
+            made.dark(false);
+            made.open();
+            return made;
+        });
+    }
+
+    private <T> Optional<T> fill(Dialog<T> dialog) {
+        if (fillers.isEmpty()) {
+            throw new AssertionError("not expected: " + dialog.getTitle());
+        }
+        boolean isYes = fillers.remove(0).test(dialog);
+        var pane = dialog.getDialogPane();
+        var ok = pane.getButtonTypes().stream().filter(b -> b.getButtonData() == ButtonBar.ButtonData.OK_DONE).findFirst().orElseThrow();
+        if (!isYes) {
+            return Optional.ofNullable(dialog.getResultConverter().call(Dialogs.CANCEL));
+        }
+        return Optional.ofNullable(dialog.getResult() != null ? dialog.getResult() : dialog.getResultConverter().call(ok));
+    }
+
+    private void next(Consumer<Dialog<?>> filler) {
+        fillers.add(dialog -> {
+            filler.accept(dialog);
+            return true;
+        });
+    }
+
+    private void nextNo() {
+        fillers.add(dialog -> false);
+    }
+
+    private static <T> T get(Supplier<T> what) {
+        if (Platform.isFxApplicationThread()) {
+            return what.get();
+        }
+        AtomicReference<T> result = new AtomicReference<>();
+        AtomicReference<Throwable> problem = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(1);
+        Platform.runLater(() -> {
+            try {
+                result.set(what.get());
+            } catch (Throwable e) {
+                problem.set(e);
+            }
+            done.countDown();
+        });
+        try {
+            assertTrue("JavaFX hangs", done.await(60, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+        if (problem.get() != null) {
+            throw new AssertionError(problem.get());
+        }
+        return result.get();
+    }
+
+    private static void run(Runnable what) {
+        get(() -> {
+            what.run();
+            return null;
+        });
+    }
+
+    private void until(String what, BooleanSupplier reached) {
+        for (int i = 0; i < 1000; i++) {
+            if (unexpected != null) {
+                throw new AssertionError(unexpected);
+            }
+            if (get(reached::getAsBoolean)) {
+                return;
+            }
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        }
+        picture("stuck");
+        throw new AssertionError("did not happen: " + what + "; " + get(window.status::getText));
+    }
+
+    private void idle() {
+        run(() -> { });
+        until("idle", () -> window.desk != null && !window.isBusy());
+        run(() -> { });
+    }
+
+    private void upToDate() {
+        until("up to date", () -> window.desk != null && !window.desk.collectors().isEmpty()
+                && window.desk.collectors().stream().allMatch(c -> c.state().doing() == Doing.WAITING) && !window.isBusy());
+        idle();
+    }
+
+    private void withAccount() throws Exception {
+        try (Desk desk = new Desk(data, secrets, new Desk.Listener() {
+            @Override
+            public void changed(String account) {}
+
+            @Override
+            public void state(String account, de.schliweb.carrier.core.Collector.State state) {}
+        })) {
+            Account a = post.account();
+            desk.put(new Account(Desk.newId(), "Erika", a.host(), a.port(), a.user(), a.pin()), Post.PASSWORD);
+        }
+        start();
+        upToDate();
+    }
+
+    private static final Instant NOW = Instant.now();
+
+    private void letters() throws Exception {
+        String html = """
+                <h2>Ihre Rechnung</h2><p>Guten Tag <b>Erika</b>,</p><p>für Dezember berechnen wir:</p>
+                <table><tr><th>Posten</th><th>Menge</th><th>Preis</th></tr><tr><td>Ökostrom</td><td>212 kWh</td><td>63,60 €</td></tr>
+                <tr><td>Grundpreis</td><td>1</td><td>12,00 €</td></tr></table>
+                <p><img src="cid:p"></p><ul><li>zahlbar bis 5. Januar</li><li>Kundennummer 4711</li></ul>
+                <p>Ansehen: <a href="https://evil.example/login">www.stadtwerke.example</a> oder <a href="https://www.stadtwerke.example/r?n=1">hier</a></p>
+                <blockquote><p>Am 1. Dezember schrieb Erika:<br>Wann kommt die Rechnung?</p></blockquote><img src="https://spy.example/x.gif">""";
+        String raw = "From: Stadtwerke <rechnung@stadtwerke.example>\nReply-To: kasse@stadtwerke.example\nTo: Erika Musterfrau <erika@example.org>\n"
+                + "Subject: Ihre Stromrechnung\nContent-Type: multipart/mixed; boundary=m\n\n--m\nContent-Type: multipart/related; boundary=r\n\n--r\n"
+                + "Content-Type: text/html; charset=utf-8\n\n" + html + "\n--r\nContent-Type: image/png\nContent-ID: <p>\nContent-Transfer-Encoding: base64\n\n"
+                + Base64.getMimeEncoder().encodeToString(WorkshopTest.picture(320, 90, "png")) + "\n--r--\n--m\nContent-Type: application/pdf\n"
+                + "Content-Disposition: attachment; filename=\"Rechnung 12/2026.pdf\"\nContent-Transfer-Encoding: base64\n\n"
+                + Base64.getMimeEncoder().encodeToString("%PDF nicht wirklich".getBytes(StandardCharsets.UTF_8)) + "\n--m--\n";
+        for (int i = 1; i <= 40; i++) {
+            post.put("INBOX", "From: Verein " + i + " <v" + i + "@example.org>\nTo: erika@example.org\nSubject: Rundbrief Nummer " + i
+                    + "\n\nLiebe Mitglieder,\n\nhier kommt der Rundbrief " + i + " mit allen Terminen.\n", i % 3 == 0 ? "" : "\\Seen",
+                    NOW.minus(50 - i, ChronoUnit.DAYS));
+        }
+        post.put("INBOX", raw, "\\Flagged", NOW.minus(1, ChronoUnit.HOURS));
+        post.box("Sent", "\\Sent");
+        post.put("Sent", "From: erika@example.org\nTo: Karl <karl@example.org>\nSubject: Grüße\nContent-Type: text/plain; charset=utf-8\n\nBis morgen in Köln!\n",
+                "\\Seen", NOW.minus(2, ChronoUnit.DAYS));
+        post.box("Trash", "\\Trash");
+        post.box("Projekte/Garten");
+    }
+
+    private void select(int index) {
+        run(() -> window.list.getSelectionModel().select(index));
+        idle();
+    }
+
+    private String shown() {
+        return get(window.paper.plain::getText);
+    }
+
+    private static List<Node> all(Node node) {
+        List<Node> all = new ArrayList<>(List.of(node));
+        if (node instanceof javafx.scene.Parent parent) {
+            parent.getChildrenUnmodifiable().forEach(child -> all.addAll(all(child)));
+        }
+        return all;
+    }
+
+    private static List<Text> runs(Window window) {
+        return all(window.paper.body).stream().filter(n -> n instanceof Text).map(n -> (Text) n).toList();
+    }
+
+    private void click(String words) {
+        run(() -> runs(window).stream().filter(t -> t.getText().equals(words)).findFirst().orElseThrow().getOnMouseClicked().handle(null));
+    }
+
+    // ---- Pictures
+
+    private void picture(String name) {
+        if (System.getProperty("trial") != null) {
+            picture(name, get(() -> {
+                window.stage.getScene().getRoot().applyCss();
+                window.stage.getScene().getRoot().layout();
+                return window.stage.getScene().snapshot(null);
+            }));
+        }
+    }
+
+    private static void picture(String name, Dialog<?> dialog) {
+        if (System.getProperty("trial") == null) {
+            return;
+        }
+        var pane = dialog.getDialogPane();
+        pane.getStylesheets().setAll(Window.class.getResource("style.css").toExternalForm());
+        if (pane.getScene() == null) {
+            new Scene(pane);
+        }
+        pane.applyCss();
+        pane.layout();
+        pane.resize(560, pane.prefHeight(560));
+        pane.layout();
+        picture(name, pane.snapshot(null, null));
+    }
+
+    private static void picture(String name, WritableImage image) {
+        int w = (int) image.getWidth();
+        int h = (int) image.getHeight();
+        int[] pixels = new int[w * h];
+        image.getPixelReader().getPixels(0, 0, w, h, PixelFormat.getIntArgbInstance(), pixels, 0, w);
+        var out = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        out.setRGB(0, 0, w, h, pixels, 0, w);
+        try {
+            Path to = Path.of(System.getProperty("trial"));
+            java.nio.file.Files.createDirectories(to);
+            javax.imageio.ImageIO.write(out, "png", to.resolve(name + ".png").toFile());
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    // ---- Trials
+
+    @Test
+    public void lettersAreListedReadAndFound() throws Exception {
+        letters();
+        withAccount();
+        assertEquals("Posteingang – 41", get(window.count::getText));
+        assertEquals("Aktuell", get(window.status::getText));
+        assertEquals(List.of("Erika", "Posteingang", "Gesendet", "Projekte / Garten", "Papierkorb"),
+                get(() -> all(window)));
+        assertEquals(14, (int) get(() -> window.place().unread()));
+        select(0);
+        assertEquals("Ihre Stromrechnung", get(window.paper.subject::getText));
+        assertEquals("Stadtwerke <rechnung@stadtwerke.example>", get(window.paper.from::getText));
+        assertTrue(shown(), shown().contains("Ökostrom\t212 kWh\t63,60 €"));
+        assertEquals("replies elsewhere, picture not fetched", 2, (int) get(() -> window.paper.notes.getChildren().size()));
+        assertEquals(1, (int) get(() -> window.paper.attachments.getChildren().size()));
+        assertTrue("the picture", get(() -> all(window.paper.body).stream()
+                .anyMatch(n -> n instanceof javafx.scene.image.ImageView v && v.getImage() != null && v.getImage().getWidth() == 320)));
+        picture("letter");
+        run(() -> window.dark(true));
+        picture("letter-dark");
+        run(() -> window.dark(false));
+
+        // a new one arrives while this one is read
+        post.put("INBOX", "From: Neu <n@example.org>\nSubject: Eben gekommen\n\nHallo\n", "", Instant.now());
+        until("new", () -> window.list.getItems().size() == 42);
+        idle();
+        assertEquals("Eben gekommen", get(() -> window.list.getItems().get(0).entry().subject()));
+        assertEquals("still the same", "Ihre Stromrechnung", get(() -> window.list.getSelectionModel().getSelectedItem().entry().subject()));
+        assertEquals("Ihre Stromrechnung", get(window.paper.subject::getText));
+
+        run(() -> window.search.setText("koln"));
+        idle();
+        assertEquals("1 Treffer", get(window.count::getText));
+        select(0);
+        assertTrue(get(() -> runs(window).stream().anyMatch(t -> t.getText().equals("Köln") && t.getStyleClass().contains("hit"))));
+        run(() -> window.search.setText("rechnung"));
+        idle();
+        picture("search");
+        run(() -> window.search.setText("gibtesnicht"));
+        idle();
+        assertEquals("0 Treffer", get(window.count::getText));
+        run(() -> window.search.clear());
+        idle();
+        assertEquals("Posteingang – 42", get(window.count::getText));
+        assertTrue("nothing was marked as read", post.box("INBOX").letters.get(41L).flags.equals("\\Flagged"));
+    }
+
+    private static List<String> all(Window window) {
+        List<String> names = new ArrayList<>();
+        window.places.getRoot().getChildren().forEach(account -> {
+            names.add(account.getValue().name());
+            account.getChildren().forEach(folder -> names.add(folder.getValue().name()));
+        });
+        return names;
+    }
+
+    @Test
+    public void linksAskAndAttachmentsAreMarked() throws Exception {
+        letters();
+        withAccount();
+        select(0);
+        fillers.add(dialog -> {
+            picture("link-misleading", dialog);
+            assertTrue(all(dialog.getDialogPane().getContent()).stream().anyMatch(n -> n instanceof Label l
+                    && l.getText().contains("Vorsicht") && l.getText().contains("evil.example")));
+            assertTrue("Return says no", ((Button) dialog.getDialogPane().lookupButton(Dialogs.CANCEL)).isDefaultButton());
+            return false;
+        });
+        click("www.stadtwerke.example");
+        assertEquals(List.of(), browsed);
+        next(dialog -> assertFalse(all(dialog.getDialogPane().getContent()).stream()
+                .anyMatch(n -> n instanceof Label l && l.getText().contains("Vorsicht"))));
+        click("hier");
+        assertEquals(List.of("https://www.stadtwerke.example/r?n=1"), browsed);
+
+        savedAs = temporary.newFolder("saved");
+        run(() -> ((Button) window.paper.attachments.getChildren().get(0)).fire());
+        idle();
+        Path saved = savedAs.toPath().resolve("Rechnung 12_2026.pdf");
+        assertArrayEquals("%PDF nicht wirklich".getBytes(StandardCharsets.UTF_8), java.nio.file.Files.readAllBytes(saved));
+        if (System.getProperty("os.name").startsWith("Mac")) {
+            Process xattr = new ProcessBuilder("/usr/bin/xattr", "-p", "com.apple.quarantine", saved.toString()).start();
+            assertTrue(new String(xattr.getInputStream().readAllBytes(), StandardCharsets.UTF_8).contains("Carrier"));
+        }
+    }
+
+    @Test
+    public void theFirstAccountIsAskedFor() throws Exception {
+        letters();
+        AtomicReference<Dialog<?>> account = new AtomicReference<>();
+        nextAccount(account, "falsch");
+        start();
+        // the certificate is asked about first, then the server says no to the password
+        AtomicReference<String> said = new AtomicReference<>("");
+        fillers.add(dialog -> {
+            picture("certificate", dialog);
+            said.set(((Label) all(dialog.getDialogPane().getContent()).stream().filter(n -> n instanceof Label).findFirst().orElseThrow()).getText());
+            return true;
+        });
+        until("dialog", () -> account.get() != null);
+        until("refused", () -> label(account.get(), "said").getText().contains("lehnt"));
+        assertTrue(said.get(), said.get().contains("bürgt niemand"));
+        picture2("account", account.get());
+        // the dialog is still there: another password, and another look at the certificate
+        next(dialog -> { });
+        run(() -> {
+            field(account.get(), "password").setText(Post.PASSWORD);
+            connect(account.get());
+        });
+        until("let in", () -> account.get().getResult() != null);
+        Dialogs.Filled filled = (Dialogs.Filled) account.get().getResult();
+        assertEquals(post.fingerprint(), filled.account().pin());
+        assertEquals("Mein Konto", filled.account().name());
+        assertNull("nothing is kept before", get(() -> window.place()));
+        run(() -> {
+            try {
+                window.desk.put(filled.account(), filled.password());
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        upToDate();
+        for (String file : List.of("accounts.properties")) {
+            String kept = java.nio.file.Files.readString(data.resolve(file));
+            assertFalse(kept, kept.contains("gehe"));
+        }
+        start();
+        upToDate();
+        assertEquals("Posteingang – 41", get(window.count::getText));
+    }
+
+    private static void picture2(String name, Dialog<?> dialog) {
+        run(() -> picture(name, dialog));
+    }
+
+    private void nextAccount(AtomicReference<Dialog<?>> to, String password) {
+        fillers.add(dialog -> {
+            field(dialog, "name").setText("Mein Konto");
+            field(dialog, "host").setText("localhost");
+            field(dialog, "port").setText(String.valueOf(post.port()));
+            field(dialog, "user").setText(Post.USER);
+            connect(dialog);
+            assertTrue(label(dialog, "said").getText().contains("gebraucht"));
+            field(dialog, "password").setText(password);
+            connect(dialog);
+            to.set(dialog);
+            return false;
+        });
+    }
+
+    private static TextField field(Dialog<?> dialog, String id) {
+        return (TextField) find(dialog, id);
+    }
+
+    private static Label label(Dialog<?> dialog, String id) {
+        return (Label) find(dialog, id);
+    }
+
+    private static Node find(Dialog<?> dialog, String id) {
+        return all(dialog.getDialogPane().getContent()).stream().filter(n -> id.equals(n.getId())).findFirst().orElseThrow();
+    }
+
+    private static void connect(Dialog<?> dialog) {
+        dialog.getDialogPane().getButtonTypes().stream().filter(b -> b.getButtonData() == ButtonBar.ButtonData.OK_DONE)
+                .forEach(b -> ((Button) dialog.getDialogPane().lookupButton(b)).fire());
+    }
+
+    @Test
+    public void withoutTheServerWhatIsHereCanBeRead() throws Exception {
+        letters();
+        withAccount();
+        select(0);
+        int port = post.port();
+        post.close();
+        until("offline", () -> window.status.getText().contains("Keine Verbindung"));
+        select(1);
+        assertTrue(shown(), shown().contains("hier kommt der Rundbrief 40"));
+        assertTrue(get(() -> ((Label) window.paper.notes.getChildren().get(0)).getText().contains("Suchspeicher")));
+        picture("offline");
+        select(0);
+        assertTrue("opened before", shown().contains("Ökostrom"));
+        start();
+        idle();
+        until("listed", () -> window.list.getItems().size() == 41);
+        assertNotNull(port);
+    }
+
+    @Test
+    public void aChangedPasswordOrCertificateIsAskedFor() throws Exception {
+        letters();
+        withAccount();
+        String id = window.desk.collectors().get(0).account().id();
+        run(() -> window.close());
+        window = null;
+        secrets.put("password:" + id, "alt");
+        start();
+        until("bar", () -> window.bars.getChildren().size() == 1);
+        nextNo();
+        run(() -> bar().fire());
+        next(dialog -> field(dialog, "password").setText(Post.PASSWORD));
+        run(() -> bar().fire());
+        until("in again", () -> window.bars.getChildren().isEmpty());
+        upToDate();
+        assertEquals(Post.PASSWORD, secrets.get("password:" + id));
+
+        run(() -> window.close());
+        window = null;
+        Path file = data.resolve("accounts.properties");
+        String kept = java.nio.file.Files.readString(file);
+        java.nio.file.Files.writeString(file, kept.replaceAll("0.pin=..", "0.pin=" + (post.fingerprint().startsWith("AA") ? "BB" : "AA")));
+        start();
+        until("bar", () -> window.bars.getChildren().size() == 1);
+        picture("certificate-bar");
+        next(dialog -> picture("certificate-changed", dialog));
+        run(() -> bar().fire());
+        until("in again", () -> window.bars.getChildren().isEmpty());
+        upToDate();
+    }
+
+    private Button bar() {
+        return (Button) all(window.bars).stream().filter(n -> n instanceof Button).findFirst().orElseThrow();
+    }
+
+    @Test
+    public void anAccountGoesWithEverythingOfIt() throws Exception {
+        letters();
+        withAccount();
+        select(0);
+        String id = window.desk.collectors().get(0).account().id();
+        assertTrue(java.nio.file.Files.exists(data.resolve("accounts").resolve(id)));
+        run(() -> {
+            try {
+                window.desk.remove(id);
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        assertFalse(java.nio.file.Files.exists(data.resolve("accounts").resolve(id)));
+        assertNull(secrets.get("password:" + id));
+        assertEquals("the server keeps all", 41, post.box("INBOX").letters.size());
+    }
+}

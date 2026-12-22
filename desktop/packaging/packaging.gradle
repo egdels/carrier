@@ -1,0 +1,220 @@
+// Builds the app with its own small Java runtime, for the system the build runs on:
+// ./gradlew appImage        a folder (macOS: Carrier.app) that runs where it is
+// ./gradlew installer       .dmg, .msi or .deb. Only macOS was tried so far.
+//
+// The runtime keeps bin/java: the process that reads letters is started with it.
+import org.gradle.process.ExecOperations
+
+def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def isMac = os.contains('mac')
+def isWindows = os.contains('win')
+def exe = isWindows ? '.exe' : ''
+def jdk = javaToolchains.launcherFor(java.toolchain).map { it.metadata.installationPath.asFile }
+def work = layout.buildDirectory.dir('package')
+def javafxJars = configurations.runtimeClasspath.filter { it.name.startsWith('javafx-') }
+def coreJar = configurations.runtimeClasspath.filter { !it.name.startsWith('javafx-') }
+def libraries = ['.dll', '.so', '.dylib']
+
+// JavaFX for Windows brings files of Microsoft that Java has as well; two of a name cannot go into
+// one runtime. msvcp140_1.dll and msvcp140_2.dll are only in JavaFX and stay.
+def doubles = ['api-ms-win-*.dll', 'ucrtbase.dll', 'msvcp140.dll', 'vcruntime140.dll',
+               'vcruntime140_1.dll']
+
+// The Java this is built with becomes part of the app, with whatever holes it has. To be raised
+// with every version of the app.
+def oldestJava = Runtime.Version.parse('25.0.5.1')
+
+// JavaFX brings its system libraries inside the .jar and would unpack them into a folder in the
+// user's home at the first start. As .jmod files they become a fixed part of the runtime instead.
+def jmods = tasks.register('jmods') {
+    def execute = objects.newInstance(Executor)
+    def files = objects.newInstance(FileTool)
+    inputs.files(javafxJars)
+    inputs.dir('packaging/legal')
+    def out = work.map { it.dir('jmods') }
+    outputs.dir(out)
+    doLast {
+        files.system.delete { it.delete(out) }
+        out.get().asFile.mkdirs()
+        javafxJars.files.each { jar ->
+            def name = (jar.name =~ /^javafx-([a-z]+)-/)[0][1]
+            def parts = new File(temporaryDir, name)
+            files.system.delete { it.delete(parts) }
+            files.system.copy {
+                it.from(files.archives.zipTree(jar)) { one ->
+                    one.include(libraries.collect { "*$it" })
+                    one.exclude(doubles)
+                    one.into('libs')
+                }
+                it.from(files.archives.zipTree(jar)) { one ->
+                    one.exclude(libraries.collect { "*$it" } + 'META-INF/**')
+                    one.into('classes')
+                }
+                it.into(parts)
+            }
+            def command = ["${jdk.get()}/bin/jmod$exe", 'create', '--class-path', "$parts/classes"]
+            if (new File(parts, 'libs').isDirectory()) {
+                command += ['--libs', "$parts/libs"]
+            }
+            def legal = file("packaging/legal/javafx.$name")
+            if (legal.isDirectory()) { // the .jar files come without
+                command += ['--legal-notices', legal.toString()]
+            }
+            execute.run(command + ["${out.get()}/javafx.${name}.jmod"])
+        }
+    }
+}
+
+abstract class Executor {
+    @Inject
+    abstract ExecOperations getOperations()
+
+    void run(List<String> command) {
+        operations.exec { it.commandLine(command) }
+    }
+}
+
+// macOS knows an app for the local network by the UUID of its executable (Apple's TN3179), not by
+// its bundle identifier. jpackage's launcher is the same file in every app made with a JDK, with the
+// same UUID: macOS takes Carrier for any other such app and gives it that app's answer, or asks
+// in that app's name. Carrier's launcher gets a UUID of its own, the same in every version, so
+// that the answer of the user stays with an update.
+class MachO {
+    static void ownUuid(File executable, UUID uuid) {
+        byte[] bytes = executable.bytes
+        def b = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        if (b.getInt(0) != (int) 0xfeedfacfL) {
+            throw new GradleException("$executable is no 64-bit Mach-O file of one processor")
+        }
+        int commands = b.getInt(16)
+        int at = 32 // after the header of a 64-bit Mach-O file
+        boolean done = false
+        for (int i = 0; i < commands; i++) {
+            if (b.getInt(at) == 0x1b) { // LC_UUID: cmd, cmdsize, then the 16 bytes
+                def own = java.nio.ByteBuffer.allocate(16)
+                        .putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits).array()
+                System.arraycopy(own, 0, bytes, at + 8, 16)
+                done = true
+            }
+            at += b.getInt(at + 4)
+        }
+        if (!done) {
+            throw new GradleException("$executable has no LC_UUID")
+        }
+        executable.bytes = bytes
+    }
+}
+
+abstract class FileTool {
+    @Inject
+    abstract FileSystemOperations getSystem()
+
+    @Inject
+    abstract ArchiveOperations getArchives()
+}
+
+def runtime = tasks.register('runtime') {
+    def execute = objects.newInstance(Executor)
+    def files = objects.newInstance(FileTool)
+    def jar = tasks.named('jar').flatMap { it.archiveFile }
+    inputs.files(jmods, jar, coreJar)
+    def own = [rootProject.file('LICENSE'), rootProject.file('THIRD-PARTY-NOTICES.md')]
+    inputs.files(own)
+    def out = work.map { it.dir('runtime') }
+    outputs.dir(out)
+    def java = javaToolchains.launcherFor(project.java.toolchain)
+            .map { it.metadata.javaRuntimeVersion }
+    inputs.property('java', java)
+    doLast {
+        def found = Runtime.Version.parse(java.get().replaceFirst(/-LTS$/, ''))
+        if (found < oldestJava) {
+            throw new GradleException("The app would get Java $found, which is out of date. "
+                    + "Install JDK $oldestJava or newer and set JAVA_HOME to it.")
+        }
+        files.system.delete { it.delete(out) }
+        execute.run([
+            "${jdk.get()}/bin/jlink$exe".toString(),
+            '--module-path',
+            [jmods.get().outputs.files.singleFile, jar.get().asFile, coreJar.singleFile].join(File.pathSeparator),
+            '--add-modules', 'de.schliweb.carrier.desktop',
+            '--include-locales', 'en,de',
+            '--add-modules', 'jdk.localedata,jdk.charsets', // charsets: letters come in all of them
+            '--strip-java-debug-attributes', '--no-header-files', '--no-man-pages',
+            '--output', out.get().toString(),
+        ])
+        files.system.copy {
+            it.from(own)
+            it.into(out.get().dir('legal/de.schliweb.carrier'))
+        }
+    }
+}
+
+def register = { String name, String type, String folder ->
+    tasks.register(name) {
+        def execute = objects.newInstance(Executor)
+        def files = objects.newInstance(FileTool)
+        inputs.files(runtime)
+        inputs.dir('packaging')
+        def out = layout.buildDirectory.dir(folder)
+        outputs.dir(out)
+        def version = project.version.toString()
+        def arch = System.getProperty('os.arch') == 'aarch64' ? 'arm64' : 'x86_64'
+        def options = [
+            '--name', 'Carrier',
+            '--app-version', project.version.toString(),
+            '--vendor', 'Schliweb',
+            '--description', 'Reads e-mail',
+            '--module', 'de.schliweb.carrier.desktop/de.schliweb.carrier.desktop.Main',
+            '--icon', file(isMac ? 'packaging/icon.icns'
+                    : isWindows ? 'packaging/icon.ico' : 'packaging/icon.png').toString(),
+        ]
+        project.application.applicationDefaultJvmArgs.each { options += ['--java-options', it] }
+        if (isMac) {
+            options += ['--mac-package-identifier', 'de.schliweb.carrier.desktop',
+                        // Info.plist with the key for the local network (macOS 15 and newer)
+                        '--resource-dir', file('packaging/macos').toString()]
+        } else if (type == 'msi') {
+            // The same for every version, so that a new one replaces the old one.
+            options += ['--win-upgrade-uuid', '5C0E0B0D-0A57-4C55-9E5B-6E8B1D2F7A34',
+                        '--win-menu', '--win-menu-group', 'Schliweb',
+                        '--win-per-user-install']
+        } else if (type == 'deb') {
+            options += ['--license-file', rootProject.file('LICENSE').toString()]
+            options += ['--linux-package-name', 'carrier', '--linux-shortcut',
+                        '--linux-app-category', 'mail',
+                        '--linux-menu-group', 'Network;Email']
+        }
+        // macOS: the .dmg is made of the app of appImage, which has the launcher with its own UUID
+        def fromImage = isMac && type == 'dmg'
+        def bundle = layout.buildDirectory.dir('app').map { it.dir('Carrier.app') }
+        if (fromImage) {
+            inputs.files(tasks.named('appImage'))
+        }
+        def uuid = UUID.nameUUIDFromBytes("de.schliweb.carrier.desktop/$arch".getBytes('UTF-8'))
+        doLast {
+            files.system.delete { it.delete(out) }
+            if (fromImage) {
+                execute.run(["${jdk.get()}/bin/jpackage".toString(), '--type', type,
+                             '--app-image', bundle.get().toString(),
+                             '--name', 'Carrier', '--app-version', version, '--dest', out.get().toString()])
+                def made = out.get().file("Carrier-${version}.dmg").asFile
+                def named = out.get().file("Carrier-${version}-macos-${arch}.dmg").asFile
+                if (!made.renameTo(named)) {
+                    throw new GradleException("Cannot rename $made")
+                }
+            } else {
+                execute.run(["${jdk.get()}/bin/jpackage$exe".toString(), '--type', type,
+                             '--runtime-image', runtime.get().outputs.files.singleFile.toString(),
+                             '--dest', out.get().toString()] + options)
+            }
+            if (isMac && type == 'app-image') {
+                def app = bundle.get().asFile
+                MachO.ownUuid(new File(app, 'Contents/MacOS/Carrier'), uuid)
+                // the change broke the signature jpackage gave: sign anew, ad hoc as before
+                execute.run(['codesign', '--force', '--sign', '-', app.toString()])
+            }
+        }
+    }
+}
+register('appImage', 'app-image', 'app')
+register('installer', isMac ? 'dmg' : isWindows ? 'msi' : 'deb', 'installer')

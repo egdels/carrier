@@ -1,0 +1,38 @@
+plugins {
+    id 'java-library'
+    id 'java-test-fixtures' // the IMAP server of the tests, for the desktop's tests as well
+}
+
+group = 'de.schliweb'
+version = providers.gradleProperty('appVersion').get()
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+
+// Java 17, so that an Android app could use the same source.
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:all', '-Werror']
+}
+
+// Everything that sees letters and passwords is here, so there is no foreign code in it.
+dependencies { testImplementation 'junit:junit:4.13.2' }
+tasks.named('jar') {
+    def foreign = configurations.runtimeClasspath.incoming.artifacts.resolvedArtifacts
+            .map { it.collect { artifact -> artifact.id.displayName } }
+    doFirst {
+        if (!foreign.get().isEmpty()) {
+            throw new GradleException("Not allowed in the core: ${foreign.get()}")
+        }
+    }
+}
+
+test {
+    maxHeapSize = '1g'
+    maxParallelForks = 2
+    testLogging { exceptionFormat = 'full' }
+    if (project.hasProperty('measure')) {
+        systemProperty 'measure', 'yes'
+        testLogging.showStandardStreams = true
+        outputs.upToDateWhen { false }
+    }
+}

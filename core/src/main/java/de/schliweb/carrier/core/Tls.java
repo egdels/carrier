@@ -1,0 +1,225 @@
+package de.schliweb.carrier.core;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509ExtendedTrustManager;
+
+/**
+ * Connections that are encrypted from the first byte on; there are no others. A certificate is good if an
+ * authority Java knows vouches for it and for the server's name, or if it is the very one the user has
+ * accepted. Then no other one is, not even one from an authority.
+ */
+public final class Tls {
+    private Tls() {}
+
+    /** Nobody Java knows vouches for the server. The user may know it by its fingerprint. */
+    public static final class Unknown extends IOException {
+        private static final long serialVersionUID = 1L;
+        private final String fingerprint;
+        private final String subject;
+        private final String issuer;
+        private final String until;
+        private final boolean isChanged;
+        private final ArrayList<String> names;
+
+        Unknown(X509Certificate certificate, boolean isChanged, List<String> names, Throwable cause) {
+            super("unknown certificate", cause);
+            this.fingerprint = Tls.fingerprint(certificate);
+            this.subject = Clean.line(certificate.getSubjectX500Principal().getName());
+            this.issuer = Clean.line(certificate.getIssuerX500Principal().getName());
+            this.until = certificate.getNotAfter().toInstant().toString().substring(0, 10);
+            this.isChanged = isChanged;
+            this.names = new ArrayList<>(names);
+        }
+
+        /** SHA-256 in hexadecimal, as {@code openssl x509 -fingerprint -sha256} shows it. */
+        public String fingerprint() {
+            return fingerprint;
+        }
+
+        public String subject() {
+            return subject;
+        }
+
+        public String issuer() {
+            return issuer;
+        }
+
+        public String until() {
+            return until;
+        }
+
+        /** Another one was accepted before. */
+        public boolean isChanged() {
+            return isChanged;
+        }
+
+        /**
+         * Not empty if an authority does vouch for the certificate, but for these servers and not for the one
+         * asked for. Then there is nothing to accept: the name is wrong, or somebody is in between.
+         */
+        public List<String> names() {
+            return List.copyOf(names);
+        }
+
+        /** The one of {@link #names} that is likely meant by {@code host}: of the same domain; else empty. */
+        public String likely(String host) {
+            String own = host.toLowerCase(Locale.ROOT);
+            return names.stream().filter(name -> !name.startsWith("*") && (name.endsWith("." + own)
+                            || own.chars().filter(sign -> sign == '.').count() > 1 // not all of ".de"
+                                    && name.endsWith(own.substring(own.indexOf('.')))))
+                    .min(Comparator.comparingInt((String name) -> name.startsWith("mail.") ? 0 : name.startsWith("imap.") ? 1 : 2))
+                    .orElse("");
+        }
+    }
+
+    static String fingerprint(X509Certificate certificate) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(certificate.getEncoded());
+            return HexFormat.ofDelimiter(":").withUpperCase().formatHex(hash);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** @param pin the fingerprint of the certificate the user has accepted, or empty */
+    static SSLSocket connect(String host, int port, String pin, int timeout) throws IOException {
+        Trust trust = new Trust(pin);
+        SSLContext context;
+        try {
+            context = SSLContext.getInstance("TLS");
+            context.init(null, new TrustManager[] {trust}, null);
+        } catch (GeneralSecurityException e) {
+            throw new IOException(e);
+        }
+        Socket plain = new Socket();
+        try {
+            plain.connect(new InetSocketAddress(host, port), timeout);
+            plain.setSoTimeout(timeout);
+            plain.setTcpNoDelay(true);
+            plain.setKeepAlive(true);
+            SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket(plain, host, port, true);
+            SSLParameters parameters = socket.getSSLParameters();
+            parameters.setProtocols(new String[] {"TLSv1.3", "TLSv1.2"});
+            parameters.setEndpointIdentificationAlgorithm("HTTPS"); // the name has to be right
+            socket.setSSLParameters(parameters);
+            try {
+                socket.startHandshake();
+            } catch (SSLException e) {
+                if (trust.refused != null) {
+                    throw new Unknown(trust.refused, !pin.isEmpty(), trust.names, e);
+                }
+                throw e;
+            }
+            return socket;
+        } catch (IOException | RuntimeException e) {
+            plain.close();
+            throw e;
+        }
+    }
+
+    private static final class Trust extends X509ExtendedTrustManager {
+        private final String pin;
+        private final X509ExtendedTrustManager system;
+        private X509Certificate refused;
+        private List<String> names = List.of();
+
+        Trust(String pin) {
+            this.pin = pin.toUpperCase(Locale.ROOT);
+            try {
+                TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+                factory.init((KeyStore) null);
+                system = (X509ExtendedTrustManager) factory.getTrustManagers()[0];
+            } catch (GeneralSecurityException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String type, Socket socket) throws CertificateException {
+            if (!pin.isEmpty()) {
+                if (!fingerprint(chain[0]).equals(pin)) {
+                    refused = chain[0];
+                    throw new CertificateException("another certificate than the accepted one");
+                }
+                return;
+            }
+            try {
+                system.checkServerTrusted(chain, type, socket);
+            } catch (CertificateException e) {
+                refused = chain[0];
+                names = isGoodElsewhere(chain, type) ? names(chain[0]) : List.of();
+                throw e;
+            }
+        }
+
+        /** Whether only the name is wrong. */
+        private boolean isGoodElsewhere(X509Certificate[] chain, String type) {
+            try {
+                system.checkServerTrusted(chain, type);
+                return true;
+            } catch (CertificateException e) {
+                return false;
+            }
+        }
+
+        private static List<String> names(X509Certificate certificate) throws CertificateException {
+            List<String> names = new ArrayList<>();
+            var all = certificate.getSubjectAlternativeNames();
+            for (List<?> one : all == null ? List.<List<?>>of() : all) {
+                if (one.get(0).equals(2) && names.size() < 100) { // 2: a DNS name
+                    names.add(Clean.line(one.get(1).toString()).toLowerCase(Locale.ROOT));
+                }
+            }
+            return names;
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String type, SSLEngine engine) throws CertificateException {
+            throw new CertificateException("not used");
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String type) throws CertificateException {
+            throw new CertificateException("not used");
+        }
+
+        @Override
+        public void checkClientTrusted(X509Certificate[] chain, String type, Socket socket) throws CertificateException {
+            throw new CertificateException("not used");
+        }
+
+        @Override
+        public void checkClientTrusted(X509Certificate[] chain, String type, SSLEngine engine) throws CertificateException {
+            throw new CertificateException("not used");
+        }
+
+        @Override
+        public void checkClientTrusted(X509Certificate[] chain, String type) throws CertificateException {
+            throw new CertificateException("not used");
+        }
+
+        @Override
+        public X509Certificate[] getAcceptedIssuers() {
+            return system.getAcceptedIssuers();
+        }
+    }
+}

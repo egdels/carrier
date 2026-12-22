@@ -1,0 +1,314 @@
+package de.schliweb.carrier.desktop;
+
+import static de.schliweb.carrier.desktop.Texts.text;
+
+import de.schliweb.carrier.core.Account;
+import de.schliweb.carrier.core.Collector;
+import de.schliweb.carrier.core.Links;
+import de.schliweb.carrier.core.Tls;
+import java.io.File;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import javafx.application.Platform;
+import javafx.event.ActionEvent;
+import javafx.scene.Node;
+import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.Dialog;
+import javafx.scene.control.Label;
+import javafx.scene.control.PasswordField;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.VBox;
+import javafx.stage.FileChooser;
+import javafx.stage.Window;
+
+/** Everything the window asks. The tests answer in its place. */
+class Dialogs {
+    /** What the account dialog gives; the certificate in it is one the user has accepted. */
+    record Filled(Account account, String password) {}
+
+    static final ButtonType CANCEL = new ButtonType(text("cancel"), ButtonBar.ButtonData.CANCEL_CLOSE);
+
+    private final Window owner;
+
+    Dialogs(Window owner) {
+        this.owner = owner;
+    }
+
+    /** The tests fill dialogs in here. */
+    <T> Optional<T> show(Dialog<T> dialog) {
+        return dialog.showAndWait();
+    }
+
+    private <T> Dialog<T> dialog(String title) {
+        Dialog<T> dialog = new Dialog<>();
+        dialog.initOwner(owner);
+        dialog.setTitle(title);
+        dialog.setResizable(true);
+        if (owner != null && owner.getScene() != null) {
+            dialog.getDialogPane().getStylesheets().setAll(owner.getScene().getStylesheets());
+            dialog.getDialogPane().getStyleClass().addAll(owner.getScene().getRoot().getStyleClass().stream()
+                    .filter(name -> name.equals("dark")).toList());
+        }
+        return dialog;
+    }
+
+    static Label words(String text, String... styles) {
+        Label label = new Label(text);
+        label.setWrapText(true);
+        label.setMinHeight(Label.USE_PREF_SIZE);
+        label.setMaxWidth(520);
+        label.getStyleClass().addAll(styles);
+        return label;
+    }
+
+    private boolean ask(String title, String yes, Node... content) {
+        Dialog<ButtonType> dialog = dialog(title);
+        ButtonType ok = new ButtonType(yes, ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(ok, CANCEL);
+        // Return must not say yes to something nobody has read
+        ((Button) dialog.getDialogPane().lookupButton(ok)).setDefaultButton(false);
+        ((Button) dialog.getDialogPane().lookupButton(CANCEL)).setDefaultButton(true);
+        VBox box = new VBox(12, content);
+        box.setPrefWidth(520);
+        dialog.getDialogPane().setContent(box);
+        dialog.setResultConverter(button -> button);
+        return show(dialog).filter(button -> button == ok).isPresent();
+    }
+
+    void message(String title, String words) {
+        Dialog<ButtonType> dialog = dialog(title);
+        dialog.getDialogPane().getButtonTypes().add(new ButtonType(text("ok"), ButtonBar.ButtonData.OK_DONE));
+        dialog.getDialogPane().setContent(new VBox(words(words)));
+        show(dialog);
+    }
+
+    private static TextArea fixed(String text, int rows) {
+        TextArea area = new TextArea(text);
+        area.setEditable(false);
+        area.setWrapText(true);
+        area.setPrefRowCount(rows);
+        area.getStyleClass().add("mono");
+        return area;
+    }
+
+    /** Whether to open a link: where it leads stands there in full. */
+    boolean open(String shown, String link) {
+        if (link.toLowerCase(java.util.Locale.ROOT).startsWith("mailto:")) {
+            return ask(text("link.title"), text("link.open"), words(text("link.mail")), fixed(link, 2));
+        }
+        VBox box = new VBox(12);
+        if (Links.isMisleading(shown, link)) {
+            box.getChildren().add(words(text("link.misleading", shown.strip(), Links.host(link)), "warning"));
+        }
+        box.getChildren().addAll(words(text("link.leads")), words(Links.host(link), "host"));
+        if (Links.host(link).contains("xn--")) {
+            box.getChildren().add(words(text("link.foreign"), "warning"));
+        }
+        if (link.toLowerCase(java.util.Locale.ROOT).startsWith("http:")) {
+            box.getChildren().add(words(text("link.unencrypted")));
+        }
+        box.getChildren().add(fixed(link, 3));
+        return ask(text("link.title"), text("link.open"), box);
+    }
+
+    /** The certificate is good, but for other servers. */
+    private static String otherName(String host, Tls.Unknown unknown) {
+        String names = String.join(", ", unknown.names().stream().limit(5).toList()) + (unknown.names().size() > 5 ? " …" : "");
+        String likely = unknown.likely(host);
+        return likely.isEmpty() ? text("certificate.othername", names, host)
+                : text("certificate.othername.likely", names, host, likely);
+    }
+
+    boolean certificate(String host, Tls.Unknown unknown) {
+        if (!unknown.names().isEmpty()) {
+            message(text("certificate.title"), otherName(host, unknown));
+            return false;
+        }
+        String all = unknown.fingerprint();
+        String print = all.substring(0, 48) + "\n" + all.substring(48); // 16 bytes in a line
+        return ask(text("certificate.title"), text("certificate.accept"),
+                words(unknown.isChanged() ? text("certificate.changed", host) : text("certificate.unknown", host),
+                        unknown.isChanged() ? "warning" : "strong"),
+                words(text("certificate.compare")), fixed(print, 2),
+                words(text("certificate.details", unknown.subject(), unknown.issuer(), unknown.until()), "quiet"),
+                words(text("certificate.how"), "quiet"));
+    }
+
+    boolean remove(Account account) {
+        return ask(text("account.remove"), text("account.remove.yes"),
+                words(text("account.remove.words", account.name())));
+    }
+
+    Optional<String> password(Account account) {
+        Dialog<String> dialog = dialog(text("password.title"));
+        ButtonType ok = new ButtonType(text("ok"), ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(ok, CANCEL);
+        PasswordField password = new PasswordField();
+        password.setId("password");
+        dialog.getDialogPane().lookupButton(ok).disableProperty().bind(password.textProperty().isEmpty());
+        dialog.getDialogPane().setContent(new VBox(12, words(text("password.for", account.user(), account.host())), password));
+        dialog.setResultConverter(button -> button == ok ? password.getText() : null);
+        Platform.runLater(password::requestFocus);
+        return show(dialog);
+    }
+
+    File save(String name) {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle(text("save.title"));
+        chooser.setInitialFileName(name);
+        File downloads = new File(System.getProperty("user.home"), "Downloads");
+        if (downloads.isDirectory()) {
+            chooser.setInitialDirectory(downloads);
+        }
+        return chooser.showSaveDialog(owner);
+    }
+
+    /** Asks for an account, and only gives one the server has let in. */
+    Optional<Filled> account(Account before, boolean isFirst, boolean keepsPasswords) {
+        Dialog<Filled> dialog = dialog(before == null ? text("account.new") : text("account.change"));
+        ButtonType ok = new ButtonType(text("account.connect"), ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(ok, CANCEL);
+        TextField name = field("name", before == null ? "" : before.name(), text("account.name.hint"));
+        TextField host = field("host", before == null ? "" : before.host(), "mail.example.org");
+        TextField port = field("port", before == null ? "993" : String.valueOf(before.port()), "");
+        TextField user = field("user", before == null ? "" : before.user(), text("account.user.hint"));
+        PasswordField password = new PasswordField();
+        password.setId("password");
+        password.setPromptText(before == null ? "" : text("account.password.again"));
+        port.setPrefColumnCount(5);
+        port.setMaxWidth(80);
+        GridPane grid = new GridPane();
+        grid.setHgap(10);
+        grid.setVgap(8);
+        Node[] fields = {name, host, port, user, password};
+        String[] labels = {"account.name", "account.host", "account.port", "account.user", "account.password"};
+        for (int i = 0; i < fields.length; i++) {
+            Label label = new Label(text(labels[i]));
+            label.setMinWidth(Label.USE_PREF_SIZE);
+            label.setLabelFor(fields[i]);
+            grid.addRow(i, label, fields[i]);
+            GridPane.setHgrow(fields[i], Priority.ALWAYS);
+        }
+        Label said = words("");
+        said.setId("said");
+        VBox box = new VBox(12);
+        if (isFirst) {
+            box.getChildren().add(words(text("account.welcome")));
+        }
+        box.getChildren().addAll(grid, words(text("account.readonly"), "quiet"));
+        if (!keepsPasswords) {
+            box.getChildren().add(words(text("account.memory"), "warning"));
+        }
+        box.getChildren().add(said);
+        box.setPrefWidth(520);
+        dialog.getDialogPane().setContent(box);
+
+        Button connect = (Button) dialog.getDialogPane().lookupButton(ok);
+        AtomicBoolean isGone = new AtomicBoolean();
+        Filled[] result = {null};
+        dialog.setResultConverter(button -> button == ok ? result[0] : null);
+        dialog.setOnHidden(e -> isGone.set(true));
+        connect.addEventFilter(ActionEvent.ACTION, event -> {
+            if (result[0] != null) {
+                return; // the server has said yes
+            }
+            event.consume();
+            int number;
+            try {
+                number = Integer.parseInt(port.getText().strip());
+            } catch (NumberFormatException e) {
+                number = 0;
+            }
+            String where = host.getText().strip();
+            if (where.isEmpty() || user.getText().isBlank() || password.getText().isEmpty() || number < 1 || number > 65535) {
+                tell(said, text("account.incomplete"), true);
+                return;
+            }
+            Account wanted = new Account(before == null ? Desk.newId() : before.id(),
+                    name.getText().isBlank() ? user.getText().strip() : name.getText().strip(), where, number,
+                    user.getText().strip(), before != null && before.host().equalsIgnoreCase(where)
+                            && before.port() == number ? before.pin() : "");
+            grid.setDisable(true);
+            connect.setDisable(true);
+            tell(said, text("account.trying"), false);
+            attempt(wanted, password.getText(), isGone, new Outcome() {
+                @Override
+                public void good(Account account) {
+                    result[0] = new Filled(account, password.getText());
+                    dialog.setResult(result[0]);
+                    dialog.close();
+                }
+
+                @Override
+                public void bad(String words) {
+                    grid.setDisable(false);
+                    connect.setDisable(false);
+                    tell(said, words, true);
+                }
+            });
+        });
+        Platform.runLater(() -> (before == null ? name : password).requestFocus());
+        return show(dialog);
+    }
+
+    private interface Outcome {
+        void good(Account account);
+
+        void bad(String words);
+    }
+
+    private void attempt(Account account, String password, AtomicBoolean isGone, Outcome outcome) {
+        Thread thread = new Thread(() -> {
+            Exception problem = null;
+            try {
+                Collector.check(account, password);
+            } catch (Exception e) {
+                problem = e;
+            }
+            Exception e = problem;
+            Platform.runLater(() -> {
+                if (isGone.get()) {
+                    return;
+                }
+                if (e == null) {
+                    outcome.good(account);
+                } else if (e instanceof Tls.Unknown unknown && !unknown.names().isEmpty()) {
+                    outcome.bad(otherName(account.host(), unknown));
+                } else if (e instanceof Tls.Unknown unknown) {
+                    if (certificate(account.host(), unknown)) {
+                        attempt(account.withPin(unknown.fingerprint()), password, isGone, outcome);
+                    } else {
+                        outcome.bad(text("certificate.refused"));
+                    }
+                } else {
+                    outcome.bad(text("account.failed", Show.problem(e)));
+                }
+            });
+        }, "check");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private static void tell(Label label, String words, boolean isBad) {
+        label.setText(words);
+        label.getStyleClass().remove("warning");
+        if (isBad) {
+            label.getStyleClass().add("warning");
+        }
+        if (label.getScene() != null && label.getScene().getWindow() != null) {
+            label.getScene().getWindow().sizeToScene();
+        }
+    }
+
+    private static TextField field(String id, String text, String prompt) {
+        TextField field = new TextField(text);
+        field.setId(id);
+        field.setPromptText(prompt);
+        return field;
+    }
+}
