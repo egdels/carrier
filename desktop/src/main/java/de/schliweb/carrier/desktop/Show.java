@@ -101,8 +101,13 @@ final class Show {
                 return text("problem.tls");
             }
         }
+        if (e instanceof Secrets.Unreachable) {
+            return text("problem.keyring");
+        }
         String said = e.getMessage();
-        return said == null || said.isBlank() || !(e instanceof IOException) ? e.toString()
+        // Only what the core or a server said in its own words; the words of Java help nobody.
+        return said == null || said.isBlank() || !(e instanceof IOException)
+                ? text("problem.inner", e.getClass().getSimpleName())
                 : de.schliweb.carrier.core.Clean.line(said);
     }
 }

@@ -56,6 +56,7 @@ tasks.named('jar') { dependsOn onlyJavaFx }
 // Java's own door for debuggers is shut, and nothing from the memory is written to disk if the app crashes.
 def jvmOptions = [
     '-XX:+DisableAttachMechanism',
+    '-XX:-UsePerfData', // no file in the temporary folder that tells others what runs here
     '-XX:-HeapDumpOnOutOfMemoryError',
     '-XX:-CreateCoredumpOnCrash',
     '-XX:+SuppressFatalErrorMessage',

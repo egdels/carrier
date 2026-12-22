@@ -132,6 +132,7 @@ final class Window {
     private final BorderPane root = new BorderPane();
     final javafx.scene.control.MenuBar menus = new javafx.scene.control.MenuBar();
     private final Label nothing = new Label();
+    final Button first = new Button(text("account.new"));
     final MenuButton accounts = new MenuButton(text("accounts"));
     private final Map<String, Collector.State> states = new HashMap<>();
     /** Lists and searches; a newer one makes the one before give up. */
@@ -210,7 +211,13 @@ final class Window {
         nothing.getStyleClass().add("quiet");
         nothing.setWrapText(true);
         nothing.setPadding(new Insets(20));
-        list.setPlaceholder(nothing);
+        first.setMnemonicParsing(false);
+        first.setOnAction(e -> newAccount(true));
+        first.managedProperty().bind(first.visibleProperty());
+        first.setVisible(false);
+        javafx.scene.layout.VBox empty = new javafx.scene.layout.VBox(4, nothing, first);
+        empty.setAlignment(Pos.CENTER);
+        list.setPlaceholder(empty);
         list.getSelectionModel().setSelectionMode(javafx.scene.control.SelectionMode.MULTIPLE);
         list.getSelectionModel().getSelectedItems().addListener((javafx.collections.ListChangeListener<Item>) change -> {
             if (!isFilling) {
@@ -851,8 +858,10 @@ final class Window {
                 count.setText("");
                 return;
             }
-            nothing.setText(!terms.isEmpty() ? text("search.nothing") : place == null || place.folder() == null
-                    ? text("list.choose") : text("list.empty"));
+            boolean isNew = desk != null && desk.collectors().isEmpty();
+            first.setVisible(isNew);
+            nothing.setText(isNew ? text("start.none") : !terms.isEmpty() ? text("search.nothing")
+                    : place == null || place.folder() == null ? text("list.choose") : text("list.empty"));
             List<Item> items = hidden.isEmpty() ? listed.items() : withoutHidden(listed.items());
             count.setText(!terms.isEmpty() ? text(items.size() == 1 ? "search.one" : "search.count", items.size())
                     : place != null && place.folder() != null ? place.name() + " – " + items.size() : "");

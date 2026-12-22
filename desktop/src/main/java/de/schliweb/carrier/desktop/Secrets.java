@@ -41,27 +41,42 @@ public interface Secrets {
             return new Memory();
         }
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        try {
+        return lastingOr(folder.resolve("keyring"), () -> {
             if (os.contains("mac")) {
                 return new Keychain("Carrier");
             }
             if (os.contains("win")) {
                 return new Dpapi(folder.resolve("secrets.properties"));
             }
-            Path mark = folder.resolve("keyring");
+            SecretService service = new SecretService("de.schliweb.carrier.Password");
             try {
-                SecretService service = new SecretService("de.schliweb.carrier.Password");
                 service.get("probe"); // libsecret may be there and nobody behind it
-                if (!java.nio.file.Files.exists(mark)) {
-                    java.nio.file.Files.createFile(mark);
-                }
-                return service;
-            } catch (IOException | RuntimeException | LinkageError e) {
-                return instead(mark, e);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
             }
+            return service;
+        });
+    }
+
+    interface Making {
+        Secrets make() throws IOException;
+    }
+
+    /**
+     * The store of the system, and a mark that it was had once. Without it: memory, but only where
+     * the store never worked, on every system.
+     */
+    static Secrets lastingOr(Path mark, Making making) throws IOException {
+        Secrets made;
+        try {
+            made = making.make();
         } catch (RuntimeException | LinkageError e) {
-            return new Memory();
+            return instead(mark, e);
         }
+        if (!java.nio.file.Files.exists(mark)) {
+            java.nio.file.Files.createFile(mark);
+        }
+        return made;
     }
 
     final class Unreachable extends IOException {

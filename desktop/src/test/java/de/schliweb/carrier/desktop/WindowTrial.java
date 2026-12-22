@@ -459,6 +459,7 @@ public class WindowTrial {
             return true;
         });
         until("dialog", () -> account.get() != null);
+        until("an empty window says why and offers the way on", () -> get(() -> window.first.isVisible()));
         until("refused", () -> label(account.get(), "said").getText().contains("lehnt"));
         assertTrue(said.get(), said.get().contains("bürgt niemand"));
         picture2("account", account.get());

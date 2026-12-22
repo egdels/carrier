@@ -2,7 +2,9 @@ package de.schliweb.carrier.desktop;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
@@ -115,5 +117,28 @@ public class DeskTest {
         assertTrue(Secrets.instead(mark, null) instanceof Secrets.Memory);
         java.nio.file.Files.createFile(mark);
         assertThrows(IOException.class, () -> Secrets.instead(mark, new IOException("locked")));
+    }
+
+    /** On every system: a store that worked once and fails now must not be replaced by an empty one. */
+    @Test
+    public void aStoreThatWorkedOnceIsNotReplacedByMemory() throws Exception {
+        Path mark = temporary.getRoot().toPath().resolve("keyring");
+        Secrets.Making broken = () -> {
+            throw new UnsatisfiedLinkError("no library");
+        };
+        assertTrue("never worked: memory", Secrets.lastingOr(mark, broken) instanceof Secrets.Memory);
+        assertFalse(java.nio.file.Files.exists(mark));
+        Secrets good = new Secrets.Memory();
+        assertSame(good, Secrets.lastingOr(mark, () -> good));
+        assertTrue(java.nio.file.Files.exists(mark));
+        assertThrows(Secrets.Unreachable.class, () -> Secrets.lastingOr(mark, broken));
+    }
+
+    @Test
+    public void wordsOfJavaAreNotShown() {
+        String said = Show.problem(new IllegalStateException("java.lang.Foo: bar"));
+        assertFalse(said, said.contains("bar"));
+        assertTrue(said, said.contains("IllegalStateException"));
+        assertFalse(Show.problem(new Secrets.Unreachable(null)).contains("keyring cannot"));
     }
 }
