@@ -122,9 +122,16 @@ public record Address(String name, String address) {
         return "";
     }
 
+    /** In signs of Java. Longer names are cut, so that the address after them is always shown. */
+    static final int LONGEST_NAME = 100;
+
     private static void add(List<Address> all, String text, String comment, String inside) {
         // Read only now: an encoded name that holds "<other@address>" stays a name.
         String name = Clean.line(Codes.words(text.strip()));
+        if (inside != null && name.length() > LONGEST_NAME) {
+            // Nobody is called that; it is there to push the address out of sight.
+            name = name.substring(0, name.offsetByCodePoints(0, name.codePointCount(0, LONGEST_NAME) - 1)) + "…";
+        }
         if (inside != null) {
             all.add(new Address(name, Clean.line(inside)));
         } else if (name.contains("@")) {

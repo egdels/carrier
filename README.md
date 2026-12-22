@@ -27,6 +27,28 @@ looked at for a second is marked as read, one you have answered as answered.
 
 See [SECURITY-CONCEPT.md](SECURITY-CONCEPT.md) for what protects you, and what does not.
 
+## On Android
+
+The same core in an app for Android 14 and newer, without any foreign code: accounts, folders, the list, searching while
+typing, reading (formatted or as text, with the pictures that came along), read and unread, stars, moving, the trash with
+*Undo*, writing, answering, passing on, drafts and sending. It is begun and not released yet.
+
+- Every letter is read in a process of its own that Android keeps away from the network, the files and the keys.
+- The key for everything kept on the device is in the Android Keystore; letters, drafts and the accounts are encrypted
+  with it, and nothing goes into a backup.
+- Letters are in no screenshot and not in the overview of the apps unless you allow it, and the app can ask for the
+  device's lock when it is opened (menu ⋮, *Notices and the screen*).
+- Made to be used without sight too: every field and button is named for a screen reader, and type up to double size
+  fits.
+- New mail comes by itself while the app is open. If you want, the system lets it look about every quarter of an hour
+  otherwise, and a notice says how many came; who wrote and about what only if you want that too, and never on a locked
+  screen. Without this nothing runs in the background.
+- What is being written is kept three seconds after a change and when the app leaves the front.
+
+Not there yet: several letters at once, addresses offered while typing, making and renaming folders, sharing from other
+apps into a letter, mail told at once (that would need a notice shown all the time). All attachments together may have
+25 MB. Tried on emulators with Android 14 and 17 against the mail servers of its own tests, not on a telephone.
+
 ## Limits
 
 - Sending needs a server that takes TLS from the first byte (port 465), with the login of the IMAP server.
@@ -57,7 +79,14 @@ JDK 25.0.5.1 or newer. JavaFX is the only foreign code in the app.
 `-Ptrial=<folder>` puts pictures of the window there; `:core:test --tests '*measure' -Pmeasure -i` measures the search.
 `-Dcarrier.data=<folder>` keeps the data elsewhere, `-Dcarrier.passwords=memory` leaves the keychain alone.
 
-`core` is plain Java 17 without a window, for an Android app later. `desktop` is the JavaFX app.
+`core` is plain Java 17 without a window. `desktop` is the JavaFX app, `app` the one for Android; it is built only
+if `local.properties` names an Android SDK (`sdk.dir=…`), so that the desktop builds without one.
+
+    ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+    adb shell am instrument -w de.schliweb.carrier.test/de.schliweb.carrier.CoreOnAndroid    # the core's tests and the app's
+    adb shell am instrument -e demo full de.schliweb.carrier.test/de.schliweb.carrier.CoreOnAndroid   # invented letters to look at
+
+See [ANDROID.md](ANDROID.md) for what is different there.
 
 ## License
 

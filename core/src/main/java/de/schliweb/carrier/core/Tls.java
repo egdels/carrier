@@ -106,6 +106,11 @@ public final class Tls {
         }
     }
 
+    /** Those of TLS 1.3, and of TLS 1.2 the ones with ECDHE and AES-GCM (BSI TR-02102-2) or ChaCha20. */
+    private static final List<String> SUITES = List.of("TLS_AES_256_GCM_SHA384", "TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256",
+            "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256");
+
     /** @param pin the fingerprint of the certificate the user has accepted, or empty */
     static SSLSocket connect(String host, int port, String pin, int timeout) throws IOException {
         Trust trust = new Trust(pin);
@@ -126,6 +131,12 @@ public final class Tls {
             SSLParameters parameters = socket.getSSLParameters();
             parameters.setProtocols(new String[] {"TLSv1.3", "TLSv1.2"});
             parameters.setEndpointIdentificationAlgorithm("HTTPS"); // the name has to be right
+            // With TLS 1.2 only what keeps earlier letters secret if the server's key gets out later, and no CBC.
+            java.util.Set<String> offered = java.util.Set.of(socket.getSupportedCipherSuites());
+            String[] good = SUITES.stream().filter(offered::contains).toArray(String[]::new);
+            if (good.length > 0) {
+                parameters.setCipherSuites(good);
+            }
             socket.setSSLParameters(parameters);
             try {
                 socket.startHandshake();

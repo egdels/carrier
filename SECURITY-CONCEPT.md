@@ -80,9 +80,42 @@ Anybody can send a letter, so every letter is taken for hostile.
   keychain refuses, the app says so and stops; it does not throw the letters away.
 - No debugger can attach through Java, and no memory is written to disk in a crash.
 
+## On Android
+
+The same core, so everything above about strangers' letters, the way to the server, sending, moving and deleting holds
+there as well. What differs:
+
+- **The reading process** is a service that Android runs as an *isolated process*: no network, no files, no keys, no
+  permissions. The app hands it the letter through a pipe and checks every answer anew.
+- **The key** for everything kept on the device is an AES key of 256 bits made in the Android Keystore; it never leaves
+  it, and where the device has secure hardware it is kept there. It wraps (AES-GCM) the key of the store and the
+  passwords. Letters, drafts and opened letters are encrypted as on the computer: AES-256-GCM, a key per file derived
+  with HMAC-SHA-256 from the store's key, the file's own number and its name, each piece bound to its place.
+- **The accounts** (servers, user names, your name, address, signature, accepted certificates) are encrypted the same
+  way on Android (`accounts.bin`). Only the three settings of the app itself are an open file.
+- **Nothing goes into a backup** or onto another device; unencrypted traffic is switched off for the whole app.
+- **TLS** 1.3 or 1.2, and with 1.2 only ECDHE with AES-GCM or ChaCha20 (BSI TR-02102-2). This holds on the computer too.
+  A server for which an authority vouched and which then shows a certificate nobody vouches for is shown as a warning.
+- **The screen**: letters are in no screenshot, no recording and not in the overview of the apps, unless you allow it.
+  No other app can lay a window over the app or its questions. The keyboard is asked not to learn from what is typed,
+  and nothing is offered to a password manager.
+- **A lock of its own**, if you want it: after a minute away and at every start the device's lock is asked for. It
+  guards the screen only; the keys are not bound to it. Without a screen lock on the device the list says so.
+- **The system's log** gets the kind of a problem, never what a server or a letter said.
+- **In the background** nothing runs unless you ask for notices; then about every quarter of an hour, not with a low
+  battery, and a large mailbox is not fetched over a network that is paid by the amount. A minute after the app has
+  left the front, the connections are closed and the lists leave the memory.
+- **Files from other apps** are only taken through the system's chooser (`content:`), never by a path.
+
+Not on Android: the mark against older files put back (see below). An app's files cannot be written by other apps
+there; who can, on a rooted or unlocked device, can do more than that.
+
 ## What it does not protect from
 
 - **Another program running as you**, or somebody at your unlocked computer.
+- **On Android: a rooted device, or one whose system is taken over**, and somebody with the unlocked device in hand
+  if the app's own lock is off. The app does not check whether the device is rooted, and a managing organisation
+  cannot set it up from afar (no managed configuration).
 - **The server**, and those of the recipients. They see all mail that is not itself encrypted.
 - Without encryption: servers, user names, your name, address and signature (`accounts.properties`), and the number and
   sizes of files. Attachments you save are ordinary files.

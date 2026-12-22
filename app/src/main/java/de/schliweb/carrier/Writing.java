@@ -29,9 +29,13 @@ import java.util.concurrent.Future;
  * The screen a letter is written on. It stays until the server has said yes, so that nothing written is lost
  * when sending fails; and what stands there is kept on the device a moment after every change, since the
  * system may end the app whenever it is not in front.
+ *
+ * <p>It belongs to the process, not to a screen: Android builds the screen anew when the device goes dark or
+ * the type gets larger, and the letter, its files and a sending that is under way have to outlive that. What
+ * would have to be asked while no screen is there waits until one is.
  */
 final class Writing {
-    /** Where the letter goes. Only {@link #ended} is called on the main thread. */
+    /** Where the letter goes. Never called on the main thread, and it knows of no screen. */
     interface Office {
         void send(Draft draft, String id) throws IOException;
 
@@ -46,13 +50,9 @@ final class Writing {
 
         /** Into the folder for drafts. */
         void toServer(Draft draft, String id) throws IOException;
-
-        /**
-         * @param isKept on this device, to go on with
-         * @param isSent it is on its way
-         */
-        void ended(boolean isKept, boolean isSent);
     }
+
+    private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
 
     /** That long after a change it is kept, and with it what was typed since. The tests have less patience. */
     static volatile long keepAfter = 3000;
@@ -63,23 +63,29 @@ final class Writing {
      */
     static final long MOST_BYTES = 25L << 20;
 
-    final View view;
+    /** As it is shown now; another one after {@link #attach}. */
+    View view;
     /** Names it among those kept on the device. */
     final String key;
-    private final MainActivity screen;
+    private MainActivity screen;
     private final Draft begun;
     private final Office office;
-    private final EditText to;
-    private final EditText cc;
-    private final EditText bcc;
-    private final EditText subject;
-    private final EditText text;
-    private final LinearLayout attached;
-    private final TextView status;
+    private EditText to;
+    private EditText cc;
+    private EditText bcc;
+    private EditText subject;
+    private EditText text;
+    private LinearLayout attached;
+    private TextView status;
     /** What could not be attached: stays in sight until the letter is sent, or somebody would miss it. */
-    private final TextView lost;
-    private final Button send;
-    private final Button attach;
+    private TextView lost;
+    private Button send;
+    private Button attach;
+    private String said = "";
+    private boolean isSaidBad;
+    private boolean isEnabled = true;
+    /** What has to be asked or told once a screen is there again. */
+    private Runnable waiting;
     private final Runnable keepSoon = () -> keep(this.isUnsure);
     private boolean isKeepingSoon;
     /** One after the other, so that an older state never replaces a newer one. */
@@ -109,8 +115,35 @@ final class Writing {
         id = before == null ? Draft.newId(begun.from()) : before;
         isChanged = before != null;
 
+        for (Draft.File one : begun.files()) {
+            take(one);
+        }
+        if (isUnsure) {
+            said = screen.getString(R.string.write_unsure_short);
+            isSaidBad = true;
+        }
+        build(begun);
+    }
+
+    /** Another screen has come in place of the one before: everything is drawn anew, as it stands. */
+    void attach(MainActivity fresh) {
+        Draft now = draft();
+        screen = fresh;
+        build(now);
+        Runnable asked = waiting;
+        waiting = null;
+        if (asked != null) {
+            asked.run();
+        }
+    }
+
+    private boolean isShown() {
+        return !screen.isDestroyed() && !screen.isFinishing();
+    }
+
+    private void build(Draft now) {
         LinearLayout all = Ui.column(screen);
-        view = all; // before anything is attached: that counts as a change
+        view = all;
         LinearLayout top = new LinearLayout(screen);
         top.setGravity(Gravity.CENTER_VERTICAL);
         Button back = button("‹ " + screen.getString(R.string.back), "back");
@@ -126,7 +159,7 @@ final class Writing {
         top.addView(send);
         all.addView(top, Ui.wide());
 
-        status = Ui.text(screen, "", true);
+        status = Ui.aloud(Ui.text(screen, "", true));
         status.setTag("status");
         status.setPadding(Ui.dp(screen, 16), 0, Ui.dp(screen, 16), 0);
         status.setVisibility(View.GONE);
@@ -141,27 +174,29 @@ final class Writing {
         from.setPadding(Ui.dp(screen, 4), Ui.dp(screen, 4), 0, Ui.dp(screen, 4));
         form.addView(from, Ui.wide());
         int people = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-        to = field(form, R.string.write_to, Draft.written(begun.to()), people, "to");
-        cc = field(form, R.string.write_cc, Draft.written(begun.cc()), people, "cc");
-        bcc = field(form, R.string.write_bcc, Draft.written(begun.bcc()), people, "bcc");
-        subject = field(form, R.string.write_subject, begun.subject(),
+        to = field(form, R.string.write_to, written(now.to()), people, "to");
+        cc = field(form, R.string.write_cc, written(now.cc()), people, "cc");
+        bcc = field(form, R.string.write_bcc, written(now.bcc()), people, "bcc");
+        subject = field(form, R.string.write_subject, now.subject(),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, "subject");
         attached = Ui.column(screen);
         form.addView(attached, Ui.wide());
-        lost = Ui.text(screen, "", true);
+        lost = Ui.aloud(Ui.text(screen, "", true));
         lost.setTag("lost");
         lost.setVisibility(View.GONE);
         form.addView(lost, Ui.wide());
-        text = new EditText(screen);
+        text = Ui.input(screen);
         text.setTag("text");
         text.setGravity(Gravity.TOP | Gravity.START);
         text.setMinLines(8);
         text.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         text.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        text.setText(begun.text());
+        text.setText(now.text());
         form.addView(text, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         all.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        begun.files().forEach(this::add);
+        files.forEach(this::show);
+        lost.setText(String.join("\n", missing));
+        lost.setVisibility(missing.isEmpty() ? View.GONE : View.VISIBLE);
 
         TextWatcher watcher = new TextWatcher() {
             @Override
@@ -178,11 +213,15 @@ final class Writing {
         for (EditText one : List.of(to, cc, bcc, subject, text)) {
             one.addTextChangedListener(watcher);
         }
-        if (isUnsure) {
-            tell(screen.getString(R.string.write_unsure_short), true);
-        }
-        (begun.to().isEmpty() ? to : text).requestFocus();
+        tell(said, isSaidBad);
+        enable(isEnabled);
+        (now.to().isEmpty() ? to : text).requestFocus();
         text.setSelection(0);
+    }
+
+    /** What could not be read for sure was kept as it stood: it is put back the same. */
+    private static String written(List<Address> all) {
+        return all.size() == 1 && all.get(0).name().isEmpty() && !Draft.isGood(all.get(0)) ? all.get(0).address() : Draft.written(all);
     }
 
     private Button button(String words, String tag) {
@@ -198,7 +237,7 @@ final class Writing {
     }
 
     private EditText field(LinearLayout form, int hint, String value, int type, String tag) {
-        EditText field = new EditText(screen);
+        EditText field = Ui.input(screen);
         field.setHint(hint);
         field.setInputType(type);
         // Over several lines: a name can be made as long as it takes to push the real address out of sight.
@@ -217,7 +256,7 @@ final class Writing {
         isChanged = true;
         if (!isKeepingSoon && !isEnded) {
             isKeepingSoon = true;
-            view.postDelayed(keepSoon, keepAfter);
+            MAIN.postDelayed(keepSoon, keepAfter);
         }
     }
 
@@ -235,7 +274,7 @@ final class Writing {
 
     /** Gives what went wrong, or null if it is kept. */
     private Future<Exception> keep(boolean wasSending) {
-        view.removeCallbacks(keepSoon);
+        MAIN.removeCallbacks(keepSoon);
         isKeepingSoon = false;
         Draft draft = draft();
         return keeping.submit(() -> {
@@ -243,7 +282,7 @@ final class Writing {
                 office.keep(draft, id, wasSending);
                 return null;
             } catch (IOException | RuntimeException e) {
-                screen.runOnUiThread(() -> tell(screen.getString(R.string.write_notkept, Ui.why(e)), true));
+                MAIN.post(() -> tell(screen.getString(R.string.write_notkept, Ui.why(e)), true));
                 return e;
             }
         });
@@ -263,33 +302,40 @@ final class Writing {
                 try {
                     office.drop();
                 } catch (IOException | RuntimeException e) {
-                    android.util.Log.w("Carrier", "a draft stays", e);
+                    Carrier.complain("a draft stays", e);
                 }
             }).get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (ExecutionException | RuntimeException e) {
-            android.util.Log.w("Carrier", "a draft stays", e);
+            Carrier.complain("a draft stays", e);
         }
     }
 
-    private void end(boolean isKept, boolean isSent) {
+    /**
+     * @param isSent it is on its way
+     */
+    private void end(boolean isSent) {
         isEnded = true;
-        view.removeCallbacks(keepSoon);
+        waiting = null;
+        MAIN.removeCallbacks(keepSoon);
         keeping.shutdown();
-        office.ended(isKept, isSent);
+        Carrier.ended(this, isSent ? screen.getString(R.string.write_sent) : null);
+        if (isShown()) {
+            screen.writingEnded(this);
+        }
     }
 
     /** Not on the main thread, where nothing waits for a file. */
     private void dropAndEnd(boolean isSent) {
         isSending = true; // nothing else is begun meanwhile
         enable(false);
-        view.removeCallbacks(keepSoon);
+        MAIN.removeCallbacks(keepSoon);
         new Thread(() -> {
             drop();
-            screen.runOnUiThread(() -> {
+            MAIN.post(() -> {
                 isSending = false;
-                end(false, isSent);
+                end(isSent);
             });
         }, "drop draft").start();
     }
@@ -346,17 +392,17 @@ final class Writing {
             }
             Exception e = problem;
             Exception here = notHere;
-            screen.runOnUiThread(() -> {
+            MAIN.post(() -> {
                 isSending = false;
                 if (e != null && here != null) { // neither there nor here: only the screen has it
                     enable(true);
                     tell(screen.getString(R.string.write_savednowhere, Ui.why(e), Ui.why(here)), true);
                     return;
                 }
-                if (e != null) {
+                if (e != null && isShown()) {
                     screen.say(screen.getString(R.string.write_leave_title), screen.getString(R.string.write_savedhere, Ui.why(e)));
                 }
-                end(e != null, false);
+                end(false); // if it is kept here, it is offered above the list
             });
         }, "save draft").start();
     }
@@ -401,13 +447,28 @@ final class Writing {
         lost.setVisibility(View.VISIBLE);
     }
 
-    private void add(Draft.File file) {
+    /** False if it is too much; that is said then. */
+    private boolean take(Draft.File file) {
         if (file.content().length > room()) {
-            miss(screen.getString(R.string.write_notattached, file.name(),
+            missing.add(screen.getString(R.string.write_notattached, file.name(),
                     screen.getString(R.string.write_toomuch, Formatter.formatShortFileSize(screen, MOST_BYTES))));
-            return;
+            return false;
         }
         files.add(file);
+        return true;
+    }
+
+    private void add(Draft.File file) {
+        if (take(file)) {
+            show(file);
+            changed();
+        } else {
+            lost.setText(String.join("\n", missing));
+            lost.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void show(Draft.File file) {
         Button chip = new Button(screen);
         chip.setAllCaps(false);
         chip.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -416,13 +477,17 @@ final class Writing {
         chip.setTag("file");
         chip.setOnClickListener(v -> {
             if (!isSending) {
-                files.remove(file);
-                attached.removeView(chip);
-                changed();
+                // Asked first: one touch at the wrong place would take a file out that is missed only by who gets the letter.
+                new Asking(screen).setMessage(screen.getString(R.string.write_detach, file.name())).setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(R.string.write_detach_yes, (dialog, which) -> {
+                            if (!isSending && files.remove(file)) {
+                                attached.removeView(chip);
+                                changed();
+                            }
+                        }).show();
             }
         });
         attached.addView(chip, Ui.wide());
-        changed();
     }
 
     // ---- Sending
@@ -495,14 +560,18 @@ final class Writing {
         new Thread(() -> {
             Exception problem = null;
             try {
-                kept.get();
+                Exception notKept = kept.get();
+                if (notKept != null) {
+                    // Without that mark a letter that may have gone would later be offered as one that has not.
+                    throw new IOException(screen.getString(R.string.write_notkept, Ui.why(notKept)));
+                }
                 office.send(draft, id);
                 drop();
             } catch (Throwable e) {
                 problem = known(e);
             }
             Exception e = problem;
-            screen.runOnUiThread(() -> sent(draft, e));
+            MAIN.post(() -> sent(draft, e));
         }, "send").start();
     }
 
@@ -522,11 +591,21 @@ final class Writing {
                 problem = new Collector.NoCopy(e instanceof IOException known ? known : new IOException(e));
             }
             Exception e = problem;
-            screen.runOnUiThread(() -> sent(draft, e));
+            MAIN.post(() -> sent(draft, e));
         }, "copy").start();
     }
 
     private void sent(Draft draft, Exception problem) {
+        if (problem != null && !isShown()) {
+            // Nobody is there to be told or asked. It stays as it is, marked as being sent if nobody knows,
+            // and is said when a screen comes; if the app ends before, it is offered above the list.
+            isUnsure |= problem instanceof Smtp.Unsure;
+            if (!(problem instanceof Collector.NoCopy)) {
+                keep(isUnsure);
+            }
+            waiting = () -> sent(draft, problem);
+            return;
+        }
         if (problem instanceof Collector.NoCopy copy) {
             // The text is only here now: it goes when somebody says so.
             String why = copy.hasNoFolder() ? screen.getString(R.string.write_nofolder)
@@ -544,7 +623,7 @@ final class Writing {
         }
         isSending = false;
         if (problem == null) {
-            end(false, true);
+            end(true);
             return;
         }
         enable(true);
@@ -564,6 +643,7 @@ final class Writing {
     }
 
     private void enable(boolean is) {
+        isEnabled = is;
         for (EditText one : List.of(to, cc, bcc, subject, text)) {
             one.setEnabled(is);
         }
@@ -575,6 +655,8 @@ final class Writing {
     }
 
     private void tell(String words, boolean isBad) {
+        said = words;
+        isSaidBad = isBad;
         status.setText(words);
         status.setVisibility(words.isEmpty() ? View.GONE : View.VISIBLE);
         Ui.bold(status, isBad);

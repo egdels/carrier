@@ -97,7 +97,7 @@
     <string name="link_foreign">The address has special signs in it that can look like others.</string>
     <string name="link_unencrypted">The connection there is not encrypted.</string>
     <string name="mail_title">E-mail address</string>
-    <string name="mail_words">Writing letters comes with a later version.</string>
+    <string name="mail_words">“Write” begins a letter to this address from the account that is shown. Only the address and the subject are taken from the link.</string>
     <string name="undo">Undo</string>
     <string name="notice_close">Close this notice</string>
     <string name="mark_unread">Unread</string>
@@ -194,7 +194,7 @@
     <string name="sender_trying">Checking the login …</string>
     <string name="sender_failed">That did not work: %1$s</string>
     <string name="sender_refused">The server refuses the user name or the password.</string>
-    <string name="notice_menu">Being told of new letters …</string>
+    <string name="notice_menu">Notices and the screen …</string>
     <string name="notice_title">New letters</string>
     <string name="notice_watch">Look for new letters in the background and tell me</string>
     <string name="notice_more">With who wrote and about what</string>
@@ -206,4 +206,36 @@
         <item quantity="one">One new letter</item>
         <item quantity="other">%1$d new letters</item>
     </plurals>
+    <string name="letter_long">The mail is very large and therefore shown as text.</string>
+    <string name="save_again">please try once more</string>
+    <string name="cert_lost_words">Until now an authority that this device trusts vouched for this server. For this certificate nobody does. That happens when the server was changed, and when somebody is in between: if you did not change it yourself, cancel. Nothing has been sent.</string>
+    <string name="settings_title">Notices and the screen</string>
+    <string name="screen_open">Allow pictures of the screen</string>
+    <string name="screen_words">Without this, letters appear in no screenshot, no recording and not in the overview of the open apps.</string>
+    <string name="device_open">This device has no screen lock. Whoever picks it up can read all letters.</string>
+    <string name="lock_setting">Ask for the device’s lock when Carrier is opened</string>
+    <string name="lock_setting_words">After a minute away, and at every start: fingerprint, face or the device’s PIN. It guards the screen against whoever holds the unlocked device; it is no second password for the letters.</string>
+    <string name="lock_words">Open with the device’s lock</string>
+    <string name="lock_shut">Carrier stays shut until the device’s lock was opened.</string>
+    <string name="lock_open">Open</string>
+    <string name="pane_list">List of letters</string>
+    <string name="pane_letter">Letter</string>
+    <string name="pane_account">Account</string>
+    <string name="row_unread">unread</string>
+    <string name="row_star">starred</string>
+    <string name="row_attachment">with attachment</string>
+    <string name="menu">Menu</string>
+    <string name="menu_account">Account “%1$s” …</string>
+    <string name="about_menu">About Carrier</string>
+    <string name="about_version">Carrier %1$s</string>
+    <string name="about_words">Carrier fetches the letters of your own IMAP server and keeps them encrypted on this device. It talks to nobody but the servers you have entered: no advertising, no statistics, no reports of errors. Pictures and other content from the net are never loaded. Passwords are kept in the device’s key store.\n\nIt is free software under the following licence.</string>
+    <string name="account_password_again">Please enter the password again: it is checked with the server before the account is changed.</string>
+    <string name="letter_save_named">Save attachment %1$s</string>
+    <string name="write_detach_yes">Remove</string>
+    <string name="why_nohost">The server was not found. Is the name right, and is there a connection to the net?</string>
+    <string name="why_timeout">The server did not answer in time.</string>
+    <string name="why_noconnection">No connection to the server.</string>
+    <string name="why_broken">The connection broke off.</string>
+    <string name="title_says">%1$s, %2$d unread. Choose a folder</string>
+    <string name="mark_unread_says">Mark unread</string>
 </resources>

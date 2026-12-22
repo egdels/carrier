@@ -208,6 +208,33 @@ public class ShelfTest {
         }
     }
 
+    /** Tidying needs room for a second copy. On a full disk it is put off, and nothing kept is lost over it. */
+    @Test
+    public void withoutRoomNothingIsTidiedAndNothingLost() throws Exception {
+        Path at = folder.getRoot().toPath();
+        try (Shelf shelf = filled(at)) {
+            List<Shelf.Fresh> many = new ArrayList<>();
+            for (int k = 0; k < 30_000; k++) {
+                many.add(fresh(1, 100 + k, "Werbung", "unnütz " + k));
+            }
+            shelf.add(many);
+            shelf.remove(1, many.stream().map(f -> f.entry().uid()).toList());
+        }
+        long before = size(at);
+        Shelf.room = where -> 1000;
+        try (Shelf shelf = Shelf.open(at, key)) {
+            assertEquals(2, shelf.count(1));
+            assertEquals("Betrag 40 €", shelf.text(shelf.entry(1, 1)));
+        } finally {
+            Shelf.room = where -> where.toFile().getUsableSpace();
+        }
+        assertTrue("as it was", size(at) >= before);
+        try (Shelf shelf = Shelf.open(at, key)) {
+            assertEquals("Straße", shelf.text(shelf.entry(2, 1)));
+        }
+        assertTrue("tidied once there is room", size(at) < before / 20);
+    }
+
     private static long size(Path at) throws IOException {
         long sum = 0;
         try (Stream<Path> all = Files.list(at)) {

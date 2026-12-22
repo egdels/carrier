@@ -35,44 +35,96 @@ final class Carrier {
     static final ExecutorService WORK = Executors.newSingleThreadExecutor(run -> new Thread(run, "work"));
     /** For the letter being read, so that it does not wait for the rest. */
     static final ExecutorService READING = Executors.newSingleThreadExecutor(run -> new Thread(run, "reading"));
+    /** For files of other apps that are attached: such an app may take its time, and nothing else waits for it. */
+    static final ExecutorService FILES = Executors.newSingleThreadExecutor(run -> new Thread(run, "files"));
     /** For searching. Its threads are never interrupted: Java would close the letters' file under all others. */
     static final ExecutorService SEARCH = Executors.newSingleThreadExecutor(run -> new Thread(run, "search"));
 
     /** The letters being written or sent, by their key: they are not offered as left behind. */
     static final java.util.Set<String> WRITING = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    /** The letter being written, if there is one: it outlives the screen it was begun on. */
+    static volatile Writing written;
+
+    /**
+     * What is said above the list for a while, with the way back if something was moved. Here, since a screen
+     * may be built anew within that minute.
+     *
+     * @param account whose letters were moved, or null
+     * @param moved what, or null if there is no way back
+     * @param until in milliseconds
+     */
+    record Told(String words, String account, Collector.Moved moved, long until) {}
+
+    static volatile Told told;
+    static final long TOLD_FOR = 60_000;
+
+    static void tell(String words, String account, Collector.Moved moved) {
+        told = new Told(words, account, moved, System.currentTimeMillis() + TOLD_FOR);
+    }
+
+    /** @param notice what to say above the list, or null */
+    static void ended(Writing which, String notice) {
+        WRITING.remove(which.key);
+        if (written == which) {
+            written = null;
+        }
+        if (notice != null) {
+            tell(notice, null, null);
+        }
+    }
+
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final List<Listener> LISTENERS = new CopyOnWriteArrayList<>();
 
-    private static Desk desk;
+    private static volatile Desk desk;
     private static Workshop arriving;
     private static Workshop reading;
     private static boolean isWatching;
     /** The screens there are, shown or not: while there is one, nothing is closed under it. */
-    private static int screens;
+    private static final java.util.concurrent.atomic.AtomicInteger SCREENS = new java.util.concurrent.atomic.AtomicInteger();
 
     private Carrier() {}
 
-    static synchronized void screenCame() {
-        screens++;
+    /**
+     * Into the system's log, which other tools of the device can read: only what kind of problem it was. What
+     * an exception says may hold a server's answer or a path.
+     */
+    static void complain(String what, Throwable problem) {
+        android.util.Log.w("Carrier", what + ": " + problem.getClass().getName());
     }
 
-    static synchronized void screenLeft() {
-        screens--;
+    static {
+        de.schliweb.carrier.core.Drafts.complaints = Carrier::complain;
     }
 
-    static synchronized boolean isOpen() {
+    /** On the main thread, which waits for nothing: not for whoever opens or closes the accounts either. */
+    static void screenCame() {
+        SCREENS.incrementAndGet();
+    }
+
+    static void screenLeft() {
+        SCREENS.decrementAndGet();
+    }
+
+    static boolean isOpen() {
         return desk != null;
     }
 
+    /** The accounts if they are open, without waiting for anybody. */
+    static Desk opened() {
+        return desk;
+    }
+
     /** After a look in the background; see {@link Watch}. */
-    static synchronized void closeIfUnseen() {
-        if (screens == 0 && WRITING.isEmpty()) {
-            try {
-                close();
-            } catch (IOException e) {
-                android.util.Log.w("Carrier", "could not close", e);
-            }
+    static void closeIfUnseen() {
+        // After what a screen that has just gone has still asked for: that is done there, and shall be noted here.
+        try {
+            WORK.submit(Carrier::closeIfUnseenNow).get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException | RuntimeException e) {
+            complain("could not close", e);
         }
     }
 
@@ -81,34 +133,120 @@ final class Carrier {
     private static final String WATCH = "watch";
     private static final String MORE = "notice.more";
 
-    private static String setting(Context context, String name) {
-        try {
-            return Stored.read(folder(context.getApplicationContext()).resolve("settings.properties")).getProperty(name, "");
-        } catch (IOException | RuntimeException e) {
-            return "";
+    /** Read once and kept: asked on the main thread as well. Null while it cannot be read. */
+    private static volatile java.util.Properties settings;
+
+    private static String setting(Context context, String name) throws IOException {
+        java.util.Properties known = settings;
+        if (known == null) {
+            synchronized (SETTINGS) {
+                known = Stored.read(folder(context.getApplicationContext()).resolve("settings.properties"));
+                settings = known;
+            }
         }
+        return known.getProperty(name, "");
     }
 
-    /** Looks for new letters in the background and tells of them. */
-    static boolean isWatching(Context context) {
+    private static final Object SETTINGS = new Object();
+
+    /** Looks for new letters in the background and tells of them. Fails if nobody can tell right now. */
+    static boolean isWatchingForSure(Context context) throws IOException {
         return setting(context, WATCH).equals("true");
+    }
+
+    static boolean isWatching(Context context) {
+        try {
+            return isWatchingForSure(context);
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     /** Tells who wrote and about what, not only how many. */
     static boolean isTellingMore(Context context) {
-        return setting(context, MORE).equals("true");
+        try {
+            return setting(context, MORE).equals("true");
+        } catch (IOException | RuntimeException e) {
+            return false; // the less is told
+        }
     }
 
-    static synchronized void set(Context context, boolean watch, boolean more) throws IOException {
+    /** Pictures of the screen may show letters, and so may the overview of the apps. Not unless the user says so. */
+    static boolean isShowable(Context context) {
+        try {
+            return setting(context, "screen.open").equals("true");
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** The app asks for the device's lock again after a while away. */
+    static boolean isLocking(Context context) {
+        try {
+            return setting(context, "lock").equals("true");
+        } catch (IOException | RuntimeException e) {
+            return true; // if nobody can tell: shut
+        }
+    }
+
+    static final long LOCK_AFTER = 60_000;
+    /** Since the process began; a new one begins shut. */
+    static volatile boolean isUnlocked;
+    /** When the last screen left the front, by the clock that also runs while the device sleeps. */
+    static volatile long leftAt;
+
+    static void set(Context context, boolean watch, boolean more) throws IOException {
+        set(context, WATCH, String.valueOf(watch));
+        set(context, MORE, String.valueOf(more));
+    }
+
+    /** Waits for nobody who opens or closes the accounts: called on the main thread. */
+    static void set(Context context, String name, String value) throws IOException {
         Path all = folder(context.getApplicationContext());
-        java.nio.file.Files.createDirectories(all);
-        java.util.Properties kept = new java.util.Properties();
-        kept.setProperty(WATCH, String.valueOf(watch));
-        kept.setProperty(MORE, String.valueOf(more));
-        Stored.write(all.resolve("settings.properties"), kept);
+        synchronized (SETTINGS) {
+            java.nio.file.Files.createDirectories(all);
+            java.util.Properties kept = new java.util.Properties();
+            try {
+                kept.putAll(Stored.read(all.resolve("settings.properties")));
+            } catch (IOException e) {
+                // then it begins anew
+            }
+            kept.setProperty(name, value);
+            Stored.write(all.resolve("settings.properties"), kept);
+            settings = kept;
+        }
+    }
+
+    // ---- Nothing stays open that nobody looks at
+
+    /** So long after the last screen has left the front the accounts are closed. The tests have less patience. */
+    static volatile long restAfter = 60_000;
+    private static final Runnable REST = () -> WORK.execute(Carrier::closeIfUnseenNow);
+
+    /**
+     * A while after no screen is in front any more, everything is closed: the connections, which Android would
+     * let die without a word, and the letters' lists in the memory. A letter being written keeps it open.
+     */
+    static void restSoon() {
+        MAIN.removeCallbacks(REST);
+        MAIN.postDelayed(REST, restAfter);
+    }
+
+    private static void closeIfUnseenNow() {
+        synchronized (Carrier.class) {
+            if (LISTENERS.isEmpty() && WRITING.isEmpty()) {
+                try {
+                    close();
+                } catch (IOException e) {
+                    complain("could not close", e);
+                }
+            }
+        }
     }
 
     static void add(Listener listener) {
+
+        MAIN.removeCallbacks(REST);
         LISTENERS.add(listener);
     }
 
@@ -161,6 +299,12 @@ final class Carrier {
                 }
             });
             watchTheNetwork(app);
+            // Whoever stops the app by force stops this as well, without a word: asked for again whenever it starts.
+            try {
+                Watch.plan(app, isWatchingForSure(app));
+            } catch (IOException | RuntimeException e) {
+                // left as it is
+            }
         }
         return desk;
     }
@@ -200,6 +344,7 @@ final class Carrier {
      */
     static synchronized void startAnew(Context context) throws IOException {
         close();
+        settings = null;
         Path all = folder(context.getApplicationContext());
         Secrets.startAnew(secrets(context.getApplicationContext()), alias);
         Stored.deleteAll(all);
@@ -207,6 +352,10 @@ final class Carrier {
 
     /** For the tests, and before everything is thrown away. */
     static synchronized void close() throws IOException {
+        settings = null; // the tests keep theirs elsewhere
+        written = null;
+        told = null;
+        WRITING.clear();
         if (desk != null) {
             desk.close();
             desk = null;

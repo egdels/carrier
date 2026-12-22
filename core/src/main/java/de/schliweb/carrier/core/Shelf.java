@@ -76,6 +76,9 @@ public final class Shelf implements Closeable {
         return open(directory, key, null);
     }
 
+    /** How many bytes are free where this is kept. The tests have less. */
+    static volatile java.util.function.ToLongFunction<Path> room = where -> where.toFile().getUsableSpace();
+
     /**
      * Opens it; what cannot be read is thrown away, since the server has it all.
      *
@@ -110,7 +113,10 @@ public final class Shelf implements Closeable {
             int alive = entries.values().stream().mapToInt(Map::size).sum();
             long used = entries.values().stream().flatMap(all -> all.values().stream())
                     .mapToLong(e -> (long) e.place().foldedSize() + e.place().textSize()).sum();
-            if (events > 2 * alive + WASTE_ALLOWED || texts.size() > 1.6 * used + (4 << 20)) {
+            // Tidied only where there is room for a second copy. Without it this would fail half way, and
+            // a store that cannot be opened is thrown away: a full disk would cost all letters kept here.
+            if ((events > 2 * alive + WASTE_ALLOWED || texts.size() > 1.6 * used + (4 << 20))
+                    && room.applyAsLong(directory) >= texts.size() + letters.size() + (1 << 20)) {
                 compact();
             } else {
                 deleteAll(directory, generation);

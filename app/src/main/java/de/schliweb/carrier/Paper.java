@@ -33,6 +33,11 @@ import java.util.stream.Collectors;
 final class Paper {
     /** Points of all pictures of one letter together; a phone has less room than a desk. */
     private static final long MOST_POINTS = 20_000_000;
+    /** With more pieces than that the screen would stand still for long; then the letter is shown as one text. */
+    static final int MOST_PIECES = 1500;
+    private static final int LONGEST_TEXT = 400_000;
+    /** More pictures are not asked for: each one is decoded by the other process and comes over as a whole. */
+    static final int MOST_PICTURES = 40;
 
     /** A place that waits for its picture. */
     record Frame(int number, LinearLayout place) {}
@@ -63,6 +68,7 @@ final class Paper {
                 : letter.subject(), false), true);
         subject.setTextSize(20);
         subject.setTag("subject");
+        subject.setAccessibilityHeading(true);
         all.addView(subject, Ui.wide());
         // Always with the whole address: a name can be anything, also somebody else's address.
         people(all, R.string.letter_from, letter.from(), R.string.letter_nosender);
@@ -105,6 +111,7 @@ final class Paper {
                 Button save = new Button(screen);
                 save.setAllCaps(false);
                 save.setText(one.name() + " (" + android.text.format.Formatter.formatShortFileSize(screen, one.size()) + ")");
+                save.setContentDescription(screen.getString(R.string.letter_save_named, one.name()));
                 save.setOnClickListener(v -> screen.save(one));
                 all.addView(save, Ui.wide());
             }
@@ -118,19 +125,45 @@ final class Paper {
         }
         String names = who.isEmpty() ? screen.getString(ifNone)
                 : who.stream().limit(50).map(Address::toString).collect(Collectors.joining(", ")) + (who.size() > 50 ? " …" : "");
-        TextView line = Ui.text(screen, screen.getString(label) + ": " + names, true);
+        // Who it is from decides whether to believe it: as plain to read as the text itself.
+        TextView line = Ui.text(screen, screen.getString(label) + ": " + names, label != R.string.letter_from);
+        if (label == R.string.letter_from) {
+            line.setTextSize(15);
+        }
         line.setTextIsSelectable(true);
         all.addView(line, Ui.wide(screen, 4));
+    }
+
+    /** How many views the letter would take as it is formatted. */
+    private long pieces() {
+        long count = 0;
+        for (Block block : letter.blocks()) {
+            count += 1 + block.rows().size();
+        }
+        return count;
     }
 
     private void fill() {
         body.removeAllViews();
         frames.clear();
         points = 0;
+        String whole = null;
+        if (!isText && (pieces() > MOST_PIECES || (whole = Block.text(letter.blocks())).length() > LONGEST_TEXT)) {
+            // Whoever sends ten thousand paragraphs gets them shown as one.
+            isText = true;
+            how.setEnabled(false);
+            TextView why = Ui.text(screen, screen.getString(R.string.letter_long), true);
+            why.setTag("long");
+            body.addView(why, Ui.wide());
+        }
         how.setText(isText ? R.string.letter_formatted : R.string.letter_astext);
         if (isText) {
+            String all = whole != null ? whole : Block.text(letter.blocks());
+            if (all.length() > LONGEST_TEXT) {
+                all = all.substring(0, LONGEST_TEXT) + "\n…\n" + screen.getString(R.string.letter_cut);
+            }
             // Another type, so that one sees which of the two it is.
-            TextView plain = Ui.text(screen, Block.text(letter.blocks()), false);
+            TextView plain = Ui.text(screen, all, false);
             plain.setTypeface(Typeface.MONOSPACE);
             plain.setTextIsSelectable(true);
             body.addView(plain, Ui.wide());
@@ -149,7 +182,11 @@ final class Paper {
                 case IMAGE -> {
                     LinearLayout place = Ui.column(screen);
                     body.addView(place, Ui.wide(screen, 6));
-                    frames.add(new Frame(block.image(), place));
+                    if (frames.size() < MOST_PICTURES) {
+                        frames.add(new Frame(block.image(), place));
+                    } else {
+                        place.addView(Ui.text(screen, screen.getString(R.string.picture_many), true));
+                    }
                 }
                 case TABLE -> {
                     for (List<List<Block.Run>> row : block.rows()) {
@@ -231,6 +268,11 @@ final class Paper {
                 }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
+    }
+
+    /** No more can be shown: the rest need not be decoded. On the main thread. */
+    boolean isFull() {
+        return points >= MOST_POINTS;
     }
 
     /** On the main thread, with what the other process has decoded; null if it is no picture. */

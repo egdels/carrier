@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The carrier pigeon with a letter in its beak. Made from desktop/packaging/Icon.java; the bird stays in the middle two thirds, which every shape of icon shows. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.082" android:scaleY="0.082" android:translateX="10.868" android:translateY="12.836">
+        <group android:scaleX="0.93" android:scaleY="0.93" android:translateX="18" android:translateY="78">
+            <path android:pathData="M560,440C560,330 610,240 700,190C716,290 700,380 640,450Z" android:fillColor="#A9C9E6" />
+            <path android:pathData="M742,398C728,340 640,322 594,376C540,440 440,500 330,548L196,566L236,612L204,658L262,672L268,722L392,664C560,730 730,640 742,470Z" android:fillColor="#FFFFFF" />
+            <path android:pathData="M622,500C590,370 480,250 300,214C290,262 304,300 330,330C306,336 300,340 292,344C300,392 330,424 366,442C350,450 344,454 336,460C390,560 560,610 622,500Z" android:fillColor="#DCEAF6" android:strokeColor="#3B76AE" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" />
+            <path android:pathData="M664,394a16,16 0 1 0 32,0a16,16 0 1 0 -32,0Z" android:fillColor="#1F4F80" />
+            <group android:rotation="8" android:pivotX="800" android:pivotY="450">
+                <path android:pathData="M722,440h164a10,10 0 0 1 10,10v108a10,10 0 0 1 -10,10h-164a10,10 0 0 1 -10,-10v-108a10,10 0 0 1 10,-10Z" android:fillColor="#FFF3DC" android:strokeColor="#C97F1E" android:strokeWidth="14" android:strokeLineCap="round" android:strokeLineJoin="round" />
+                <path android:pathData="M720,450L804,512L888,450" android:strokeColor="#C97F1E" android:strokeWidth="14" android:strokeLineCap="round" android:strokeLineJoin="round" />
+            </group>
+            <path android:pathData="M730,384L828,440L738,458Z" android:fillColor="#F2A33A" />
+        </group>
+    </group>
+</vector>

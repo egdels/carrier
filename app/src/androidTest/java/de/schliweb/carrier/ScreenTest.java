@@ -14,6 +14,7 @@ import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
 import de.schliweb.carrier.core.Account;
+import de.schliweb.carrier.core.Collector;
 import de.schliweb.carrier.core.Entry;
 import de.schliweb.carrier.core.Office;
 import java.util.List;
@@ -112,6 +113,180 @@ public class ScreenTest {
 
     private void start() {
         screen = by.startActivitySync(new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    /** As Android does when the device goes dark or the type gets larger: the screen is thrown away and made anew. */
+    private void buildAnew() throws Exception {
+        Activity before = screen;
+        Instrumentation.ActivityMonitor coming = by.addMonitor(MainActivity.class.getName(), null, false);
+        by.runOnMainSync(before::recreate);
+        Activity fresh = coming.waitForActivityWithTimeout(10_000);
+        by.removeMonitor(coming);
+        assertTrue("built anew", fresh != null && fresh != before);
+        screen = fresh;
+        by.waitForIdleSync();
+    }
+
+    /** A letter being written, the letter being read and the way back all outlive a screen that is built anew. */
+    @Test
+    public void nothingIsLostWhenTheScreenIsBuiltAnew() throws Exception {
+        post.box("Sent", "\\Sent");
+        post.box("Trash", "\\Trash");
+        Carrier.desk(app).put(withSender(), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened", () -> "Bild vom Ausflug".equals(text("subject")));
+        buildAnew();
+        until("open again", () -> "Bild vom Ausflug".equals(text("subject")));
+
+        click("delete");
+        until("said", () -> text("notice") != null);
+        buildAnew();
+        until("still said, with the way back", () -> text("notice") != null && view0("undo") != null);
+        click("undo");
+        until("back there", () -> isNewest("INBOX", "Bild vom Ausflug") && post.box("Trash").letters.isEmpty());
+
+        until("the list", () -> rows() == 53);
+        click("write");
+        until("writing", () -> view0("send") != null);
+        type("to", "karl@example.org");
+        type("subject", "Bleibt");
+        type("text", "Das steht noch da.");
+        buildAnew();
+        until("there as it stood", () -> "Das steht noch da.".equals(text("text")) && "karl@example.org".equals(text("to")));
+        assertEquals("Bleibt", text("subject"));
+        click("send");
+        until("taken", () -> office.taken.size() == 1);
+        until("said", () -> app.getString(R.string.write_sent).equals(text("notice")));
+        until("nothing left here", () -> kept() == 0);
+        assertEquals("once", 1, office.taken.size());
+        assertEquals(null, text("unsent"));
+    }
+
+    /**
+     * An authority vouched for the server, and now it shows a certificate nobody vouches for: that is what
+     * somebody in between looks like, and it is said as a warning, not as on the first day.
+     */
+    @Test
+    public void aCertificateNobodyVouchesForAnyMoreIsAWarning() throws Exception {
+        Account account = new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint());
+        Carrier.desk(app).put(account, Post.PASSWORD);
+        until("fetched", () -> !Carrier.desk(app).collector(account.id()).shelf().folders().isEmpty()
+                && Carrier.desk(app).collector(account.id()).state().doing() == Collector.Doing.WAITING);
+        Carrier.desk(app).put(account.withPin(""), null); // as if no certificate had ever been accepted by hand
+        until("refused", () -> Carrier.desk(app).collector(account.id()).state().doing() == Collector.Doing.UNKNOWN_CERTIFICATE);
+        int logins = post.logins;
+        start();
+        until("listed", () -> rows() == 53);
+        click("state");
+        until("asked", () -> Asking.last() != null);
+        StringBuilder words = new StringBuilder();
+        by.runOnMainSync(() -> collect(Asking.last().getWindow().getDecorView(), words));
+        assertTrue(words.toString(), words.toString().contains(app.getString(R.string.cert_lost_words)));
+        assertTrue(words.toString().contains(app.getString(R.string.cert_changed_title)));
+        assertFalse(words.toString().contains(app.getString(R.string.cert_words)));
+        answer(android.content.DialogInterface.BUTTON_NEGATIVE);
+        assertEquals("", Carrier.desk(app).collector(account.id()).account().pin());
+        assertEquals(logins, post.logins);
+    }
+
+    /** Letters are in no picture of the screen unless the user allows it; the questions asked over them neither. */
+    @Test
+    public void lettersAreInNoPictureUnlessAllowed() throws Exception {
+        int secure = android.view.WindowManager.LayoutParams.FLAG_SECURE;
+        Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        assertTrue((onMain(() -> screen.getWindow().getAttributes().flags) & secure) != 0);
+        click("title");
+        until("asked", () -> Asking.last() != null);
+        assertTrue((onMain(() -> Asking.last().getWindow().getAttributes().flags) & secure) != 0);
+        by.runOnMainSync(() -> Asking.last().dismiss());
+        Carrier.set(app, "screen.open", "true");
+        buildAnew();
+        until("listed", () -> rows() == 53);
+        assertEquals(0, onMain(() -> screen.getWindow().getAttributes().flags) & secure);
+    }
+
+    /**
+     * A while after the app has left the front everything is closed, and the server sees the connections go.
+     * When it comes back it is as it was.
+     */
+    @Test
+    public void nothingStaysOpenThatNobodyLooksAt() throws Exception {
+        Carrier.restAfter = 300;
+        try {
+            Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+            start();
+            until("listed", () -> rows() == 53);
+            by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 1, 1));
+            until("opened", () -> text("subject") != null);
+            String subject = text("subject");
+            by.runOnMainSync(() -> {
+                by.callActivityOnPause(screen);
+                by.callActivityOnStop(screen);
+            });
+            until("closed", () -> Carrier.opened() == null);
+            by.runOnMainSync(() -> {
+                by.callActivityOnStart(screen);
+                by.callActivityOnResume(screen);
+            });
+            until("the letter again", () -> subject.equals(text("subject")) && Carrier.opened() != null);
+        } finally {
+            Carrier.restAfter = 60_000;
+        }
+    }
+
+    /** The menu is in sight, says what the app is, and the list tells a listener what a reader sees. */
+    @Test
+    public void theMenuSaysWhatThisIsAndTheListSaysItInWords() throws Exception {
+        Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        assertNotNull(onMain(() -> view0("menu").getContentDescription()));
+        assertTrue(onMain(() -> view0("title").getContentDescription().toString()).contains("19"));
+        // The first letters are unread, and one has an attachment: in words, not only in bold type and a sign.
+        String marks = onMain(() -> {
+            ListView list = (ListView) view0("list");
+            StringBuilder all = new StringBuilder();
+            for (int i = 0; i < 3; i++) {
+                all.append(list.getAdapter().getView(i, null, list).getStateDescription()).append(';');
+            }
+            return all.toString();
+        });
+        assertTrue(marks, marks.contains(app.getString(R.string.row_unread)) && marks.contains(app.getString(R.string.row_attachment)));
+        click("menu");
+        until("asked", () -> Asking.last() != null);
+        by.runOnMainSync(() -> {
+            ListView items = Asking.last().getListView();
+            items.performItemClick(null, items.getCount() - 1, 0);
+        });
+        until("about", () -> Asking.last() != null && Asking.last().findViewById(android.R.id.content).findViewWithTag("version") != null);
+        StringBuilder words = new StringBuilder();
+        by.runOnMainSync(() -> collect(Asking.last().getWindow().getDecorView(), words));
+        assertTrue(words.toString().contains(app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName));
+        assertTrue("the licence", words.toString().contains("Apache") || words.toString().contains("MIT") || words.toString().contains("GNU"));
+        answer(android.content.DialogInterface.BUTTON_POSITIVE);
+        assertEquals(app.getString(R.string.why_nohost), Ui.why(new java.net.UnknownHostException("imap.example.org")));
+    }
+
+    /** A letter of ten thousand paragraphs is shown as one text, not as ten thousand pieces the screen would choke on. */
+    @Test
+    public void aLetterOfVeryManyPiecesIsShownAsText() throws Exception {
+        StringBuilder many = new StringBuilder("Subject: Sehr viel\nFrom: x@example.org\nContent-Type: text/html; charset=utf-8\n\n<html><body>");
+        for (int i = 0; i < 10_000; i++) {
+            many.append("<p>Absatz ").append(i).append("</p>\n");
+        }
+        post.put("INBOX", many.append("</body></html>\n").toString(), "", java.time.Instant.now());
+        Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 54);
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened", () -> "Sehr viel".equals(text("subject")));
+        until("said why", () -> app.getString(R.string.letter_long).equals(text("long")));
+        assertTrue(onMain(() -> ((android.view.ViewGroup) view0("body")).getChildCount()) <= 3);
     }
 
     @Test
@@ -359,6 +534,8 @@ public class ScreenTest {
         Activity before = screen;
         by.runOnMainSync(before::finish);
         until("ended", before::isDestroyed);
+        Carrier.written = null; // with the process, what it remembered is gone; only what was kept is left
+        Carrier.WRITING.clear();
         start();
         until("offered", () -> view0("unsent") != null);
         click("unsent");

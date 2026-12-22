@@ -1385,6 +1385,9 @@ public final class Collector implements Closeable {
             copy(draft, id);
         } catch (IOException e) {
             throw new NoCopy(e);
+        } catch (RuntimeException | OutOfMemoryError e) {
+            // It is sent. Said as "not sent", it would be sent again.
+            throw new NoCopy(new IOException(e));
         }
     }
 

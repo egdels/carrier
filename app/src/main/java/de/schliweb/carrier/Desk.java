@@ -5,6 +5,7 @@ import de.schliweb.carrier.core.Collector;
 import de.schliweb.carrier.core.Digest;
 import de.schliweb.carrier.core.Drafts;
 import de.schliweb.carrier.core.Entry;
+import de.schliweb.carrier.core.Slip;
 import de.schliweb.carrier.core.Smtp;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -109,12 +110,36 @@ final class Desk implements AutoCloseable {
     }
 
     private Path file() {
-        return folder.resolve("accounts.properties");
+        return folder.resolve("accounts.bin");
     }
 
-    /** In the form the desktop app keeps them in, also what is not used here yet. */
+    /**
+     * The accounts with their servers, names, addresses and signatures. Encrypted like the letters: that tells
+     * who writes with whom from where, and nobody else needs to read it. What a version before has kept openly is
+     * taken over once and then deleted.
+     */
+    private Properties kept() throws IOException {
+        Properties all = new Properties();
+        Path open = folder.resolve("accounts.properties");
+        if (Files.isRegularFile(file())) {
+            all.load(new java.io.StringReader(new String(Slip.read(file(), key), StandardCharsets.UTF_8)));
+        } else if (Files.isRegularFile(open)) {
+            all = Stored.read(open);
+            keep(all);
+        }
+        Files.deleteIfExists(open);
+        return all;
+    }
+
+    private void keep(Properties all) throws IOException {
+        java.io.StringWriter out = new java.io.StringWriter();
+        all.store(out, null);
+        Slip.write(file(), key, out.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** With the names the desktop app uses, also for what is not used here yet. */
     private List<Account> accounts() throws IOException {
-        Properties all = Stored.read(file());
+        Properties all = kept();
         List<Account> accounts = new ArrayList<>();
         try {
             for (int i = 0; all.containsKey(i + ".id"); i++) {
@@ -155,7 +180,7 @@ final class Desk implements AutoCloseable {
                 all.setProperty(i + ".sender.signature", one.sender().signature());
             }
         }
-        Stored.write(file(), all);
+        keep(all);
     }
 
     private Path folder(String id) {

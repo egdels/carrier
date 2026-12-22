@@ -77,6 +77,34 @@ final class Workshop implements AutoCloseable, Digest.Maker {
         private volatile boolean isLeft;
         private DataInputStream in;
         private DataOutputStream out;
+        /** The pipes themselves. Closing the streams above would first wait for whoever writes into them. */
+        private ParcelFileDescriptor asking;
+        private ParcelFileDescriptor answering;
+
+        /** False if the line was left meanwhile; then they are closed already. */
+        synchronized boolean take(ParcelFileDescriptor ask, ParcelFileDescriptor answer) {
+            asking = ask;
+            answering = answer;
+            if (isLeft) {
+                shut();
+                return false;
+            }
+            out = new DataOutputStream(new BufferedOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(ask), 1 << 16));
+            in = new DataInputStream(new BufferedInputStream(new ParcelFileDescriptor.AutoCloseInputStream(answer), 1 << 16));
+            return true;
+        }
+
+        private synchronized void shut() {
+            for (ParcelFileDescriptor one : new ParcelFileDescriptor[] {asking, answering}) {
+                try {
+                    if (one != null) {
+                        one.close();
+                    }
+                } catch (IOException e) {
+                    // gone either way
+                }
+            }
+        }
 
         @Override
         public void onServiceConnected(ComponentName name, IBinder service) {
@@ -114,15 +142,7 @@ final class Workshop implements AutoCloseable, Digest.Maker {
             } catch (IllegalArgumentException e) {
                 // never bound
             }
-            for (Closeable one : new Closeable[] {in, out}) {
-                try {
-                    if (one != null) {
-                        one.close();
-                    }
-                } catch (IOException e) {
-                    // gone either way
-                }
-            }
+            shut();
         }
     }
 
@@ -202,15 +222,12 @@ final class Workshop implements AutoCloseable, Digest.Maker {
             }
             ParcelFileDescriptor[] asked = ParcelFileDescriptor.createPipe();
             ParcelFileDescriptor[] answered = ParcelFileDescriptor.createPipe();
-            fresh.out = new DataOutputStream(
-                    new BufferedOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(asked[1]), 1 << 16));
-            fresh.in = new DataInputStream(
-                    new BufferedInputStream(new ParcelFileDescriptor.AutoCloseInputStream(answered[0]), 1 << 16));
+            boolean isTaken = fresh.take(asked[1], answered[0]);
             Parcel data = Parcel.obtain();
             try {
                 asked[0].writeToParcel(data, 0);
                 answered[1].writeToParcel(data, 0);
-                if (!fresh.binder.transact(Reader.CONNECT, data, null, 0)) {
+                if (!isTaken || !fresh.binder.transact(Reader.CONNECT, data, null, 0)) {
                     throw new IOException("not taken");
                 }
             } finally {
@@ -232,6 +249,11 @@ final class Workshop implements AutoCloseable, Digest.Maker {
             Thread.currentThread().interrupt();
             throw new NoWorker(e);
         }
+    }
+
+    /** The letter that was opened is not needed any more; the process keeps it until it rests or opens another. */
+    synchronized void forget() {
+        openedRaw = null;
     }
 
     /** Leaves the process if it does not answer in time; then reading its answer fails. */

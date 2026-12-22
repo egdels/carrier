@@ -24,6 +24,7 @@ final class Demo {
             Carrier.folder = app.getCacheDir().toPath().resolve("demo");
             Carrier.alias = "carrier-demo";
             Carrier.startAnew(app);
+            Carrier.set(app, "screen.open", "true"); // so that pictures of the screen can be taken to look at it
             Post post = new Post();
             Samples.fill(post);
             Office office = new Office(); // takes what is sent, and passes nothing on

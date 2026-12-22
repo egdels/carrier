@@ -149,10 +149,16 @@ public class DeskTest {
                 desk.put(account, Post.PASSWORD);
                 until("in", () -> desk.collector(account.id()).state().doing() == Collector.Doing.WAITING);
             }
-            Path accounts = folder.resolve("accounts.properties");
-            String text = new String(Files.readAllBytes(accounts), StandardCharsets.ISO_8859_1);
-            assertTrue(text.contains("0.port=" + post.port()));
-            Files.write(accounts, text.replace("0.port=" + post.port(), "0.port=" + other.port()).getBytes(StandardCharsets.ISO_8859_1));
+            // The settings cannot be read on the disk, and what is changed there is not taken.
+            Path accounts = folder.resolve("accounts.bin");
+            String kept = new String(Files.readAllBytes(accounts), StandardCharsets.ISO_8859_1);
+            assertFalse(kept.contains("localhost") || kept.contains(Post.USER) || kept.contains(account.id()));
+            // A file as a version before kept it is still taken over, once; put in place of the sealed one it
+            // could name another server, and the password must not go there.
+            Files.delete(accounts);
+            Path open = folder.resolve("accounts.properties");
+            Files.write(open, ("0.id=" + account.id() + "\n0.name=Test\n0.host=localhost\n0.port=" + other.port() + "\n0.user=" + Post.USER
+                    + "\n0.pin=" + post.fingerprint() + "\n").getBytes(StandardCharsets.ISO_8859_1));
             try (Desk desk = new Desk(folder, new Secrets(file, ALIAS), HERE, NOBODY)) {
                 Collector collector = desk.collector(account.id());
                 until("asks", () -> collector.state().doing() == Collector.Doing.NO_PASSWORD
@@ -160,6 +166,8 @@ public class DeskTest {
                 assertTrue(desk.isChangedElsewhere(account.id()));
                 assertEquals("the accepted certificate does not count there either", "", collector.account().pin());
             }
+            assertFalse("taken over and gone", Files.exists(open));
+            assertTrue(Files.exists(accounts));
             assertEquals(0, other.logins);
         }
     }

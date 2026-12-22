@@ -41,6 +41,15 @@ final class Ui {
         return view;
     }
 
+    /** What is written into it later is also said by a screen reader, without the user having to look for it. */
+    static TextView aloud(TextView view) {
+        view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        return view;
+    }
+
+    /** Set once by whatever part of the app comes first; for words that are needed where no screen is at hand. */
+    static volatile Context app;
+
     static TextView bold(TextView view, boolean is) {
         view.setTypeface(Typeface.DEFAULT, is ? Typeface.BOLD : Typeface.NORMAL);
         return view;
@@ -60,6 +69,14 @@ final class Ui {
         LinearLayout.LayoutParams how = wide();
         how.topMargin = dp(context, topDp);
         return how;
+    }
+
+    /** A field whose words the keyboard shall not keep, and that no other app fills in. */
+    static android.widget.EditText input(Context context) {
+        android.widget.EditText field = new android.widget.EditText(context);
+        field.setImeOptions(field.getImeOptions() | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        return field;
     }
 
     static void pad(View view, int dp) {
@@ -101,6 +118,22 @@ final class Ui {
     static String why(Exception reason) {
         if (reason == null) {
             return "";
+        }
+        // What the system says of a network is English and for programmers: the common cases in the user's words.
+        Context here = app;
+        if (here != null) {
+            if (reason instanceof java.net.UnknownHostException) {
+                return here.getString(R.string.why_nohost);
+            }
+            if (reason instanceof java.net.SocketTimeoutException) {
+                return here.getString(R.string.why_timeout);
+            }
+            if (reason instanceof java.net.ConnectException || reason instanceof java.net.NoRouteToHostException) {
+                return here.getString(R.string.why_noconnection);
+            }
+            if (reason instanceof java.io.EOFException || reason instanceof java.net.SocketException) {
+                return here.getString(R.string.why_broken);
+            }
         }
         String said = reason.getLocalizedMessage();
         String kind = reason.getClass().getSimpleName();

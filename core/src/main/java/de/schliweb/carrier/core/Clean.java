@@ -11,7 +11,8 @@ public final class Clean {
         boolean space = false;
         for (int i = 0; i < clean.length(); i++) {
             char c = clean.charAt(i);
-            if (c == ' ' || c == '\n' || c == '\t' || c == '\u00a0') {
+            // Every kind of space counts as one: a row of wide ones would push what follows out of sight.
+            if (c == ' ' || c == '\n' || c == '\t' || Character.isSpaceChar(c)) {
                 space = out.length() > 0;
             } else {
                 if (space) {

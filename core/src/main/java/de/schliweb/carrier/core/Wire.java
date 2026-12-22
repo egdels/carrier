@@ -36,10 +36,9 @@ public final class Wire {
         if (size < 0 || size > most) {
             throw new IOException("bad size " + size);
         }
-        byte[] bytes = in.readNBytes(size);
-        if (bytes.length < size) {
-            throw new java.io.EOFException();
-        }
+        // The size is checked, and comes from a process that is cut off if it claims too much: not collected in pieces, which takes twice the room.
+        byte[] bytes = new byte[size];
+        in.readFully(bytes);
         return bytes;
     }
 

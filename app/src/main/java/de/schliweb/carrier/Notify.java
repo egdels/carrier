@@ -21,6 +21,7 @@ final class Notify {
     private static final String CHANNEL = "new";
     private static final int MOST_LINES = 5;
     private static final int LONGEST = 80;
+    private static final int LONGEST_NAME = 30;
 
     private Notify() {}
 
@@ -63,16 +64,26 @@ final class Notify {
             // Written by strangers: as plain words in one line each, and not too many of them.
             Notification.InboxStyle lines = new Notification.InboxStyle().setSummaryText(words);
             for (Entry one : fresh.subList(0, Math.min(fresh.size(), MOST_LINES))) {
-                lines.addLine(shortened(one.from()) + ": " + shortened(one.subject()));
+                lines.addLine(who(one.from()) + ": " + shortened(one.subject(), LONGEST));
             }
             told.setStyle(lines);
         }
         all.notify(number(account), told.build());
     }
 
-    private static String shortened(String words) {
+    private static String shortened(String words, int most) {
         String line = Clean.line(words).strip();
-        return line.length() > LONGEST ? line.substring(0, LONGEST) + "…" : line;
+        return line.length() > most ? line.substring(0, most) + "…" : line;
+    }
+
+    /** The name may be anything, also somebody else's address: it is cut, the real address never. */
+    private static String who(String from) {
+        java.util.List<de.schliweb.carrier.core.Address> all = de.schliweb.carrier.core.Draft.addresses(from);
+        if (all.isEmpty() || all.get(0).address().isEmpty()) {
+            return shortened(from, LONGEST_NAME);
+        }
+        String name = shortened(all.get(0).name(), LONGEST_NAME);
+        return (name.isEmpty() ? "" : name + " ") + "<" + shortened(all.get(0).address(), 200) + ">";
     }
 
     /** The user looks at the letters now. */

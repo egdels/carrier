@@ -21,6 +21,8 @@ public final class Watch extends JobService {
     /** So long a look may take; what is not fetched by then is fetched next time. */
     static volatile long longest = 120_000;
     private static final long AT_LEAST = 3000;
+    /** So many letters are fetched over a network that is paid by the amount; more wait for the user. */
+    private static final int MOST_COSTLY = 200;
 
     private volatile boolean isStopped;
 
@@ -35,7 +37,7 @@ public final class Watch extends JobService {
             return; // asked for again, it would begin to count anew
         }
         jobs.schedule(new JobInfo.Builder(JOB, new ComponentName(context, Watch.class)).setPeriodic(EVERY)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build());
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setRequiresBatteryNotLow(true).setPersisted(true).build());
     }
 
     static boolean isPlanned(Context context) {
@@ -67,7 +69,7 @@ public final class Watch extends JobService {
      */
     static void look(Context context, BooleanSupplier isStopped) {
         try {
-            if (!Carrier.isWatching(context)) {
+            if (!Carrier.isWatchingForSure(context)) { // if nobody can tell, it fails, and the next turn asks again
                 plan(context, false);
                 return;
             }
@@ -77,8 +79,13 @@ public final class Watch extends JobService {
             while (!isStopped.getAsBoolean() && System.currentTimeMillis() - begun < longest) {
                 Thread.sleep(200);
                 boolean isBusy = System.currentTimeMillis() - begun < AT_LEAST;
+                boolean isCostly = context.getSystemService(android.net.ConnectivityManager.class).isActiveNetworkMetered();
                 for (Collector one : desk.collectors()) {
-                    Collector.Doing doing = one.state().doing();
+                    Collector.State state = one.state();
+                    if (isCostly && state.doing() == Collector.Doing.FETCHING && state.total() - state.done() > MOST_COSTLY) {
+                        return; // a whole mailbox is not fetched unasked where the data is paid for: when the app is opened
+                    }
+                    Collector.Doing doing = state.doing();
                     isBusy |= doing == Collector.Doing.CONNECTING || doing == Collector.Doing.FETCHING || doing == Collector.Doing.READING_ANEW;
                 }
                 if (!isBusy) {
@@ -88,7 +95,7 @@ public final class Watch extends JobService {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (IOException | RuntimeException e) {
-            android.util.Log.w("Carrier", "could not look for letters", e); // the key may be gone: the app says so when opened
+            Carrier.complain("could not look for letters", e); // the key may be gone: the app says so when opened
         } finally {
             Carrier.closeIfUnseen();
         }

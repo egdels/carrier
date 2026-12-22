@@ -96,7 +96,7 @@
     <string name="link_foreign">Die Adresse enthält besondere Zeichen, die anderen zum Verwechseln ähnlich sehen können.</string>
     <string name="link_unencrypted">Die Verbindung dorthin ist nicht verschlüsselt.</string>
     <string name="mail_title">E-Mail-Adresse</string>
-    <string name="mail_words">Mails schreiben kommt mit einer späteren Version.</string>
+    <string name="mail_words">„Schreiben“ beginnt eine Mail an diese Adresse, vom angezeigten Konto. Aus dem Link werden nur Adresse und Betreff übernommen.</string>
     <string name="undo">Rückgängig</string>
     <string name="notice_close">Hinweis schließen</string>
     <string name="mark_unread">Ungelesen</string>
@@ -193,7 +193,7 @@
     <string name="sender_trying">Die Anmeldung wird geprüft …</string>
     <string name="sender_failed">Das hat nicht geklappt: %1$s</string>
     <string name="sender_refused">Der Server lehnt den Benutzernamen oder das Kennwort ab.</string>
-    <string name="notice_menu">Neue Mails melden …</string>
+    <string name="notice_menu">Mitteilungen und Bildschirm …</string>
     <string name="notice_title">Neue Mails</string>
     <string name="notice_watch">Im Hintergrund nach neuen Mails sehen und sie melden</string>
     <string name="notice_more">Mit Absender und Betreff</string>
@@ -205,4 +205,36 @@
         <item quantity="one">Eine neue Mail</item>
         <item quantity="other">%1$d neue Mails</item>
     </plurals>
+    <string name="letter_long">Die Mail ist sehr umfangreich und wird darum als Text gezeigt.</string>
+    <string name="save_again">bitte noch einmal versuchen</string>
+    <string name="cert_lost_words">Bisher hat für diesen Server eine Stelle gebürgt, der dieses Gerät vertraut. Für dieses Zertifikat bürgt niemand. Das kommt vor, wenn der Server umgestellt wurde, und wenn jemand dazwischen sitzt: Wenn Sie ihn nicht selbst umgestellt haben, brechen Sie ab. Es wurde nichts gesendet.</string>
+    <string name="settings_title">Mitteilungen und Bildschirm</string>
+    <string name="screen_open">Bildschirmfotos erlauben</string>
+    <string name="screen_words">Ohne diese Einstellung erscheinen Mails in keinem Bildschirmfoto, keiner Aufnahme und nicht in der Übersicht der offenen Apps.</string>
+    <string name="device_open">Dieses Gerät hat keine Bildschirmsperre. Wer es in die Hand nimmt, kann alle Mails lesen.</string>
+    <string name="lock_setting">Beim Öffnen von Carrier die Gerätesperre verlangen</string>
+    <string name="lock_setting_words">Nach einer Minute Pause und bei jedem Start: Fingerabdruck, Gesicht oder die PIN des Geräts. Das schützt den Bildschirm vor jemandem, der das entsperrte Gerät in der Hand hat; ein zweites Kennwort für die Mails ist es nicht.</string>
+    <string name="lock_words">Mit der Gerätesperre öffnen</string>
+    <string name="lock_shut">Carrier bleibt zu, bis die Gerätesperre geöffnet wurde.</string>
+    <string name="lock_open">Öffnen</string>
+    <string name="pane_list">Liste der Mails</string>
+    <string name="pane_letter">Mail</string>
+    <string name="pane_account">Konto</string>
+    <string name="row_unread">ungelesen</string>
+    <string name="row_star">markiert</string>
+    <string name="row_attachment">mit Anhang</string>
+    <string name="menu">Menü</string>
+    <string name="menu_account">Konto „%1$s“ …</string>
+    <string name="about_menu">Über Carrier</string>
+    <string name="about_version">Carrier %1$s</string>
+    <string name="about_words">Carrier holt die Mails Ihres eigenen IMAP-Servers und bewahrt sie verschlüsselt auf diesem Gerät auf. Es spricht mit niemandem außer den Servern, die Sie eingetragen haben: keine Werbung, keine Statistik, keine Fehlerberichte. Bilder und andere Inhalte aus dem Netz werden nie geladen. Kennwörter liegen im Schlüsselspeicher des Geräts.\n\nCarrier ist freie Software unter der folgenden Lizenz.</string>
+    <string name="account_password_again">Bitte geben Sie das Kennwort erneut ein: Es wird mit dem Server geprüft, bevor das Konto geändert wird.</string>
+    <string name="letter_save_named">Anhang %1$s speichern</string>
+    <string name="write_detach_yes">Entfernen</string>
+    <string name="why_nohost">Der Server wurde nicht gefunden. Stimmt der Name, und besteht eine Verbindung zum Netz?</string>
+    <string name="why_timeout">Der Server hat nicht rechtzeitig geantwortet.</string>
+    <string name="why_noconnection">Keine Verbindung zum Server.</string>
+    <string name="why_broken">Die Verbindung ist abgebrochen.</string>
+    <string name="title_says">%1$s, %2$d ungelesen. Ordner wählen</string>
+    <string name="mark_unread_says">Als ungelesen markieren</string>
 </resources>
