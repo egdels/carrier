@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
 import de.schliweb.carrier.core.Account;
+import de.schliweb.carrier.core.Office;
 import de.schliweb.carrier.core.Post;
 
 /**
@@ -25,10 +26,12 @@ final class Demo {
             Carrier.startAnew(app);
             Post post = new Post();
             Samples.fill(post);
-            Log.i("Demo", "port " + post.port() + " fingerprint " + post.fingerprint());
+            Office office = new Office(); // takes what is sent, and passes nothing on
+            Log.i("Demo", "port " + post.port() + ", for sending " + office.port() + ", fingerprint " + post.fingerprint());
             if (!isEmpty) {
-                Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()),
-                        Post.PASSWORD);
+                Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint())
+                        .withSender(new Account.Sender("Erika Muster", "erika@example.org", "localhost", office.port(),
+                                post.fingerprint(), "Erika Muster")), Post.PASSWORD);
             }
             by.startActivitySync(new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (Exception e) {

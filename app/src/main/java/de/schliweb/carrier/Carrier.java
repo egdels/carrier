@@ -38,6 +38,9 @@ final class Carrier {
     /** For searching. Its threads are never interrupted: Java would close the letters' file under all others. */
     static final ExecutorService SEARCH = Executors.newSingleThreadExecutor(run -> new Thread(run, "search"));
 
+    /** The letters being written or sent, by their key: they are not offered as left behind. */
+    static final java.util.Set<String> WRITING = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final List<Listener> LISTENERS = new CopyOnWriteArrayList<>();
 

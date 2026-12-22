@@ -3,7 +3,9 @@ package de.schliweb.carrier;
 import de.schliweb.carrier.core.Account;
 import de.schliweb.carrier.core.Collector;
 import de.schliweb.carrier.core.Digest;
+import de.schliweb.carrier.core.Drafts;
 import de.schliweb.carrier.core.Entry;
+import de.schliweb.carrier.core.Smtp;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
@@ -29,7 +31,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * The accounts, their letters and everything that works on them, without a screen. There is one in the
  * process, see {@link Carrier}: a screen comes and goes, and two of these would open the same files.
  *
- * <p>So far it only reads: nothing on the server is changed, and nothing is sent.
+ * <p>What is written and not sent yet is kept here as well, encrypted like the letters.
  */
 final class Desk implements AutoCloseable {
     /** Another one has the files open. */
@@ -55,6 +57,7 @@ final class Desk implements AutoCloseable {
     private final Listener listener;
     private final byte[] key;
     private final FileChannel lockFile;
+    private final Drafts drafts;
     private final Map<String, Collector> collectors = new LinkedHashMap<>();
     /** Accounts whose settings are not those their password was kept for. */
     private final Set<String> changedElsewhere = ConcurrentHashMap.newKeySet();
@@ -80,6 +83,7 @@ final class Desk implements AutoCloseable {
                 throw new AlreadyRunning();
             }
             key = key();
+            drafts = new Drafts(folder.resolve("drafts"), key);
             for (Account account : accounts()) {
                 open(account);
             }
@@ -267,6 +271,21 @@ final class Desk implements AutoCloseable {
         open(account);
     }
 
+    /** What was written and is neither sent nor on the server. */
+    Drafts drafts() {
+        return drafts;
+    }
+
+    /** Whether letters can be sent with this; nothing is sent. */
+    void checkSender(Account account) throws IOException {
+        Collector known = collector(account.id()); // what is to be checked is not kept yet
+        String password = known == null ? null : password(known.account());
+        if (password == null) {
+            throw new IOException("no password");
+        }
+        Smtp.check(account, password);
+    }
+
     /** With its password and the letters kept here; the server keeps all of them. */
     void remove(String id) throws IOException {
         Collector gone;
@@ -278,6 +297,11 @@ final class Desk implements AutoCloseable {
             gone.close();
         }
         secrets.remove("password:" + id);
+        for (Drafts.Kept one : drafts.all()) {
+            if (one.account().equals(id)) {
+                drafts.remove(one.key());
+            }
+        }
         Stored.deleteAll(folder(id));
     }
 

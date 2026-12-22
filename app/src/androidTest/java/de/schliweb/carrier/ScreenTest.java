@@ -15,6 +15,8 @@ import android.widget.ListView;
 import android.widget.TextView;
 import de.schliweb.carrier.core.Account;
 import de.schliweb.carrier.core.Entry;
+import de.schliweb.carrier.core.Office;
+import java.util.List;
 import de.schliweb.carrier.core.Post;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
@@ -27,6 +29,7 @@ public class ScreenTest {
     private final Instrumentation by = CoreOnAndroid.instrumentation;
     private final Context app = CoreOnAndroid.app;
     private Post post;
+    private Office office;
     private Activity screen;
 
     @Before
@@ -36,6 +39,7 @@ public class ScreenTest {
         Carrier.alias = "carrier-test";
         Carrier.startAnew(app);
         post = new Post();
+        office = new Office();
         Samples.fill(post);
         MainActivity.readAfter = 600_000; // nothing is marked as read unless a test wants it
     }
@@ -48,7 +52,9 @@ public class ScreenTest {
             }
             Carrier.startAnew(app);
             post.close();
+            office.close();
         } finally {
+            Writing.keepAfter = 3000;
             Carrier.folder = null; // the user's own again
             MainActivity.readAfter = 2000;
             Carrier.alias = "carrier";
@@ -213,6 +219,161 @@ public class ScreenTest {
         until("back there", () -> isNewest("INBOX", "Bild vom Ausflug") && post.box("Trash").letters.isEmpty());
         until("back in the list", () -> rows() == 53);
         assertEquals(null, text("notice"));
+    }
+
+    // ---- Writing
+
+    private Account withSender() throws Exception {
+        return new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint())
+                .withSender(new Account.Sender("Erika Muster", "erika@example.org", "localhost", office.port(), post.fingerprint(), "Erika"));
+    }
+
+    private void type(String tag, String words) {
+        by.runOnMainSync(() -> ((EditText) view0(tag)).setText(words));
+    }
+
+    /** Answers the question that is asked, once it is. */
+    private void answer(int button) throws Exception {
+        until("asked", () -> Asking.last() != null);
+        by.runOnMainSync(() -> Asking.last().getButton(button).performClick());
+        until("answered", () -> Asking.last() == null);
+    }
+
+    private static String raw(byte[] letter) {
+        return new String(letter, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private int kept() throws Exception {
+        return Carrier.desk(app).drafts().all().size();
+    }
+
+    /** Sending is set up when it is first needed, with the certificate asked about; then the letter goes, once. */
+    @Test
+    public void sendingIsSetUpAndALetterIsSent() throws Exception {
+        post.box("Sent", "\\Sent");
+        Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        click("write");
+        until("asked how to send", () -> view0("check") != null);
+        type("sendername", "Erika Muster");
+        type("address", "erika@example.org");
+        type("senderhost", "localhost");
+        type("senderport", String.valueOf(office.port()));
+        type("signature", "Erika");
+        click("check");
+        answer(android.content.DialogInterface.BUTTON_POSITIVE); // the certificate
+        until("writing", () -> view0("send") != null);
+        assertTrue(office.taken.isEmpty());
+        assertTrue(text("text"), text("text").endsWith("-- \nErika\n"));
+
+        click("send");
+        until("nobody", () -> app.getString(R.string.write_nobody).equals(text("status")));
+        type("to", "Karl <karl@example.org>, anna@example.org");
+        type("subject", "Grüße aus Köln");
+        type("text", "Hallo Karl,\n\nbis bald!");
+        click("send");
+        until("taken", () -> office.taken.size() == 1);
+        until("said", () -> app.getString(R.string.write_sent).equals(text("notice")));
+        assertEquals(List.of("karl@example.org", "anna@example.org"), office.taken.get(0).to());
+        assertEquals("erika@example.org", office.taken.get(0).from());
+        assertTrue(raw(office.taken.get(0).raw()).contains("bis bald!"));
+        until("a copy", () -> post.box("Sent").letters.size() == 1);
+        until("nothing left here", () -> kept() == 0);
+        Thread.sleep(300);
+        assertEquals("once", 1, office.taken.size());
+        assertEquals(null, text("unsent"));
+    }
+
+    /** An answer goes to who wrote, quotes the letter and marks it; without a folder for sent ones that is asked about. */
+    @Test
+    public void anAnswerMarksTheLetterAndTheCopyIsAskedAbout() throws Exception {
+        Carrier.desk(app).put(withSender(), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened", () -> view0("answer") != null && view0("answer").isShown());
+        click("answer");
+        until("writing", () -> view0("send") != null);
+        assertEquals("Anna <anna@example.org>", text("to"));
+        assertEquals("Re: Bild vom Ausflug", text("subject"));
+        assertTrue(text("text"), text("text").contains("\n> "));
+        click("send");
+        // No folder for sent letters: the letter is gone, the copy is offered once more.
+        answer(android.content.DialogInterface.BUTTON_POSITIVE);
+        until("a copy after all", () -> post.boxes.containsKey("Sent") && post.box("Sent").letters.size() == 1);
+        until("said", () -> app.getString(R.string.write_sent).equals(text("notice")));
+        assertEquals("once", 1, office.taken.size());
+        assertEquals(List.of("anna@example.org"), office.taken.get(0).to());
+        assertTrue(raw(office.taken.get(0).raw()).contains("Subject: Re: Bild vom Ausflug"));
+        until("marked as answered", () -> newest("INBOX").flags.contains("Answered"));
+        until("nothing left here", () -> kept() == 0);
+    }
+
+    /** Nobody knows whether it went: it is said, kept as such, and not sent again without a question. */
+    @Test
+    public void whatMayHaveBeenSentIsNotSentAgainByItself() throws Exception {
+        post.box("Sent", "\\Sent");
+        office.hangsUpAtTheEnd = true;
+        Carrier.desk(app).put(withSender(), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        click("write");
+        until("writing", () -> view0("send") != null);
+        type("to", "karl@example.org");
+        type("subject", "Einmal");
+        click("send");
+        until("unsure", () -> app.getString(R.string.write_unsure_short).equals(text("status")));
+        answer(android.content.DialogInterface.BUTTON_POSITIVE); // it was told
+        int tried = (int) office.commands.stream().filter(one -> one.startsWith("MAIL FROM")).count();
+        assertEquals(1, tried);
+        until("kept as maybe sent", () -> kept() == 1 && Carrier.desk(app).drafts().all().get(0).wasSending());
+        assertTrue(post.box("Sent").letters.isEmpty());
+
+        click("send");
+        answer(android.content.DialogInterface.BUTTON_NEGATIVE); // not again
+        Thread.sleep(300);
+        assertEquals(tried, office.commands.stream().filter(one -> one.startsWith("MAIL FROM")).count());
+    }
+
+    /** What is written is kept while it is written, offered after the app was ended, and can go to the server's drafts. */
+    @Test
+    public void whatIsWrittenSurvivesAndGoesToTheDrafts() throws Exception {
+        Writing.keepAfter = 0;
+        Carrier.desk(app).put(withSender(), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        by.runOnMainSync(() -> ((EditText) view0("search")).setText("Unterlagen"));
+        until("found", () -> rows() == 1);
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened", () -> view0("forward") != null && view0("forward").isShown());
+        click("forward");
+        until("with what was attached", () -> view0("file") != null);
+        assertEquals("Fwd: Unterlagen", text("subject"));
+        type("to", "karl@example.org");
+        type("text", "Zur Kenntnis.");
+        until("kept", () -> kept() == 1 && Carrier.desk(app).drafts().all().get(0).draft().text().equals("Zur Kenntnis.")
+                && Carrier.desk(app).drafts().all().get(0).draft().files().size() == 1);
+
+        // The app is ended without a word.
+        Activity before = screen;
+        by.runOnMainSync(before::finish);
+        until("ended", before::isDestroyed);
+        start();
+        until("offered", () -> view0("unsent") != null);
+        click("unsent");
+        answer(android.content.DialogInterface.BUTTON_POSITIVE); // go on with it
+        until("there again", () -> "Zur Kenntnis.".equals(text("text")) && view0("file") != null);
+        assertEquals("karl@example.org", text("to"));
+
+        click("back");
+        answer(android.content.DialogInterface.BUTTON_POSITIVE); // save
+        until("on the server", () -> post.boxes.containsKey("Drafts") && post.box("Drafts").letters.size() == 1);
+        assertTrue(raw(newest("Drafts").raw).contains("Zur Kenntnis."));
+        until("not here any more", () -> kept() == 0);
+        until("the list again", () -> rows() >= 0);
+        assertEquals(null, text("unsent"));
+        assertTrue(office.taken.isEmpty());
     }
 
     private static void collect(View view, StringBuilder words) {

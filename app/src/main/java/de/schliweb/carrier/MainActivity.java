@@ -26,6 +26,12 @@ import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import de.schliweb.carrier.core.Account;
+import java.util.function.Function;
+import java.util.function.Consumer;
+import de.schliweb.carrier.core.Drafts;
+import de.schliweb.carrier.core.Draft;
+import de.schliweb.carrier.core.Clean;
+import de.schliweb.carrier.core.Address;
 import de.schliweb.carrier.core.Collector;
 import de.schliweb.carrier.core.Entry;
 import de.schliweb.carrier.core.Folded;
@@ -45,12 +51,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  * It only shows; what it shows belongs to the process, see {@link Carrier}, and outlives it.
  *
  * <p>On the server only that changes which the user does here: a letter that was read is marked as read, one
- * that is deleted goes to the trash. Nothing is done twice by itself. Letters cannot be written yet.
+ * that is deleted goes to the trash, one that is written is sent. Nothing is done twice by itself.
  */
 public final class MainActivity extends Activity implements Carrier.Listener {
-    private enum Showing { START, FORM, LIST, LETTER }
+    private enum Showing { START, FORM, LIST, LETTER, WRITE, SENDER }
 
     private static final int SAVE = 1;
+    private static final int ATTACH = 2;
     private static final String ACCOUNT = "account";
     private static final String FOLDER = "folder";
 
@@ -92,11 +99,18 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     private static final long UNDO_FOR = 60_000;
     private int reading;
     private Paper paper;
+    /** The letter that is shown, once it is; null before. */
+    private Letter shown;
     private boolean isSeen;
     private boolean isFlagged;
     /** What is being saved, and of which letter. */
     private Letter.Attachment saving;
     private int savingOf;
+
+    // Writing
+    private Writing writing;
+    /** What was written and neither sent nor put on the server: offered above the list. */
+    private List<Drafts.Kept> unsent = List.of();
 
     @Override
     protected void onCreate(Bundle before) {
@@ -131,15 +145,28 @@ public final class MainActivity extends Activity implements Carrier.Listener {
 
     @Override
     protected void onStop() {
+        if (writing != null) {
+            writing.leftAlone();
+        }
         Carrier.remove(this);
         super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        // What is on its way stays out of the list of what was left behind, until the process ends.
+        if (writing != null && !writing.isBusy()) {
+            Carrier.WRITING.remove(writing.key);
+        }
+        super.onDestroy();
     }
 
     private void show(Showing what, View view) {
         showing = what;
         root.removeAllViews();
         root.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        boolean isMine = what == Showing.LETTER || what == Showing.FORM && desk != null && !desk.collectors().isEmpty();
+        boolean isMine = what == Showing.LETTER || what == Showing.WRITE || what == Showing.SENDER
+                || what == Showing.FORM && desk != null && !desk.collectors().isEmpty();
         watchBack(isMine || what == Showing.LIST && search != null && search.length() > 0);
     }
 
@@ -159,11 +186,18 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     private void goBack() {
         if (showing == Showing.LIST) {
             search.setText("");
+        } else if (showing == Showing.WRITE && writing != null) {
+            writing.close(); // asks first; it tells when it has ended
         } else {
-            reading++;
-            paper = null;
+            leaveLetter();
             showList();
         }
+    }
+
+    private void leaveLetter() {
+        reading++;
+        paper = null;
+        shown = null;
     }
 
     // ---- Opening what is kept
@@ -177,6 +211,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 Desk opened = Carrier.desk(this);
                 runOnUiThread(() -> {
                     desk = opened;
+                    findUnsent();
                     if (desk.collectors().isEmpty()) {
                         showForm(null, null);
                     } else {
@@ -214,7 +249,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         all.addView(again, Ui.wide(this, 16));
         Button anew = new Button(this);
         anew.setText(R.string.lost_yes);
-        anew.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(R.string.lost_title).setMessage(R.string.lost)
+        anew.setOnClickListener(v -> new Asking(this).setTitle(R.string.lost_title).setMessage(R.string.lost)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.lost_yes, (dialog, which) -> Carrier.WORK.execute(() -> {
                     try {
@@ -357,7 +392,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         said.setText(getString(R.string.cert_wrongname, String.join(", ", e.names()), asked));
         String likely = e.likely(asked);
         if (!likely.isEmpty()) {
-            new AlertDialog.Builder(this).setMessage(said.getText())
+            new Asking(this).setMessage(said.getText())
                     .setPositiveButton(getString(R.string.cert_likely, likely), (dialog, which) -> host.setText(likely))
                     .setNegativeButton(R.string.cancel, null).show();
         }
@@ -382,7 +417,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 + e.issuer() + "\n" + getString(R.string.cert_until) + ": " + e.until(), true), Ui.wide(this, 12));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(words);
-        new AlertDialog.Builder(this).setTitle(e.isChanged() ? R.string.cert_changed_title : R.string.cert_title).setView(scroll)
+        new Asking(this).setTitle(e.isChanged() ? R.string.cert_changed_title : R.string.cert_title).setView(scroll)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.cert_accept, (dialog, which) -> accepted.run()).show();
     }
@@ -428,6 +463,14 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         Ui.pad(title, 16);
         title.setOnClickListener(v -> chooseFolder());
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button write = new Button(this);
+        write.setText("✎");
+        write.setTextSize(20);
+        write.setContentDescription(getString(R.string.write_menu));
+        write.setBackground(null);
+        write.setTag("write");
+        write.setOnClickListener(v -> writeTo(List.of(), ""));
+        top.addView(write, new LinearLayout.LayoutParams(Ui.dp(this, 56), ViewGroup.LayoutParams.WRAP_CONTENT));
         Button refresh = new Button(this);
         refresh.setText("⟳");
         refresh.setTextSize(20);
@@ -506,6 +549,26 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             });
             bar.addView(close, new LinearLayout.LayoutParams(Ui.dp(this, 48), ViewGroup.LayoutParams.WRAP_CONTENT));
             all.addView(bar, Ui.wide());
+        }
+
+        for (Drafts.Kept one : unsent) {
+            String about = one.draft().subject().isBlank() ? getString(R.string.write_new) : one.draft().subject();
+            TextView left = Ui.bold(Ui.text(this, getString(one.wasSending() ? R.string.unsent_maybe : R.string.unsent, about,
+                    Ui.whenExactly(this, one.time())), true), true);
+            left.setTag("unsent");
+            left.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+            left.setOnClickListener(v -> new Asking(this).setTitle(R.string.unsent_title).setMessage(left.getText())
+                    .setPositiveButton(R.string.unsent_goon, (dialog, which) -> goOn(one))
+                    .setNegativeButton(R.string.write_discard_yes, (dialog, which) -> Carrier.WORK.execute(() -> {
+                        try {
+                            desk.drafts().remove(one.key());
+                        } catch (IOException | RuntimeException e) {
+                            runOnUiThread(() -> Toast.makeText(this, Ui.why(e), Toast.LENGTH_LONG).show());
+                        }
+                        findUnsent();
+                    }))
+                    .setNeutralButton(R.string.cancel, null).show());
+            all.addView(left, Ui.wide());
         }
 
         nothing = Ui.text(this, "", true);
@@ -636,18 +699,22 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         }
         names.add(getString(R.string.account_new_menu));
         does.add(() -> showForm(null, null));
-        new AlertDialog.Builder(this).setTitle(R.string.folders)
+        new Asking(this).setTitle(R.string.folders)
                 .setItems(names.toArray(new String[0]), (dialog, which) -> does.get(which).run()).show();
     }
 
     private void accountMenu(Account its) {
-        String[] names = {getString(R.string.account_change_menu), getString(R.string.account_remove_menu)};
-        new AlertDialog.Builder(this).setTitle(its.name()).setItems(names, (dialog, which) -> {
+        String[] names = {getString(R.string.account_change_menu), getString(R.string.sender_title), getString(R.string.account_remove_menu)};
+        new Asking(this).setTitle(its.name()).setItems(names, (dialog, which) -> {
             if (which == 0) {
                 showForm(its, null);
                 return;
             }
-            new AlertDialog.Builder(this).setTitle(R.string.account_remove)
+            if (which == 1) {
+                showSender(its, null);
+                return;
+            }
+            new Asking(this).setTitle(R.string.account_remove)
                     .setMessage(getString(R.string.account_remove_words, its.name()))
                     .setNegativeButton(R.string.cancel, null)
                     .setPositiveButton(R.string.account_remove_yes, (asked, button) -> Carrier.WORK.execute(() -> {
@@ -747,6 +814,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         }
         int mine = ++reading;
         paper = null;
+        shown = null;
         isSeen = entry.is(Entry.SEEN);
         isFlagged = entry.is(Entry.FLAGGED);
         LinearLayout all = Ui.column(this);
@@ -768,9 +836,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         });
         // Left unread: the letter is closed, so that it is not marked again while it is looked at.
         action(top, getString(R.string.mark_unread), "unread", null).setOnClickListener(v -> {
-            reading++;
+            leaveLetter();
             change(() -> collector.flag(entry.folder(), List.of(entry.uid()), Entry.SEEN, false), R.string.mark_failed, null);
-            paper = null;
             showList();
         });
         action(top, getString(R.string.move), "move", null).setOnClickListener(v -> chooseTarget(collector, entry));
@@ -787,6 +854,19 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         Ui.pad(wait, 16);
         scroll.addView(wait);
         all.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        // Only once the letter is there: an answer needs to know what it answers.
+        LinearLayout below = new LinearLayout(this);
+        below.setGravity(Gravity.CENTER);
+        below.setVisibility(View.GONE);
+        Shelf.Folder in = collector.shelf().folder(entry.folder());
+        if (in != null && in.role().equals("drafts")) {
+            action(below, getString(R.string.paper_resume), "resume", null).setOnClickListener(v -> answer(collector, entry, Answer.RESUME));
+        } else {
+            action(below, getString(R.string.paper_answer), "answer", null).setOnClickListener(v -> answer(collector, entry, Answer.SENDER));
+            action(below, getString(R.string.paper_answerall), "answerall", null).setOnClickListener(v -> answer(collector, entry, Answer.ALL));
+            action(below, getString(R.string.paper_forward), "forward", null).setOnClickListener(v -> answer(collector, entry, Answer.FORWARD));
+        }
+        all.addView(below, Ui.wide());
         show(Showing.LETTER, all);
         Carrier.READING.execute(() -> {
             String failed = null;
@@ -816,7 +896,9 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 }
                 scroll.removeAllViews();
                 paper = new Paper(this, entry, opened);
+                shown = opened;
                 scroll.addView(paper.view());
+                below.setVisibility(View.VISIBLE);
                 if (!isSeen) {
                     // Only when it was really looked at; who leaves at once leaves it unread.
                     root.postDelayed(() -> {
@@ -878,7 +960,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         List<Shelf.Folder> others = Collector.order(collector.shelf().folders()).stream()
                 .filter(one -> one.number() != entry.folder()).toList();
         String[] names = others.stream().map(one -> Ui.name(this, one)).toArray(String[]::new);
-        new AlertDialog.Builder(this).setTitle(R.string.move)
+        new Asking(this).setTitle(R.string.move)
                 .setItems(names, (dialog, which) -> move(collector, entry, c -> others.get(which), Ui.name(this, others.get(which))))
                 .setNegativeButton(R.string.cancel, null).show();
     }
@@ -889,8 +971,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
 
     /** The letter goes, the list comes back, and for a minute there is a way back. */
     private void move(Collector collector, Entry entry, Target target, String name) {
-        reading++;
-        paper = null;
+        leaveLetter();
         showList();
         Carrier.WORK.execute(() -> {
             try {
@@ -926,19 +1007,18 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     private void delete(Collector collector, Entry entry) {
         Shelf.Folder in = collector.shelf().folder(entry.folder());
         if (in != null && in.role().equals("trash")) {
-            new AlertDialog.Builder(this).setTitle(R.string.delete_title)
+            new Asking(this).setTitle(R.string.delete_title)
                     .setMessage(getString(R.string.delete_one) + " " + getString(R.string.delete_words))
                     .setNegativeButton(R.string.cancel, null)
                     .setPositiveButton(R.string.delete_yes, (dialog, which) -> {
-                        reading++;
-                        paper = null;
+                        leaveLetter();
                         showList();
                         change(() -> collector.delete(entry.folder(), List.of(entry.uid())), R.string.delete_failed, null);
                     }).show();
             return;
         }
         if (collector.folder("trash") == null) {
-            new AlertDialog.Builder(this).setTitle(R.string.trash_title)
+            new Asking(this).setTitle(R.string.trash_title)
                     .setMessage(getString(R.string.trash_words, collector.account().name()))
                     .setNegativeButton(R.string.cancel, null)
                     .setPositiveButton(R.string.trash_yes, (dialog, which) ->
@@ -988,6 +1068,12 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == ATTACH) {
+            if (result == RESULT_OK && data != null) {
+                attach(data);
+            }
+            return;
+        }
         Letter.Attachment what = saving;
         int of = savingOf;
         saving = null;
@@ -1024,8 +1110,9 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     void ask(String text, String link) {
         if (link.toLowerCase(Locale.ROOT).startsWith("mailto:")) {
             String address = link.substring(7).split("\\?", 2)[0];
-            new AlertDialog.Builder(this).setTitle(R.string.mail_title).setMessage(address + "\n\n" + getString(R.string.mail_words))
-                    .setPositiveButton(R.string.link_copy, (dialog, which) -> Ui.copy(this, address))
+            new Asking(this).setTitle(R.string.mail_title).setMessage(address + "\n\n" + getString(R.string.mail_words))
+                    .setPositiveButton(R.string.mail_write, (dialog, which) -> writeTo(link))
+                    .setNeutralButton(R.string.link_copy, (dialog, which) -> Ui.copy(this, address))
                     .setNegativeButton(R.string.close, null).show();
             return;
         }
@@ -1040,7 +1127,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         if (link.toLowerCase(Locale.ROOT).startsWith("http://")) {
             words.append("\n\n").append(getString(R.string.link_unencrypted));
         }
-        new AlertDialog.Builder(this).setTitle(R.string.link_title).setMessage(words)
+        new Asking(this).setTitle(R.string.link_title).setMessage(words)
                 .setPositiveButton(R.string.link_open, (dialog, which) -> {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE));
@@ -1050,5 +1137,373 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 })
                 .setNeutralButton(R.string.link_copy, (dialog, which) -> Ui.copy(this, link))
                 .setNegativeButton(R.string.cancel, null).show();
+    }
+
+    // ---- Writing
+
+    void say(String title, String words) {
+        new Asking(this).setTitle(title).setMessage(words).setPositiveButton(R.string.close, null).show();
+    }
+
+    /** What a missing connection or the end of the app has left behind. */
+    private void findUnsent() {
+        Desk from = desk;
+        Carrier.WORK.execute(() -> {
+            List<Drafts.Kept> found = new ArrayList<>();
+            try {
+                found.addAll(from.drafts().all());
+            } catch (IOException | RuntimeException e) {
+                // then none is offered
+            }
+            found.removeIf(one -> Carrier.WRITING.contains(one.key())); // still open, or on its way
+            runOnUiThread(() -> {
+                boolean isNew = !found.stream().map(one -> one.key() + one.time()).toList()
+                        .equals(unsent.stream().map(one -> one.key() + one.time()).toList());
+                unsent = found;
+                if (isNew && showing == Showing.LIST) {
+                    showList();
+                }
+            });
+        });
+    }
+
+    private void goOn(Drafts.Kept one) {
+        Collector collector = desk.collector(one.account());
+        if (collector == null) {
+            Toast.makeText(this, R.string.write_noaccount, Toast.LENGTH_LONG).show();
+            return;
+        }
+        write(collector.account(), one.answered(), one.replaced(), one, account -> one.draft(), null);
+    }
+
+    /**
+     * @param answered the letter that is marked so once the answer is sent
+     * @param replaced the draft on the server this goes on with
+     * @param kept the one on this device this goes on with, or null
+     * @param then with the screen once it is there, or null
+     */
+    private void write(Account account, Drafts.Spot answered, Drafts.Spot replaced, Drafts.Kept kept,
+            Function<Account, Draft> begin, Consumer<Writing> then) {
+        if (account.sender() == null) {
+            showSender(account, known -> write(known, answered, replaced, kept, begin, then));
+            return;
+        }
+        String key = kept == null ? Desk.newId() : kept.key();
+        Desk from = desk;
+        writing = new Writing(this, key, begin.apply(account), kept == null ? null : kept.id(), kept != null && kept.wasSending(), new Writing.Office() {
+            /** The account may have been opened anew meanwhile. */
+            private Collector collector() throws IOException {
+                Collector collector = from.collector(account.id());
+                if (collector == null) {
+                    throw new IOException(getString(R.string.write_noaccount));
+                }
+                return collector;
+            }
+
+            @Override
+            public void send(Draft draft, String id) throws IOException {
+                Collector collector = collector();
+                try {
+                    collector.send(draft, id);
+                } catch (Collector.NoCopy e) {
+                    sent(collector);
+                    throw e;
+                }
+                sent(collector);
+            }
+
+            @Override
+            public void copy(Draft draft, String id) throws IOException {
+                collector().copy(draft, id);
+            }
+
+            private void sent(Collector collector) {
+                try {
+                    collector.markAnswered(answered);
+                } catch (IOException e) {
+                    // the answer is sent: that counts
+                }
+                collector.dropDraft(replaced);
+            }
+
+            @Override
+            public void keep(Draft draft, String id, boolean wasSending) throws IOException {
+                from.drafts().save(new Drafts.Kept(key, account.id(), id, draft, answered, replaced, wasSending, System.currentTimeMillis()));
+            }
+
+            @Override
+            public void drop() throws IOException {
+                from.drafts().remove(key);
+            }
+
+            @Override
+            public void toServer(Draft draft, String id) throws IOException {
+                collector().saveDraft(draft, id, replaced);
+            }
+
+            @Override
+            public void ended(boolean isKept, boolean isSent) {
+                Carrier.WRITING.remove(key);
+                writing = null;
+                leaveLetter();
+                if (isSent) {
+                    notice = getString(R.string.write_sent);
+                    undo = null;
+                    root.removeCallbacks(forgetNotice);
+                    root.postDelayed(forgetNotice, UNDO_FOR);
+                }
+                if (showing == Showing.WRITE) {
+                    showList();
+                }
+                findUnsent(); // also if it is not kept: it may have been found just before
+            }
+        });
+        Carrier.WRITING.add(key);
+        unsent = unsent.stream().filter(other -> !other.key().equals(key)).toList();
+        show(Showing.WRITE, writing.view);
+        if (then != null) {
+            then.accept(writing);
+        }
+    }
+
+    /** From the account that is shown. */
+    private void writeTo(List<Address> to, String subject) {
+        Collector collector = collector();
+        if (collector == null) {
+            return;
+        }
+        write(collector.account(), Drafts.Spot.NONE, Drafts.Spot.NONE, null, account -> new Draft(account.sender().from(), to,
+                List.of(), List.of(), subject, "", "", List.of(), List.of()).signed(account.sender().signature()), null);
+    }
+
+    /** Only the address and the subject: what else such a link could bring, nobody might notice. */
+    private void writeTo(String link) {
+        String[] parts = link.substring("mailto:".length()).split("\\?", 2);
+        String subject = "";
+        for (String one : parts.length < 2 ? new String[0] : parts[1].split("&")) {
+            if (one.toLowerCase(Locale.ROOT).startsWith("subject=")) {
+                subject = unescaped(one.substring(8));
+            }
+        }
+        writeTo(Draft.addresses(unescaped(parts[0])).stream().filter(Draft::isGood).toList(), Clean.line(subject));
+    }
+
+    private static String unescaped(String text) {
+        try {
+            return java.net.URLDecoder.decode(text.replace("+", "%2B"), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            return text;
+        }
+    }
+
+    private enum Answer { SENDER, ALL, FORWARD, RESUME }
+
+    private void answer(Collector collector, Entry entry, Answer kind) {
+        Letter letter = shown;
+        if (letter == null) {
+            return;
+        }
+        int mine = reading;
+        Drafts.Spot spot = collector.spot(entry);
+        String from = Draft.written(letter.from());
+        String when = Ui.whenExactly(this, entry.arrived());
+        boolean isResumed = kind == Answer.RESUME;
+        boolean isAnswer = kind == Answer.SENDER || kind == Answer.ALL;
+        write(collector.account(), isAnswer ? spot : Drafts.Spot.NONE, isResumed ? spot : Drafts.Spot.NONE, null, account -> isResumed
+                ? Draft.resumed(letter, account.sender().from()) : (isAnswer
+                ? Draft.answer(letter, account.sender().from(), kind == Answer.ALL, getString(R.string.write_intro, when, from))
+                : Draft.forward(letter, account.sender().from(), getString(R.string.write_forwarded, from, when, letter.subject(),
+                        Draft.written(letter.to())))).signed(account.sender().signature()), made -> {
+            if (isAnswer) {
+                return;
+            }
+            // What is attached goes along; it is fetched from the letter that is still open in the other process.
+            for (Letter.Attachment one : letter.attachments()) {
+                made.await(one.name());
+                Carrier.READING.execute(() -> {
+                    byte[] content = null;
+                    try {
+                        content = mine == reading ? Carrier.reading().content(one.number()) : null;
+                    } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                        // said as not attached
+                    }
+                    byte[] got = content;
+                    runOnUiThread(() -> made.arrived(one.name(), one.type(), got, null));
+                });
+            }
+        });
+    }
+
+    /** The user chooses files in the system's own chooser; only those can be read then. */
+    void chooseFiles() {
+        Intent which = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(which, ATTACH);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, Ui.why(e), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void attach(Intent chosen) {
+        Writing to = writing;
+        if (to == null) {
+            return;
+        }
+        List<Uri> all = new ArrayList<>();
+        if (chosen.getClipData() != null) {
+            for (int i = 0; i < chosen.getClipData().getItemCount(); i++) {
+                all.add(chosen.getClipData().getItemAt(i).getUri());
+            }
+        } else if (chosen.getData() != null) {
+            all.add(chosen.getData());
+        }
+        for (Uri one : all) {
+            if (one == null) {
+                continue;
+            }
+            // Its name and type come from another app: they are only what stands in the letter then.
+            String told = null;
+            try (android.database.Cursor cursor = getContentResolver().query(one,
+                    new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    told = cursor.getString(0);
+                }
+            } catch (RuntimeException e) {
+                // then it has no name
+            }
+            String name = Clean.fileName(told == null ? "" : told);
+            String type = getContentResolver().getType(one);
+            long room = to.room();
+            to.await(name);
+            Carrier.WORK.execute(() -> {
+                byte[] content = null;
+                String problem = null;
+                try (java.io.InputStream in = getContentResolver().openInputStream(one)) {
+                    if (in == null) {
+                        throw new IOException("no file");
+                    }
+                    byte[] read = in.readNBytes((int) Math.min(Math.max(room, 0) + 1, Integer.MAX_VALUE - 8));
+                    if (read.length > room) {
+                        problem = getString(R.string.write_toomuch,
+                                android.text.format.Formatter.formatShortFileSize(this, Writing.MOST_BYTES));
+                    } else {
+                        content = read;
+                    }
+                } catch (IOException | RuntimeException e) {
+                    problem = Ui.why(e);
+                } catch (OutOfMemoryError e) {
+                    problem = getString(R.string.letter_toolarge);
+                }
+                byte[] got = content;
+                String why = problem;
+                runOnUiThread(() -> to.arrived(name, type == null ? "application/octet-stream" : type, got, why));
+            });
+        }
+    }
+
+    // ---- Sending is set up
+
+    /** @param then with the account as it is kept then, or null */
+    private void showSender(Account its, Consumer<Account> then) {
+        Account.Sender known = its.sender();
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout form = Ui.column(this);
+        Ui.pad(form, 20);
+        scroll.addView(form);
+        form.addView(Ui.bold(Ui.text(this, getString(R.string.sender_title), false), true), Ui.wide());
+        form.addView(Ui.text(this, getString(R.string.sender_words, its.name()), true), Ui.wide(this, 8));
+        int plain = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        EditText name = field(form, R.string.sender_name, R.string.sender_name_hint, known == null ? "" : known.name(),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PERSON_NAME | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        EditText address = field(form, R.string.sender_address, R.string.sender_address_hint,
+                known != null ? known.address() : its.user().contains("@") ? its.user() : "", plain | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        EditText host = field(form, R.string.sender_host, 0, known == null ? its.host() : known.host(), plain | InputType.TYPE_TEXT_VARIATION_URI);
+        EditText port = field(form, R.string.sender_port, 0, String.valueOf(known == null ? Account.Sender.PORT : known.port()),
+                InputType.TYPE_CLASS_NUMBER);
+        EditText signature = field(form, R.string.sender_signature, R.string.sender_signature_hint, known == null ? "" : known.signature(),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        signature.setMinLines(2);
+        name.setTag("sendername");
+        address.setTag("address");
+        host.setTag("senderhost");
+        port.setTag("senderport");
+        signature.setTag("signature");
+        form.addView(Ui.text(this, getString(R.string.sender_login), true), Ui.wide(this, 12));
+        TextView said = Ui.text(this, "", true);
+        said.setTag("said");
+        form.addView(said, Ui.wide(this, 12));
+        Button check = new Button(this);
+        check.setText(R.string.sender_check);
+        check.setTag("check");
+        form.addView(check, Ui.wide(this, 8));
+        Button cancel = new Button(this);
+        cancel.setText(R.string.cancel);
+        cancel.setOnClickListener(v -> goBack());
+        form.addView(cancel, Ui.wide());
+        check.setOnClickListener(v -> {
+            int number;
+            try {
+                number = Integer.parseInt(port.getText().toString().trim());
+            } catch (NumberFormatException e) {
+                number = 0;
+            }
+            String server = host.getText().toString().trim();
+            Address from = new Address(Clean.line(name.getText().toString()).strip(), address.getText().toString().trim());
+            if (!Draft.isGood(from) || server.isEmpty() || number < 1 || number > 65535) {
+                said.setText(R.string.sender_incomplete);
+                return;
+            }
+            // The accepted certificate counts only for the server it was accepted for.
+            boolean isSame = known != null && known.host().equalsIgnoreCase(server) && known.port() == number;
+            checkSender(its.withSender(new Account.Sender(from.name(), from.address(), server, number, isSame ? known.pin() : "",
+                    signature.getText().toString().strip())), check, said, host, then);
+        });
+        show(Showing.SENDER, scroll);
+    }
+
+    private void checkSender(Account wanted, Button check, TextView said, EditText host, Consumer<Account> then) {
+        check.setEnabled(false);
+        said.setText(R.string.sender_trying);
+        Carrier.WORK.execute(() -> {
+            try {
+                desk.checkSender(wanted);
+            } catch (Tls.Unknown e) {
+                runOnUiThread(() -> {
+                    check.setEnabled(true);
+                    said.setText("");
+                    if (!e.names().isEmpty()) {
+                        wrongName(e, wanted.sender().host(), said, host);
+                    } else {
+                        askCertificate(e, () -> checkSender(wanted.withSender(wanted.sender().withPin(e.fingerprint())), check, said, host, then));
+                    }
+                });
+                return;
+            } catch (IOException | RuntimeException e) {
+                runOnUiThread(() -> {
+                    check.setEnabled(true);
+                    said.setText(Collector.isLoginRefused(e) ? getString(R.string.sender_refused) : getString(R.string.sender_failed, Ui.why(e)));
+                });
+                return;
+            }
+            try {
+                desk.put(wanted, null);
+                runOnUiThread(() -> {
+                    if (showing != Showing.SENDER) {
+                        return;
+                    }
+                    if (then != null) {
+                        then.accept(wanted);
+                    } else {
+                        showList();
+                    }
+                });
+            } catch (IOException | RuntimeException e) {
+                runOnUiThread(() -> {
+                    check.setEnabled(true);
+                    said.setText(getString(R.string.account_notkept, Ui.why(e)));
+                });
+            }
+        });
     }
 }
