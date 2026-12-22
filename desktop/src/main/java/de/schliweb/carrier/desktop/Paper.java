@@ -43,7 +43,7 @@ final class Paper extends BorderPane {
     private static final int LONGEST_TEXT = 1_000_000;
     private static final double WIDEST = 820;
 
-    enum Answer { SENDER, ALL, FORWARD }
+    enum Answer { SENDER, ALL, FORWARD, RESUME }
 
     final Label subject = new Label();
     final Label from = new Label();
@@ -58,6 +58,8 @@ final class Paper extends BorderPane {
     final Button answer = new Button(text("paper.answer"));
     final Button answerAll = new Button(text("paper.answerall"));
     final Button forward = new Button(text("paper.forward"));
+    /** Only for one that was not sent yet. */
+    final Button resume = new Button(text("paper.resume"));
     private final Label nothing = new Label(text("paper.nothing"));
     private final Label waiting = new Label(text("paper.loading"));
     private final VBox head;
@@ -94,7 +96,7 @@ final class Paper extends BorderPane {
         Region space = new Region();
         HBox.setHgrow(space, Priority.ALWAYS);
         HBox first = new HBox(10, subject, space, asText);
-        List<Button> buttons = List.of(answer, answerAll, forward);
+        List<Button> buttons = List.of(answer, answerAll, forward, resume);
         for (int i = 0; i < buttons.size(); i++) {
             Answer kind = Answer.values()[i];
             buttons.get(i).setOnAction(e -> {
@@ -103,7 +105,8 @@ final class Paper extends BorderPane {
                 }
             });
         }
-        HBox answers = new HBox(8, answer, answerAll, forward);
+        HBox answers = new HBox(8, resume, answer, answerAll, forward);
+        resume.managedProperty().bind(resume.visibleProperty());
         HBox.setHgrow(from, Priority.ALWAYS);
         from.setMaxWidth(Double.MAX_VALUE);
         HBox second = new HBox(10, from, date);
@@ -140,6 +143,7 @@ final class Paper extends BorderPane {
     }
 
     private void empty() {
+        resume.setVisible(false);
         canAnswer(null);
         body.getChildren().clear();
         plain.clear();
@@ -204,7 +208,8 @@ final class Paper extends BorderPane {
         from.setText(names(letter.from()));
         String to = letter.to().isEmpty() ? "" : text("paper.to", names(letter.to()));
         String cc = letter.cc().isEmpty() ? "" : text("paper.cc", names(letter.cc()));
-        people.setText(to + (to.isEmpty() || cc.isEmpty() ? "" : "   ") + cc);
+        String bcc = letter.bcc().isEmpty() ? "" : text("paper.bcc", names(letter.bcc()));
+        people.setText(String.join("   ", java.util.stream.Stream.of(to, cc, bcc).filter(one -> !one.isEmpty()).toList()));
         if (letter.from().size() > 1) {
             note(text("note.manysenders"), true);
         }

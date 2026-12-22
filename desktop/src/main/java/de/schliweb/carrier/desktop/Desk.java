@@ -2,6 +2,8 @@ package de.schliweb.carrier.desktop;
 
 import de.schliweb.carrier.core.Account;
 import de.schliweb.carrier.core.Collector;
+import de.schliweb.carrier.core.Drafts;
+import de.schliweb.carrier.core.Entry;
 import de.schliweb.carrier.core.Smtp;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -30,6 +32,8 @@ final class Desk implements AutoCloseable {
         void changed(String account);
 
         void state(String account, Collector.State state);
+
+        default void arrived(String account, List<Entry> fresh) {}
     }
 
     private static final String KEY = "key";
@@ -43,6 +47,8 @@ final class Desk implements AutoCloseable {
     /** One for the letters that arrive, one for the letter being read: so neither waits for the other. */
     private final Workshop arriving = new Workshop();
     private final Workshop reading = new Workshop();
+    private final Drafts drafts;
+    private final Properties settings;
 
     Desk(Path folder, Secrets secrets, Listener listener) throws IOException {
         this.folder = folder;
@@ -60,6 +66,8 @@ final class Desk implements AutoCloseable {
                 throw new AlreadyRunning();
             }
             key = key();
+            drafts = new Drafts(folder.resolve("drafts"), key);
+            settings = Files.read(folder.resolve("settings.properties"));
             Thread warm = new Thread(Collector::warmUp, "warm up");
             warm.setDaemon(true);
             warm.setPriority(Thread.MIN_PRIORITY);
@@ -106,7 +114,7 @@ final class Desk implements AutoCloseable {
                             : new Account.Sender(all.getProperty(i + ".sender.name", ""), all.getProperty(i + ".sender.address"),
                                     all.getProperty(i + ".sender.host", ""),
                                     Integer.parseInt(all.getProperty(i + ".sender.port", "465")),
-                                    all.getProperty(i + ".sender.pin", ""))));
+                                    all.getProperty(i + ".sender.pin", ""), all.getProperty(i + ".sender.signature", ""))));
         }
         return accounts;
     }
@@ -127,6 +135,7 @@ final class Desk implements AutoCloseable {
                 all.setProperty(i + ".sender.host", one.sender().host());
                 all.setProperty(i + ".sender.port", String.valueOf(one.sender().port()));
                 all.setProperty(i + ".sender.pin", one.sender().pin());
+                all.setProperty(i + ".sender.signature", one.sender().signature());
             }
         }
         Files.write(file(), all);
@@ -149,6 +158,11 @@ final class Desk implements AutoCloseable {
                     public void changed() {
                         listener.changed(id);
                     }
+
+                    @Override
+                    public void arrived(List<Entry> fresh) {
+                        listener.arrived(id, fresh);
+                    }
                 });
         synchronized (this) {
             collectors.put(id, collector);
@@ -162,6 +176,20 @@ final class Desk implements AutoCloseable {
 
     synchronized Collector collector(String id) {
         return collectors.get(id);
+    }
+
+    Drafts drafts() {
+        return drafts;
+    }
+
+    /** Whether notices of the system may say who wrote and about what: they are kept there unencrypted. */
+    boolean tellsMore() {
+        return settings.getProperty("notices.more", "").equals("yes");
+    }
+
+    void setTellsMore(boolean is) throws IOException {
+        settings.setProperty("notices.more", is ? "yes" : "no");
+        Files.write(folder.resolve("settings.properties"), settings);
     }
 
     Workshop reading() {
@@ -226,6 +254,11 @@ final class Desk implements AutoCloseable {
             gone.close();
         }
         secrets.remove("password:" + id);
+        for (Drafts.Kept one : drafts.all()) {
+            if (one.account().equals(id)) {
+                drafts.remove(one.key());
+            }
+        }
         Files.deleteAll(folder(id));
     }
 

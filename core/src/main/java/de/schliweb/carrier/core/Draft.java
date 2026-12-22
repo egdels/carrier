@@ -50,7 +50,7 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
 
     /** As it has to stand in a field, so that {@link #addresses} finds the same again. */
     public static String written(List<Address> all) {
-        return String.join(", ", all.stream().map(one -> one.name().isEmpty() || one.name().equalsIgnoreCase(one.address())
+        return String.join(", ", all.stream().map(one -> one.address().isEmpty() ? one.name() : one.name().isEmpty() || one.name().equalsIgnoreCase(one.address())
                 ? one.address() : quoted(one.name()) + " <" + one.address() + ">").toList());
     }
 
@@ -137,6 +137,19 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
                 List.of(), List.of());
     }
 
+    /** To go on with one that is on the server. */
+    public static Draft resumed(Letter letter, Address me) {
+        String answered = letter.references().isEmpty() ? "" : letter.references().get(letter.references().size() - 1);
+        return new Draft(me, letter.to(), letter.cc(), letter.bcc(), letter.subject(), Block.text(letter.blocks()).stripTrailing(),
+                answered, letter.references(), List.of());
+    }
+
+    /** With the signature under what will be written, and before what is quoted. */
+    public Draft signed(String signature) {
+        return signature.isBlank() ? this : new Draft(from, to, cc, bcc, subject, "\n\n-- \n" + signature.strip() + "\n" + text,
+                answered, references, files);
+    }
+
     private static String quotable(Letter letter) {
         String text = Block.text(letter.blocks()).stripTrailing();
         return text.length() > LONGEST_QUOTE ? text.substring(0, LONGEST_QUOTE) + "\n…" : text;
@@ -217,6 +230,9 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
         head.append(name).append(": ").append(String.join(",\r\n ", all.stream().map(one -> {
             String who = Clean.line(one.name());
             String address = exact(one.address());
+            if (address.isEmpty()) { // not finished yet: only in drafts, others are not sent
+                return words(Clean.line((who + " " + one.address()).strip()).replaceAll("[<>,;:\"()@]", " "));
+            }
             return who.isEmpty() ? address : (isPlain(who) ? '"' + who.replace("\\", "\\\\").replace("\"", "\\\"") + '"' : words(who))
                     + "\r\n <" + address + '>';
         }).toList())).append("\r\n");

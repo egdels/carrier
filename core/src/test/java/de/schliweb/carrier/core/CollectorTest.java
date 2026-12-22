@@ -23,6 +23,7 @@ public class CollectorTest {
     private final byte[] key = new byte[32];
     private Post post;
     private Collector collector;
+    private final List<Entry> news = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final Digest.Maker maker = letters -> letters.stream().map(Digest::of).toList();
 
     @Before
@@ -62,6 +63,11 @@ public class CollectorTest {
 
             @Override
             public void changed() {}
+
+            @Override
+            public void arrived(List<Entry> fresh) {
+                news.addAll(fresh);
+            }
         });
         collector.start();
         return collector;
@@ -482,7 +488,7 @@ public class CollectorTest {
         put("INBOX.Sent", 1, 1);
         start(Post.PASSWORD);
         waiting();
-        Shelf.Folder trash = collector.makeTrash();
+        Shelf.Folder trash = collector.make("trash");
         assertEquals("INBOX.Trash", trash.name());
         assertEquals("trash", trash.role());
         assertEquals(1, collector.move(number("INBOX"), List.of(1L), trash.number()).uids().size());
@@ -501,5 +507,60 @@ public class CollectorTest {
         put("INBOX", 3, 3);
         until("arrived", () -> collector.shelf().count(inbox) == 3);
         assertTrue(new String(collector.letter(collector.shelf().entry(inbox, 3)), StandardCharsets.UTF_8).contains("Betreff 3"));
+    }
+
+    @Test
+    public void onlyWhatIsNewIsTold() throws Exception {
+        for (String abilities : List.of(post.abilities, "IMAP4rev1 AUTH=PLAIN IDLE MOVE UIDPLUS")) {
+            post.abilities = abilities;
+            post.put("INBOX", raw(1), "", Instant.now());
+            post.box("Sent", "\\Sent");
+            start(Post.PASSWORD);
+            waiting();
+            news.clear();
+            post.put("INBOX", raw(2), "\\Seen", Instant.now()); // read elsewhere already
+            post.put("INBOX", raw(3), "", Instant.now().minusSeconds(3 * 86400)); // old, moved there
+            post.put("Sent", raw(4), "", Instant.now());
+            post.put("INBOX", raw(5), "", Instant.now());
+            collector.refresh();
+            settled();
+            until("told", () -> !news.isEmpty());
+            assertEquals(List.of("Betreff 5"), news.stream().map(Entry::subject).toList());
+        }
+    }
+
+    @Test
+    public void aDraftIsReplacedButNotLost() throws Exception {
+        put("INBOX", 1, 1);
+        start(Post.PASSWORD);
+        waiting();
+        Address me = new Address("", "erika@example.org");
+        Draft draft = new Draft(me, List.of(), List.of(), List.of(), "Angefangen", "eins", "", List.of(), List.of());
+        collector.saveDraft(draft, "<1@x>", Drafts.Spot.NONE);
+        assertEquals("\\Draft \\Seen", post.box("Drafts").letters.get(1L).flags);
+        until("here", () -> collector.folder("drafts") != null && collector.shelf().count(collector.folder("drafts").number()) == 1);
+        Drafts.Spot spot = collector.spot(collector.shelf().list(collector.folder("drafts").number()).get(0));
+        collector.saveDraft(draft, "<1@x>", spot);
+        assertEquals(List.of(2L), uids("Drafts"));
+        assertEquals("the one before", 1, uids("Trash").size());
+        collector.dropDraft(spot); // gone already
+        collector.dropDraft(new Drafts.Spot("INBOX", 1000, 1)); // no draft
+        assertEquals(1, uids("INBOX").size());
+        settled();
+    }
+
+    @Test
+    public void foldersAreMade() throws Exception {
+        put("INBOX", 1, 1);
+        start(Post.PASSWORD);
+        waiting();
+        assertEquals("Ärger & Freude", collector.makeFolder(" Ärger & Freude ").shown());
+        assertTrue(post.boxes.containsKey("&AMQ-rger &- Freude"));
+        assertTrue(post.commands.contains("SUBSCRIBE \"&AMQ-rger &- Freude\""));
+        for (String bad : List.of("", " ", "a/b", "a*", "50%", "a\"b", "a\nb")) {
+            assertThrows(bad, Collector.BadName.class, () -> collector.makeFolder(bad));
+        }
+        assertThrows("there is one", IOException.class, () -> collector.makeFolder("Ärger & Freude"));
+        assertEquals(2, post.boxes.size());
     }
 }

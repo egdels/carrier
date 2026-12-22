@@ -50,6 +50,9 @@ public final class Collector implements Closeable {
         void state(State state);
 
         void changed();
+
+        /** New ones in the inbox, not those that are fetched for the first time. */
+        default void arrived(List<Entry> fresh) {}
     }
 
     /** Larger letters are not fetched whole. */
@@ -66,6 +69,7 @@ public final class Collector implements Closeable {
     private static final long IDLE = 9 * 60_000;
     private static final long EVERYTHING = 10 * 60_000;
     private static final long WITHOUT_IDLE = 60_000;
+    private static final long NEW = 24 * 3600_000L;
 
     private volatile Account account;
     private final Digest.Maker maker;
@@ -443,7 +447,7 @@ public final class Collector implements Closeable {
             all.stream().filter(one -> !known.containsKey(one.uid())).forEach(missing::add);
         }
         listener.changed();
-        fetch(imap, folder, missing);
+        fetch(imap, folder, missing, isSame && !known.isEmpty() && folder.role().equals("inbox"));
         // Only now, so that a fetching cut short is gone on with next time.
         doHere(() -> shelf.setState(number, opened.uidValidity(), opened.modSeq()));
     }
@@ -461,7 +465,8 @@ public final class Collector implements Closeable {
         return all;
     }
 
-    private void fetch(Imap imap, Shelf.Folder folder, List<Seen> missing) throws IOException, InterruptedException {
+    private void fetch(Imap imap, Shelf.Folder folder, List<Seen> missing, boolean isNews)
+            throws IOException, InterruptedException {
         missing.sort(Comparator.comparingLong(Seen::arrived).thenComparingLong(Seen::uid).reversed());
         Future<?> before = null;
         int at = 0;
@@ -506,7 +511,7 @@ public final class Collector implements Closeable {
                 }
                 finish(before); // one batch is read while the next one comes, not more
                 before = storing.submit(() -> {
-                    store(folder.number(), letters, bodies);
+                    store(folder.number(), letters, bodies, isNews);
                     return null;
                 });
             }
@@ -526,7 +531,7 @@ public final class Collector implements Closeable {
         }
     }
 
-    private void store(int folder, List<Seen> letters, List<byte[]> bodies) throws IOException {
+    private void store(int folder, List<Seen> letters, List<byte[]> bodies, boolean isNews) throws IOException {
         List<Digest> digests = maker.digest(bodies);
         List<Shelf.Fresh> fresh = new ArrayList<>();
         for (int i = 0; i < letters.size(); i++) {
@@ -539,6 +544,12 @@ public final class Collector implements Closeable {
         }
         shelf.add(fresh);
         listener.changed();
+        // One moved back into the inbox is not new.
+        List<Entry> news = fresh.stream().map(Shelf.Fresh::entry).filter(one -> !one.is(Entry.SEEN)
+                && one.arrived() > System.currentTimeMillis() - NEW).toList();
+        if (isNews && !news.isEmpty() && !isClosed) {
+            listener.arrived(news);
+        }
     }
 
     // ---- Whole letters
@@ -870,27 +881,111 @@ public final class Collector implements Closeable {
         return shelf.folders().stream().filter(folder -> folder.role().equals(role)).findFirst().orElse(null);
     }
 
-    /** Makes one if there is none. */
-    public Shelf.Folder makeTrash() throws IOException {
-        Shelf.Folder trash = folder("trash");
-        if (trash != null) {
-            return trash;
+    /** That name cannot be had: it is empty, or has a sign in it that means something to the server. */
+    public static final class BadName extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        BadName() {
+            super("not a name for a folder");
         }
-        // Some servers have all folders within the inbox: "INBOX.Sent".
-        String prefix = shelf.folders().stream().map(Shelf.Folder::name).filter(name -> name.matches("(?i)INBOX[./].*"))
-                .map(name -> name.substring(0, 6)).findFirst().orElse("");
-        boolean isAllInside = shelf.folders().stream().allMatch(one -> one.role().equals("inbox") || one.name().startsWith(prefix));
+    }
+
+    /** The folder for "trash" or "drafts"; makes one if there is none. */
+    public Shelf.Folder make(String role) throws IOException {
+        Shelf.Folder there = folder(role);
+        return there != null ? there : makeFolder(switch (role) {
+            case "trash" -> "Trash";
+            case "drafts" -> "Drafts";
+            default -> throw new IllegalArgumentException();
+        });
+    }
+
+    public Shelf.Folder makeFolder(String wanted) throws IOException {
+        String plain = wanted.strip();
+        if (plain.isEmpty() || plain.length() > 100 || !plain.equals(Clean.line(plain)) || plain.matches(".*[%*\\\\\"].*")) {
+            throw new BadName();
+        }
+        if (password == null) {
+            throw new IOException("no password");
+        }
         try (Imap imap = connect()) {
-            imap.create((isAllInside ? prefix : "") + "Trash");
-            setFolders(imap.list());
-            trash = folder("trash");
-            if (trash == null) {
-                throw new CannotDo();
+            List<Imap.Listed> before = imap.list();
+            String delimiter = before.stream().map(Imap.Listed::delimiter).filter(one -> one.length() == 1).findFirst().orElse("");
+            if (!delimiter.isEmpty() && plain.contains(delimiter)) {
+                throw new BadName();
             }
+            // Some servers have all folders within the inbox: "INBOX.Sent".
+            String inside = "INBOX" + delimiter;
+            boolean isInside = !delimiter.isEmpty() && before.size() > 1 && before.stream()
+                    .allMatch(one -> one.name().equalsIgnoreCase("INBOX") || one.name().regionMatches(true, 0, inside, 0, 6));
+            String name = (isInside ? inside : "") + Imap.coded(plain);
+            try {
+                imap.create(name);
+            } catch (Imap.Refused e) {
+                if (isInside || delimiter.isEmpty() || before.size() > 1) {
+                    throw e;
+                }
+                name = inside + Imap.coded(plain);
+                imap.create(name);
+            }
+            try {
+                imap.subscribe(name);
+            } catch (Imap.Refused e) {
+                // it is there all the same
+            }
+            setFolders(imap.list());
+            String its = name;
+            Shelf.Folder made = shelf.folders().stream().filter(one -> one.name().equals(its)).findFirst().orElseThrow(CannotDo::new);
             // Its letters can be named only once its uidValidity is known.
-            shelf.setState(trash.number(), imap.examine(trash.name(), null, new Imap.Heard() {}).uidValidity(), 0);
+            shelf.setState(made.number(), imap.examine(name, null, new Imap.Heard() {}).uidValidity(), 0);
+            return shelf.folder(made.number());
         }
-        return folder("trash");
+    }
+
+    // ---- Drafts
+
+    public Drafts.Spot spot(Entry entry) {
+        Shelf.Folder folder = shelf.folder(entry.folder());
+        return folder == null ? Drafts.Spot.NONE : new Drafts.Spot(folder.name(), folder.uidValidity(), entry.uid());
+    }
+
+    private Shelf.Folder folder(Drafts.Spot spot) {
+        return shelf.folders().stream().filter(one -> one.name().equals(spot.folder()) && one.uidValidity() == spot.uidValidity()
+                && spot.uid() > 0).findFirst().orElse(null);
+    }
+
+    /** If it is still there. */
+    public void markAnswered(Drafts.Spot spot) throws IOException {
+        Shelf.Folder folder = folder(spot);
+        if (folder != null) {
+            flag(folder.number(), List.of(spot.uid()), Entry.ANSWERED, true);
+        }
+    }
+
+    /** Puts it into the folder for drafts. The one before goes to the trash, and only once the new one is there. */
+    public void saveDraft(Draft draft, String id, Drafts.Spot replaced) throws IOException {
+        if (password == null) {
+            throw new IOException("no password");
+        }
+        Shelf.Folder drafts = make("drafts");
+        try (Imap imap = connect()) {
+            imap.append(drafts.name(), draft.message(id, java.time.Instant.now(), true), true);
+        }
+        dropDraft(replaced);
+        refresh();
+    }
+
+    /** One that is done with. If that does not work it is still there, which harms nobody. */
+    public void dropDraft(Drafts.Spot spot) {
+        Shelf.Folder folder = folder(spot);
+        if (folder == null || !folder.role().equals("drafts")) {
+            return;
+        }
+        try {
+            move(folder.number(), List.of(spot.uid()), make("trash").number());
+        } catch (IOException e) {
+            refresh();
+        }
     }
 
     // ---- Sending
@@ -927,7 +1022,7 @@ public final class Collector implements Closeable {
             throw new NoCopy(null);
         }
         try (Imap imap = connect()) {
-            imap.append(sent.name(), draft.message(id, now, true));
+            imap.append(sent.name(), draft.message(id, now, true), false);
         } catch (IOException e) {
             throw new NoCopy(e);
         }

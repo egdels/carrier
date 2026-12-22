@@ -13,6 +13,12 @@ looked at for a second is marked as read, one you have answered as answered.
   no forms, nothing is loaded from the internet. *As text* shows it for selecting and copying.
 - Writing, answering (to one or all) and passing on with the attachments, as plain text with files. A letter goes to
   everybody it is for or to nobody, and it is never sent again by itself. The window stays until the server has said yes.
+- What is being written is kept on this computer every few seconds, encrypted, and offered again after a crash. *Save*
+  puts it into the folder for drafts on the server. Addresses are offered from the letters that are here, those one has
+  written to first. A signature for each account.
+- New mail is told by the system while the window is not in front, and the number of unread letters stands at the
+  symbol in the Dock (macOS; on Linux with `notify-send`, without the number).
+- Stars, new folders, and dragging letters to a folder.
 - Deleting moves to the trash, moving to any folder of the account; one letter or many, with *Undo*. For good is only
   deleted from the trash, after a question.
 - A link asks before it opens, and says where it really leads.
@@ -23,7 +29,9 @@ See [SECURITY-CONCEPT.md](SECURITY-CONCEPT.md) for what protects you, and what d
 ## Limits
 
 - Sending needs a server that takes TLS from the first byte (port 465), with the login of the IMAP server.
-- What is being written is not saved as a draft: it is lost if the app crashes. Addresses are not completed.
+- Writing is plain text only. Going on with a formatted draft of another program makes plain text of it; the one before
+  is then in the trash.
+- Folders can be made, but not renamed or deleted. On Windows new mail is not told.
 - Moving, deleting and marking need the connection: nothing is kept for later. The server has to know `UIDPLUS`,
   or `MOVE` for moving (Dovecot and Cyrus do); without them nothing is moved or deleted. Not from one account to another.
 - Login with user name and password only, no OAuth: Gmail and Microsoft 365 do not work.

@@ -9,13 +9,14 @@ import java.util.Map;
 /**
  * A letter, read and ready to be shown.
  *
+ * @param bcc only in the copies of one's own letters
  * @param messageId as {@code <...@...>}, or empty
  * @param references those of the letters before it in the conversation
  * @param date as the sender says, or empty
  * @param remoteImages pictures that were not fetched
  * @param isCut there was more than is shown
  */
-public record Letter(String subject, List<Address> from, List<Address> to, List<Address> cc, List<Address> replyTo,
+public record Letter(String subject, List<Address> from, List<Address> to, List<Address> cc, List<Address> bcc, List<Address> replyTo,
         String messageId, List<String> references, String date, List<Block> blocks, List<Attachment> attachments,
         int remoteImages, boolean isCut) {
 
@@ -83,7 +84,7 @@ public record Letter(String subject, List<Address> from, List<Address> to, List<
         }
         Letter letter = new Letter(Clean.line(Codes.words(root.header("subject"))),
                 Address.list(root.header("from")), Address.list(root.header("to")), Address.list(root.header("cc")),
-                Address.list(root.header("reply-to")),
+                Address.list(root.header("bcc")), Address.list(root.header("reply-to")),
                 Draft.ids(root.header("message-id")).stream().findFirst().orElse(""), references(root), Clean.line(root.header("date")), blocks, attachments, remote, isCut);
         return new Opened(letter, reading.others);
     }

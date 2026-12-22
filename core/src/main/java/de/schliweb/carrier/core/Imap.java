@@ -403,9 +403,36 @@ final class Imap implements Closeable {
         return out.toString();
     }
 
+    /** So that other programs show it as well; some look only at folders one has subscribed to. */
+    void subscribe(String folder) throws IOException {
+        command("SUBSCRIBE " + quoted(folder), null);
+    }
+
+    /** The other way round than {@link #shown}. */
+    static String coded(String name) {
+        StringBuilder out = new StringBuilder();
+        StringBuilder other = new StringBuilder();
+        for (int i = 0; i <= name.length(); i++) {
+            char c = i < name.length() ? name.charAt(i) : ' ';
+            if (c < ' ' || c > '~') {
+                other.append(c);
+                continue;
+            }
+            if (other.length() > 0) {
+                out.append('&').append(Base64.getEncoder().withoutPadding()
+                        .encodeToString(other.toString().getBytes(StandardCharsets.UTF_16BE)).replace('/', ',')).append('-');
+                other.setLength(0);
+            }
+            if (i < name.length()) {
+                out.append(c == '&' ? "&-" : String.valueOf(c));
+            }
+        }
+        return out.toString();
+    }
+
     /** Puts a letter into a folder, as read. */
-    void append(String folder, byte[] letter) throws IOException {
-        String tag = begin("APPEND " + quoted(folder) + " (\\Seen) {" + letter.length + "}");
+    void append(String folder, byte[] letter, boolean isDraft) throws IOException {
+        String tag = begin("APPEND " + quoted(folder) + (isDraft ? " (\\Draft \\Seen) {" : " (\\Seen) {") + letter.length + "}");
         for (Reply reply = read(); !reply.kind.equals("+"); reply = read()) {
             if (reply.tag.equals(tag)) {
                 finish(reply); // it does not want it

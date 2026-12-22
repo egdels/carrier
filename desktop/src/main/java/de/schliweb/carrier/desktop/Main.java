@@ -17,6 +17,7 @@ public final class Main extends Application {
             var folder = Files.folder();
             return new Desk(folder, Secrets.forSystem(folder), listener);
         });
+        window.notices = Notices.forSystem();
         stage.show();
         window.open();
     }

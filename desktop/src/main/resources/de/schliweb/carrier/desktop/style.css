@@ -48,3 +48,6 @@
 .writing, .writing .content { -fx-background-color: -paper; -fx-background-insets: 0; -fx-background-radius: 0; }
 .writing { -fx-font-size: 14px; -fx-text-fill: -ink; -fx-border-color: -line transparent -line transparent; }
 .paper .text-area .content { -fx-padding: 14 18 24 18; }
+.tree-cell.target { -fx-background-color: derive(-fx-accent, 60%); }
+.suggest { -fx-border-color: -line; -fx-background-color: -fx-control-inner-background; }
+.suggest .list-cell { -fx-padding: 4 8 4 8; }

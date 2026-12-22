@@ -412,7 +412,12 @@ public final class Post implements Closeable {
                     }
                     say(out, tag + " OK done");
                 }
+                case "SUBSCRIBE" -> say(out, tag + " OK done");
                 case "CREATE" -> {
+                    if (boxes.containsKey(words.get(2))) {
+                        say(out, tag + " NO [ALREADYEXISTS] there is one");
+                        break;
+                    }
                     box(words.get(2));
                     say(out, tag + " OK done");
                 }

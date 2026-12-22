@@ -1,0 +1,112 @@
+package de.schliweb.carrier.desktop;
+
+import de.schliweb.carrier.core.Address;
+import de.schliweb.carrier.core.Draft;
+import java.util.List;
+import java.util.function.Function;
+import javafx.geometry.Bounds;
+import javafx.scene.control.ListCell;
+import javafx.scene.control.ListView;
+import javafx.scene.control.TextField;
+import javafx.scene.input.KeyEvent;
+import javafx.stage.Popup;
+
+/** Offers addresses under a field while one is being typed, always in full. */
+final class Suggest {
+    private static final int MOST = 8;
+    private static final double ROW = 26;
+
+    final ListView<Address> list = new ListView<>();
+    private final TextField field;
+    private final Function<String, List<Address>> like;
+    private final Popup popup = new Popup();
+
+    Suggest(TextField field, Function<String, List<Address>> like) {
+        this.field = field;
+        this.like = like;
+        list.setFocusTraversable(false);
+        list.setFixedCellSize(ROW);
+        list.setCellFactory(view -> new ListCell<>() {
+            @Override
+            protected void updateItem(Address one, boolean isEmpty) {
+                super.updateItem(one, isEmpty);
+                setMnemonicParsing(false);
+                setText(isEmpty || one == null ? null : one.toString());
+            }
+        });
+        list.setOnMouseClicked(e -> take());
+        list.getStyleClass().add("suggest");
+        popup.setAutoHide(true);
+        popup.getContent().add(list);
+        // After the caret has moved as well, which it does only after the text has changed.
+        field.textProperty().addListener((o, was, is) -> javafx.application.Platform.runLater(() -> {
+            if (field.isFocused()) {
+                look();
+            }
+        }));
+        field.focusedProperty().addListener((o, was, is) -> {
+            if (!is) {
+                popup.hide();
+            }
+        });
+        field.addEventFilter(KeyEvent.KEY_PRESSED, this::key);
+    }
+
+    private void key(KeyEvent e) {
+        if (!popup.isShowing() || e.isShortcutDown()) {
+            return;
+        }
+        switch (e.getCode()) {
+            case DOWN -> list.getSelectionModel().selectNext();
+            case UP -> list.getSelectionModel().selectPrevious();
+            case ENTER, TAB -> take();
+            case ESCAPE -> popup.hide();
+            default -> {
+                return;
+            }
+        }
+        e.consume();
+    }
+
+    /** Where the address begins that the caret is in; commas within quotes are part of a name. */
+    private int start() {
+        int start = 0;
+        boolean isQuoted = false;
+        String text = field.getText();
+        for (int i = 0; i < Math.min(field.getCaretPosition(), text.length()); i++) {
+            isQuoted ^= text.charAt(i) == '"';
+            start = text.charAt(i) == ',' && !isQuoted ? i + 1 : start;
+        }
+        return start;
+    }
+
+    void look() {
+        String typed = field.getText().substring(start(), Math.min(field.getCaretPosition(), field.getLength())).strip();
+        List<Address> found = typed.length() < 2 || typed.contains(">") ? List.of() : like.apply(typed).stream()
+                .filter(one -> !one.address().equalsIgnoreCase(typed)).limit(MOST).toList();
+        list.getItems().setAll(found);
+        if (found.isEmpty()) {
+            popup.hide();
+            return;
+        }
+        list.getSelectionModel().clearAndSelect(0);
+        list.setPrefSize(Math.max(320, field.getWidth()), found.size() * ROW + 4);
+        if (field.getScene().getWindow().isShowing()) {
+            Bounds at = field.localToScreen(field.getBoundsInLocal());
+            popup.show(field, at.getMinX(), at.getMaxY() + 1);
+        }
+    }
+
+    void take() {
+        Address one = list.getSelectionModel().getSelectedItem();
+        popup.hide();
+        if (one == null) {
+            return;
+        }
+        int start = start();
+        String its = (start == 0 ? "" : " ") + Draft.written(List.of(one)) + ", ";
+        field.replaceText(start, Math.max(start, Math.min(field.getCaretPosition(), field.getLength())), its);
+        field.positionCaret(start + its.length());
+        list.getItems().clear();
+    }
+}

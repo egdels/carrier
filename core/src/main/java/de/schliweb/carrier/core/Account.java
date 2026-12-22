@@ -14,17 +14,22 @@ public record Account(String id, String name, String host, int port, String user
      * The server for sending takes the same user name and password.
      *
      * @param name of the person, as others see it; may be empty
+     * @param signature put under every new letter; may be empty
      */
-    public record Sender(String name, String address, String host, int port, String pin) {
+    public record Sender(String name, String address, String host, int port, String pin, String signature) {
         /** Encrypted from the first byte on, as with {@link Account#PORT}. */
         public static final int PORT = 465;
+
+        public Sender(String name, String address, String host, int port, String pin) {
+            this(name, address, host, port, pin, "");
+        }
 
         public Address from() {
             return new Address(name, address);
         }
 
         public Sender withPin(String fingerprint) {
-            return new Sender(name, address, host, port, fingerprint);
+            return new Sender(name, address, host, port, fingerprint, signature);
         }
     }
 

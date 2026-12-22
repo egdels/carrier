@@ -37,10 +37,27 @@ import javafx.stage.Stage;
  * when sending fails.
  */
 final class Writing {
-    /** Hands the letter over; not called on JavaFX's thread. */
-    interface Sender {
+    /** Where the letter goes. Only {@link #like} and {@link #ended} are called on JavaFX's thread. */
+    interface Office {
         void send(Draft draft, String id) throws IOException;
+
+        /** Keeps it on this computer, in place of what was kept before. */
+        void keep(Draft draft, String id, boolean wasSending) throws IOException;
+
+        /** It is not needed here any more. */
+        void drop() throws IOException;
+
+        /** Into the folder for drafts. */
+        void toServer(Draft draft, String id) throws IOException;
+
+        List<Address> like(String typed);
+
+        /** @param isKept on this computer, to go on with */
+        void ended(boolean isKept);
     }
+
+    /** That long after a change it is kept, and with it what was typed since. */
+    private static final double KEEP_AFTER = 3;
 
     /** All files together; they are kept in memory, and servers rarely take more. */
     private static final long MOST_BYTES = 100L << 20;
@@ -59,7 +76,18 @@ final class Writing {
     private final GridPane head = new GridPane();
     private final Dialogs dialogs;
     private final Draft begun;
-    private final Sender sender;
+    private final Office office;
+    private final javafx.animation.PauseTransition keepSoon =
+            new javafx.animation.PauseTransition(javafx.util.Duration.seconds(KEEP_AFTER));
+    /** One after the other, so that an older state never replaces a newer one. */
+    private final java.util.concurrent.ExecutorService keeping = java.util.concurrent.Executors.newSingleThreadExecutor(run -> {
+        Thread thread = new Thread(run, "keep draft");
+        thread.setDaemon(true);
+        return thread;
+    });
+    final List<Suggest> suggests = new ArrayList<>();
+    /** Nobody knows whether it was sent already. */
+    private boolean isUnsure;
     private final List<Draft.File> files = new ArrayList<>();
     /** The same however often it is tried: many servers then notice a letter that comes twice. */
     private final String id;
@@ -69,11 +97,18 @@ final class Writing {
     private final List<String> missing = new ArrayList<>();
     private boolean isChanged;
 
-    Writing(Draft begun, Sender sender, java.util.function.Function<Stage, Dialogs> dialogs, boolean isDark) {
+    /**
+     * @param before its {@code Message-ID} if it was begun earlier, or null
+     * @param isUnsure see {@link de.schliweb.carrier.core.Drafts.Kept#wasSending}
+     */
+    Writing(Draft begun, String before, boolean isUnsure, Office office, java.util.function.Function<Stage, Dialogs> dialogs, boolean isDark) {
         this.begun = begun;
-        this.sender = sender;
+        this.office = office;
+        this.isUnsure = isUnsure;
         this.dialogs = dialogs.apply(stage);
-        id = Draft.newId(begun.from());
+        id = before == null ? Draft.newId(begun.from()) : before;
+        isChanged = before != null;
+        keepSoon.setOnFinished(e -> keep(this.isUnsure));
         head.setHgap(10);
         head.setVgap(6);
         head.setPadding(new Insets(10, 12, 8, 12));
@@ -100,10 +135,13 @@ final class Writing {
         attached.setPadding(new Insets(0, 12, 8, 12));
         attached.managedProperty().bind(javafx.beans.binding.Bindings.isNotEmpty(attached.getChildren()));
         for (TextField field : fields) {
-            field.textProperty().addListener((o, was, is) -> isChanged = true);
+            field.textProperty().addListener((o, was, is) -> changed());
         }
-        text.textProperty().addListener((o, was, is) -> isChanged = true);
+        text.textProperty().addListener((o, was, is) -> changed());
 
+        for (TextField field : List.of(to, cc, bcc)) {
+            suggests.add(new Suggest(field, office::like));
+        }
         send.setOnAction(e -> send());
         send.setTooltip(new Tooltip(text("write.send.tip")));
         attach.setOnAction(e -> attachFiles(this.dialogs.files()));
@@ -162,12 +200,98 @@ final class Writing {
         return label;
     }
 
+    // ---- Keeping
+
+    private void changed() {
+        isChanged = true;
+        if (keepSoon.getStatus() != javafx.animation.Animation.Status.RUNNING) {
+            keepSoon.playFromStart();
+        }
+    }
+
+    /** As it stands there now, finished or not. */
+    private Draft draft() {
+        return new Draft(begun.from(), Draft.addresses(to.getText()), Draft.addresses(cc.getText()), Draft.addresses(bcc.getText()),
+                subject.getText(), text.getText(), begun.answered(), begun.references(), List.copyOf(files));
+    }
+
+    java.util.concurrent.Future<?> keep(boolean wasSending) {
+        keepSoon.stop();
+        Draft draft = draft();
+        return keeping.submit(() -> {
+            try {
+                office.keep(draft, id, wasSending);
+            } catch (IOException | RuntimeException e) {
+                Platform.runLater(() -> tell(text("write.notkept", Show.problem(e)), true));
+            }
+        });
+    }
+
+    /** Waits for it: otherwise a letter that was sent would be offered again. */
+    private void drop() {
+        try {
+            keeping.submit(() -> {
+                try {
+                    office.drop();
+                } catch (IOException e) {
+                    System.getLogger("Writing").log(System.Logger.Level.WARNING, "a draft stays", e);
+                }
+            }).get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException e) {
+            System.getLogger("Writing").log(System.Logger.Level.WARNING, "a draft stays", e);
+        }
+    }
+
+    private void end(boolean isKept) {
+        keepSoon.stop();
+        keeping.shutdown();
+        stage.close();
+        office.ended(isKept);
+    }
+
     void close() {
         if (isSending) {
             tell(text("write.wait"), false);
-        } else if (!isChanged && files.isEmpty() || dialogs.discard()) {
-            stage.close();
+            return;
         }
+        Dialogs.Leave what = !isChanged && files.isEmpty() && loading == 0 ? Dialogs.Leave.DISCARD : dialogs.leave();
+        if (what == Dialogs.Leave.DISCARD) {
+            keepSoon.stop();
+            drop();
+            end(false);
+        } else if (what == Dialogs.Leave.SAVE && loading > 0) {
+            tell(text("write.stillloading"), true);
+        } else if (what == Dialogs.Leave.SAVE) {
+            save();
+        }
+    }
+
+    private void save() {
+        isSending = true;
+        enable(false);
+        tell(text("write.saving"), false);
+        Draft draft = draft();
+        var kept = keep(isUnsure);
+        new Thread(() -> {
+            Exception problem = null;
+            try {
+                kept.get();
+                office.toServer(draft, id);
+                drop();
+            } catch (Exception e) {
+                problem = e;
+            }
+            Exception e = problem;
+            Platform.runLater(() -> {
+                isSending = false;
+                if (e != null) {
+                    dialogs.message(text("write.leave.title"), text("write.savedhere", Show.problem(e)));
+                }
+                end(e != null);
+            });
+        }, "save draft").start();
     }
 
     // ---- Files
@@ -201,14 +325,15 @@ final class Writing {
             return;
         }
         files.add(file);
-        isChanged = true;
+        changed();
         Button button = new Button("\uD83D\uDCCE " + file.name() + "  " + Show.size(file.content().length) + "  ✕");
         button.setMnemonicParsing(false);
         button.setMaxWidth(360);
         button.setTextOverrun(javafx.scene.control.OverrunStyle.CENTER_ELLIPSIS);
         button.setTooltip(new Tooltip(text("write.detach", file.name())));
         button.setOnAction(e -> {
-            files.remove(file);
+            files.removeIf(one -> one == file);
+            changed();
             attached.getChildren().remove(button);
         });
         attached.getChildren().add(button);
@@ -252,10 +377,8 @@ final class Writing {
             return;
         }
         List<Address> all = new ArrayList<>();
-        List<List<Address>> each = new ArrayList<>();
         for (TextField field : List.of(to, cc, bcc)) {
-            each.add(Draft.addresses(field.getText()));
-            all.addAll(each.get(each.size() - 1));
+            all.addAll(Draft.addresses(field.getText()));
         }
         if (all.isEmpty()) {
             tell(text("write.nobody"), true);
@@ -271,8 +394,8 @@ final class Writing {
             subject.requestFocus();
             return;
         }
-        Draft draft = new Draft(begun.from(), each.get(0), each.get(1), each.get(2), subject.getText(), text.getText(),
-                begun.answered(), begun.references(), List.copyOf(files));
+        Draft draft = draft();
+        var kept = keep(true); // if the app ends now, nobody knows whether it was sent
         isSending = true;
         enable(false);
         tell(text("write.sending"), false);
@@ -280,8 +403,13 @@ final class Writing {
         new Thread(() -> {
             Exception problem = null;
             try {
-                sender.send(draft, id);
-            } catch (IOException | RuntimeException e) {
+                kept.get();
+                office.send(draft, id);
+                drop();
+            } catch (Collector.NoCopy e) {
+                drop();
+                problem = e;
+            } catch (Exception e) {
                 problem = e;
             }
             Exception e = problem;
@@ -297,10 +425,12 @@ final class Writing {
                 dialogs.message(text("write.sent"), copy.hasNoFolder() ? text("write.nofolder")
                         : text("write.nocopy", Show.problem((Exception) copy.getCause())));
             }
-            stage.close();
+            end(false);
             return;
         }
         enable(true);
+        isUnsure |= problem instanceof Smtp.Unsure;
+        keep(isUnsure);
         if (problem instanceof Smtp.Unsure) {
             tell(text("write.unsure.short"), true);
             dialogs.message(text("write.unsure.title"), text("write.unsure"));

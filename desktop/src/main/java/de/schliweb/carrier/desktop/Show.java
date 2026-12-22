@@ -68,6 +68,9 @@ final class Show {
         if (e instanceof Collector.CannotDo) {
             return text("problem.cannot");
         }
+        if (e instanceof Collector.BadName) {
+            return text("problem.badname");
+        }
         if (e instanceof Collector.NotToBeHad) {
             return text("problem.gone");
         }

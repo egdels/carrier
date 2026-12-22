@@ -7,7 +7,10 @@ import de.schliweb.carrier.core.Address;
 import de.schliweb.carrier.core.Clean;
 import de.schliweb.carrier.core.Collector;
 import de.schliweb.carrier.core.Collector.Doing;
+import de.schliweb.carrier.core.Contacts;
 import de.schliweb.carrier.core.Draft;
+import de.schliweb.carrier.core.Drafts;
+import de.schliweb.carrier.core.Drafts.Spot;
 import de.schliweb.carrier.core.Entry;
 import de.schliweb.carrier.core.Folded;
 import de.schliweb.carrier.core.Letter;
@@ -108,6 +111,14 @@ final class Window {
     /** The tests look at it. */
     java.util.function.Consumer<String> browser = Window::browse;
     Desk desk;
+    Notices notices = Notices.NONE;
+    private final PauseTransition telling = new PauseTransition(Duration.seconds(2));
+    private final List<Item> news = new ArrayList<>();
+    /** Letters begun and neither sent nor thrown away, that are not open. */
+    private List<Drafts.Kept> unsent = List.of();
+    private final Map<Spot, Writing> resumed = new HashMap<>();
+    private volatile Contacts contacts;
+    private static final javafx.scene.input.DataFormat LETTERS = new javafx.scene.input.DataFormat("application/x-carrier-letters");
 
     private final Opener opener;
     private final BorderPane root = new BorderPane();
@@ -208,7 +219,12 @@ final class Window {
         asUnread.setOnAction(e -> mark(selected(), Entry.SEEN, false, true));
         MenuItem delete = new MenuItem(text("remove"));
         delete.setOnAction(e -> remove());
-        list.setContextMenu(new ContextMenu(asRead, asUnread, new javafx.scene.control.SeparatorMenuItem(), moveHere, delete));
+        MenuItem star = new MenuItem(text("mark.star"));
+        star.setOnAction(e -> star());
+        ContextMenu menu = new ContextMenu(asRead, asUnread, star, new javafx.scene.control.SeparatorMenuItem(), moveHere, delete);
+        menu.setOnShowing(e -> star.setText(text(areStarred() ? "mark.nostar" : "mark.star")));
+        list.setContextMenu(menu);
+        telling.setOnFinished(e -> tellNews());
         remove.setOnAction(e -> remove());
         remove.setTooltip(new Tooltip(text("remove.tip")));
         seen.setOnFinished(e -> {
@@ -348,6 +364,17 @@ final class Window {
             public void state(String account, Collector.State state) {
                 Platform.runLater(() -> Window.this.state(account, state));
             }
+
+            @Override
+            public void arrived(String account, List<Entry> fresh) {
+                Platform.runLater(() -> {
+                    Collector collector = desk == null || isClosed ? null : desk.collector(account);
+                    if (collector != null) {
+                        fresh.forEach(entry -> news.add(new Item(collector, entry)));
+                        telling.playFromStart(); // several come together
+                    }
+                });
+            }
         }), (made, problem) -> {
             if (problem != null) {
                 status.setText("");
@@ -360,6 +387,7 @@ final class Window {
             fillPlaces();
             showStates();
             fillList(true);
+            findUnsent();
             if (desk.collectors().isEmpty()) {
                 Platform.runLater(() -> newAccount(true));
             }
@@ -372,6 +400,7 @@ final class Window {
         settling.stop();
         seen.stop();
         undoing.stop();
+        telling.stop();
         day.stop();
         lists.shutdown();
         letters.shutdown();
@@ -438,20 +467,34 @@ final class Window {
                 default -> { }
             }
         }
+        for (Drafts.Kept one : unsent) {
+            Collector its = desk.collector(one.account());
+            if (its != null) {
+                String name = one.draft().subject().isBlank() ? text("letter.nosubject") : one.draft().subject();
+                bar(text(one.wasSending() ? "unsent.maybe" : "unsent", name, Show.full(one.time())),
+                        List.of(new Act(text("paper.resume"), () -> goOn(its, one)), new Act(text("write.discard.yes"), () -> discard(one))));
+            }
+        }
         status.setText(String.join("   ·   ", words));
     }
 
+    private record Act(String name, Runnable run) {}
+
     private void bar(String words, String action, Runnable run) {
+        bar(words, action == null ? List.of() : List.of(new Act(action, run)));
+    }
+
+    private void bar(String words, List<Act> acts) {
         Label label = new Label(words);
         label.setWrapText(true);
         label.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(label, Priority.ALWAYS);
         HBox bar = new HBox(10, label);
-        if (action != null) {
-            Button button = new Button(action);
+        for (Act act : acts) {
+            Button button = new Button(act.name());
             button.setMnemonicParsing(false);
             button.setMinWidth(Region.USE_PREF_SIZE);
-            button.setOnAction(e -> run.run());
+            button.setOnAction(e -> act.run().run());
             bar.getChildren().add(button);
         }
         bar.setAlignment(Pos.CENTER_LEFT);
@@ -475,6 +518,18 @@ final class Window {
             accounts.getItems().add(new javafx.scene.control.SeparatorMenuItem());
         }
         accounts.getItems().add(add);
+        if (desk != null) {
+            var more = new javafx.scene.control.CheckMenuItem(text("notice.more"));
+            more.setSelected(desk.tellsMore());
+            more.setOnAction(e -> {
+                try {
+                    desk.setTellsMore(more.isSelected());
+                } catch (IOException problem) {
+                    dialogs.message(text("problem"), text("account.notkept", Show.problem(problem)));
+                }
+            });
+            accounts.getItems().addAll(new javafx.scene.control.SeparatorMenuItem(), more);
+        }
     }
 
     /** What can be done with an account: above in the menu, and on its name on the left. */
@@ -485,7 +540,10 @@ final class Window {
         sender.setOnAction(e -> askSender(collector.account(), null));
         MenuItem gone = new MenuItem(text("account.remove.menu"));
         gone.setOnAction(e -> removeAccount(collector.account()));
-        return List.of(change, sender, gone);
+        MenuItem folder = new MenuItem(text("folder.new.menu"));
+        folder.setOnAction(e -> dialogs.folder(collector.account()).ifPresent(name -> work(changes, () -> collector.makeFolder(name),
+                (made, problem) -> changed(List.of(), problem, "folder.new.failed"))));
+        return List.of(change, sender, folder, gone);
     }
 
     private void newAccount(boolean isFirst) {
@@ -560,6 +618,8 @@ final class Window {
             }
             top.getChildren().add(item);
         }
+        notices.badge(desk.collectors().stream().mapToInt(one -> one.folder("inbox") == null ? 0
+                : one.shelf().unread(one.folder("inbox").number())).sum());
         boolean isNew = again == null;
         isFilling = true;
         places.setRoot(top);
@@ -593,6 +653,27 @@ final class Window {
             box.setAlignment(Pos.CENTER_LEFT);
             box.setMinWidth(0);
             box.setPrefWidth(1); // the name is cut, instead of a bar for scrolling sideways
+            setOnDragOver(e -> {
+                if (e.getDragboard().hasContent(LETTERS) && canDrop(getItem())) {
+                    e.acceptTransferModes(javafx.scene.input.TransferMode.MOVE);
+                    e.consume();
+                }
+            });
+            setOnDragEntered(e -> {
+                if (e.getDragboard().hasContent(LETTERS) && canDrop(getItem())) {
+                    getStyleClass().add("target");
+                }
+            });
+            setOnDragExited(e -> getStyleClass().removeAll("target"));
+            setOnDragDropped(e -> {
+                boolean is = e.getDragboard().hasContent(LETTERS) && canDrop(getItem());
+                e.setDropCompleted(is);
+                e.consume();
+                if (is) {
+                    Place place = getItem();
+                    Platform.runLater(() -> drop(place)); // a question must not come while the mouse is held
+                }
+            });
         }
 
         @Override
@@ -622,6 +703,27 @@ final class Window {
             unread.setText(place.unread() == 0 ? "" : String.valueOf(place.unread()));
             unread.setVisible(place.unread() > 0);
             setGraphic(box);
+        }
+    }
+
+    // ---- News
+
+    private void tellNews() {
+        List<Item> all = List.copyOf(news);
+        news.clear();
+        if (all.isEmpty() || stage.isFocused()) {
+            return; // it is seen anyway
+        }
+        String many = text("notice.many", all.size());
+        if (!desk.tellsMore()) {
+            notices.show(all.size() == 1 ? text("notice.one") : many,
+                    String.join(", ", all.stream().map(item -> item.collector().account().name()).distinct().toList()));
+        } else if (all.size() == 1) {
+            Entry one = all.get(0).entry();
+            notices.show(one.from().isBlank() ? text("letter.nosender") : shortly(one.from()),
+                    one.subject().isBlank() ? text("letter.nosubject") : one.subject());
+        } else {
+            notices.show(many, String.join(", ", all.stream().map(item -> shortly(item.entry().from())).distinct().limit(5).toList()));
         }
     }
 
@@ -758,6 +860,16 @@ final class Window {
             box = new VBox(1, new HBox(8, from, date), new HBox(8, subject, marks), preview);
             box.setPrefWidth(1);
             getStyleClass().add("item");
+            setOnDragDetected(e -> {
+                if (getItem() != null && !selected().isEmpty()) {
+                    var content = new javafx.scene.input.ClipboardContent();
+                    content.put(LETTERS, "letters"); // which ones is known here, and nobody else's business
+                    var board = startDragAndDrop(javafx.scene.input.TransferMode.MOVE);
+                    board.setContent(content);
+                    board.setDragView(new Label(selected().size() == 1 ? "✉" : "✉ " + selected().size()) .snapshot(null, null));
+                    e.consume();
+                }
+            });
         }
 
         @Override
@@ -833,12 +945,35 @@ final class Window {
                 if (folder.number() != from) {
                     MenuItem item = new MenuItem(Show.folder(folder));
                     item.setMnemonicParsing(false);
-                    item.setOnAction(e -> move(selected().stream().filter(one -> one.entry().folder() != folder.number()).toList(),
-                            its -> folder, Show.folder(folder)));
+                    item.setOnAction(e -> moveTo(folder));
                     menu.add(item);
                 }
             }
         }
+    }
+
+    private void moveTo(Shelf.Folder folder) {
+        move(selected().stream().filter(one -> one.entry().folder() != folder.number()).toList(), its -> folder, Show.folder(folder));
+    }
+
+    boolean canDrop(Place place) {
+        List<Item> all = selected();
+        return place != null && place.folder() != null && all.stream().allMatch(item -> item.collector().account().id().equals(place.account()))
+                && all.stream().anyMatch(item -> item.entry().folder() != place.folder().number());
+    }
+
+    void drop(Place place) {
+        if (canDrop(place)) {
+            moveTo(place.folder());
+        }
+    }
+
+    private boolean areStarred() {
+        return selected().stream().allMatch(item -> item.entry().is(Entry.FLAGGED));
+    }
+
+    private void star() {
+        mark(selected(), Entry.FLAGGED, !areStarred(), true);
     }
 
     private static boolean isInTrash(Item item) {
@@ -864,7 +999,7 @@ final class Window {
                 return;
             }
         }
-        move(rest, Collector::makeTrash, text("folder.trash"));
+        move(rest, collector -> collector.make("trash"), text("folder.trash"));
     }
 
     private void emptyTrash(Place place) {
@@ -970,7 +1105,7 @@ final class Window {
 
     /** @param isAsked by somebody, who wants to know then if it did not work */
     private void mark(List<Item> items, int flag, boolean isSet, boolean isAsked) {
-        if (isAsked) {
+        if (isAsked && flag == Entry.SEEN) {
             seen.stop();
         }
         work(changes, () -> {
@@ -1069,6 +1204,8 @@ final class Window {
             } else if (read.letter() != null) {
                 paper.letter(read.letter(), terms, read.isShutIn());
                 paper.wanted().forEach(picture -> fetchPicture(number, picture));
+                Shelf.Folder folder = item.collector().shelf().folder(entry.folder());
+                paper.resume.setVisible(folder != null && folder.role().equals("drafts"));
                 if (!entry.is(Entry.SEEN)) {
                     seen.playFromStart();
                 }
@@ -1112,39 +1249,112 @@ final class Window {
         }));
     }
 
-    /** @param answered the letter that is marked so once the answer is sent, or null */
-    private void write(Account account, Item answered, java.util.function.Function<Account, Draft> begin,
-            java.util.function.Consumer<Writing> then) {
+    /**
+     * @param answered the letter that is marked so once the answer is sent
+     * @param replaced the draft on the server this goes on with
+     * @param kept the one on this computer this goes on with, or null
+     */
+    private void write(Account account, Spot answered, Spot replaced, Drafts.Kept kept,
+            java.util.function.Function<Account, Draft> begin, java.util.function.Consumer<Writing> then) {
         if (account.sender() == null) {
-            askSender(account, known -> write(known, answered, begin, then));
+            askSender(account, known -> write(known, answered, replaced, kept, begin, then));
             return;
         }
-        // The account may be opened anew meanwhile, so it is looked up when the letter is sent.
-        Writing writing = new Writing(begin.apply(account), (draft, id) -> {
-            Collector collector = desk.collector(account.id());
-            if (collector == null) {
-                throw new IOException(text("write.noaccount"));
+        String key = kept == null ? Desk.newId() : kept.key();
+        List<String> own = desk.collectors().stream().map(one -> one.account().sender()).filter(Objects::nonNull)
+                .map(Account.Sender::address).toList();
+        List<Shelf> shelves = desk.collectors().stream().map(Collector::shelf).toList();
+        work(lists, () -> new Contacts(shelves, own), (made, problem) -> contacts = made);
+        Writing writing = new Writing(begin.apply(account), kept == null ? null : kept.id(), kept != null && kept.wasSending(),
+                new Writing.Office() {
+            /** The account may have been opened anew meanwhile. */
+            private Collector collector() throws IOException {
+                Collector collector = desk.collector(account.id());
+                if (collector == null) {
+                    throw new IOException(text("write.noaccount"));
+                }
+                return collector;
             }
-            try {
-                collector.send(draft, id);
-            } catch (Collector.NoCopy e) {
-                markAnswered(collector, answered);
-                throw e;
+
+            @Override
+            public void send(Draft draft, String id) throws IOException {
+                Collector collector = collector();
+                try {
+                    collector.send(draft, id);
+                } catch (Collector.NoCopy e) {
+                    sent(collector);
+                    throw e;
+                }
+                sent(collector);
             }
-            markAnswered(collector, answered);
+
+            private void sent(Collector collector) {
+                try {
+                    collector.markAnswered(answered);
+                } catch (IOException e) {
+                    // the answer is sent: that counts
+                }
+                collector.dropDraft(replaced);
+            }
+
+            @Override
+            public void keep(Draft draft, String id, boolean wasSending) throws IOException {
+                desk.drafts().save(new Drafts.Kept(key, account.id(), id, draft, answered, replaced, wasSending, System.currentTimeMillis()));
+            }
+
+            @Override
+            public void drop() throws IOException {
+                desk.drafts().remove(key);
+            }
+
+            @Override
+            public void toServer(Draft draft, String id) throws IOException {
+                collector().saveDraft(draft, id, replaced);
+            }
+
+            @Override
+            public List<Address> like(String typed) {
+                return contacts == null ? List.of() : contacts.like(typed, 8);
+            }
+
+            @Override
+            public void ended(boolean isKept) {
+                resumed.remove(replaced);
+                if (isKept && !isClosed) {
+                    findUnsent();
+                }
+            }
         }, dialogsFor, root.getStyleClass().contains("dark"));
+        if (!replaced.equals(Spot.NONE)) {
+            resumed.put(replaced, writing);
+        }
         showWriting.accept(writing);
         then.accept(writing);
     }
 
-    private static void markAnswered(Collector collector, Item answered) {
-        if (answered == null) {
-            return;
-        }
-        try {
-            collector.flag(answered.entry().folder(), List.of(answered.entry().uid()), Entry.ANSWERED, true);
-        } catch (IOException e) {
-            // the answer is sent: that counts
+    /** What a crash or a missing connection has left behind. */
+    private void findUnsent() {
+        work(lists, () -> desk.drafts().all(), (all, problem) -> {
+            unsent = all == null ? List.of() : new ArrayList<>(all);
+            showStates();
+        });
+    }
+
+    private void forget(Drafts.Kept one) {
+        unsent = unsent.stream().filter(other -> other != one).toList();
+        showStates();
+    }
+
+    private void goOn(Collector collector, Drafts.Kept one) {
+        write(collector.account(), one.answered(), one.replaced(), one, account -> one.draft(), writing -> forget(one));
+    }
+
+    private void discard(Drafts.Kept one) {
+        if (dialogs.discard()) {
+            work(lists, () -> {
+                desk.drafts().remove(one.key());
+                return null;
+            }, (nothing, problem) -> forget(one));
         }
     }
 
@@ -1154,8 +1364,8 @@ final class Window {
             return;
         }
         Collector collector = place() == null ? null : desk.collector(place().account());
-        write((collector == null ? desk.collectors().get(0) : collector).account(), null, account -> new Draft(account.sender().from(), to,
-                List.of(), List.of(), subject, "", "", List.of(), List.of()), writing -> { });
+        write((collector == null ? desk.collectors().get(0) : collector).account(), Spot.NONE, Spot.NONE, null, account -> new Draft(account.sender().from(), to,
+                List.of(), List.of(), subject, "", "", List.of(), List.of()).signed(account.sender().signature()), writing -> { });
     }
 
     private void answer(Letter letter, Paper.Answer kind) {
@@ -1166,11 +1376,19 @@ final class Window {
         long arrived = reading.entry().arrived();
         String from = Draft.written(letter.from());
         int number = letterNumber;
-        write(now.account(), kind == Paper.Answer.FORWARD ? null : reading, account -> kind != Paper.Answer.FORWARD
+        Spot spot = reading.collector().spot(reading.entry());
+        boolean isResumed = kind == Paper.Answer.RESUME;
+        boolean isAnswer = kind == Paper.Answer.SENDER || kind == Paper.Answer.ALL;
+        if (isResumed && resumed.containsKey(spot)) {
+            resumed.get(spot).stage.toFront(); // two would replace each other
+            return;
+        }
+        write(now.account(), isAnswer ? spot : Spot.NONE, isResumed ? spot : Spot.NONE, null, account -> isResumed
+                ? Draft.resumed(letter, account.sender().from()) : (isAnswer
                 ? Draft.answer(letter, account.sender().from(), kind == Paper.Answer.ALL, text("write.intro", Show.full(arrived), from))
                 : Draft.forward(letter, account.sender().from(), text("write.forwarded", from, Show.full(arrived), letter.subject(),
-                        Draft.written(letter.to()))), writing -> {
-            if (kind != Paper.Answer.FORWARD) {
+                        Draft.written(letter.to())))).signed(account.sender().signature()), writing -> {
+            if (isAnswer) {
                 return;
             }
             for (Letter.Attachment one : letter.attachments()) {

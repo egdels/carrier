@@ -301,6 +301,13 @@ class Dialogs {
         TextField port = field("port", before != null ? String.valueOf(before.port()) : "465", "");
         GridPane grid = grid(new String[] {"sender.name", "sender.address", "sender.host", "account.port"}, name, address, host, port);
         port.setMaxWidth(80);
+        TextArea signature = new TextArea(before == null ? "" : before.signature());
+        signature.setId("signature");
+        signature.setPrefRowCount(3);
+        signature.setPromptText(text("sender.signature.hint"));
+        Label its = new Label(text("sender.signature"));
+        its.setLabelFor(signature);
+        grid.addRow(4, its, signature);
         Label said = words("");
         said.setId("said");
         VBox box = new VBox(12, words(text("sender.words", account.name())), grid, words(text("sender.login"), "quiet"), said);
@@ -323,7 +330,8 @@ class Dialogs {
                 tell(said, text("sender.incomplete"), true);
                 return;
             }
-            Account.Sender wanted = new Account.Sender(name.getText().strip(), who, where, number, "");
+            Account.Sender wanted = new Account.Sender(name.getText().strip(), who, where, number, "",
+                    signature.getText().strip());
             String pin = before != null && before.host().equalsIgnoreCase(where) && before.port() == number ? before.pin() : "";
             grid.setDisable(true);
             connect.setDisable(true);
@@ -348,8 +356,36 @@ class Dialogs {
         return show(dialog);
     }
 
+    enum Leave { SAVE, DISCARD, STAY }
+
+    /** What becomes of a letter that is not sent. */
+    Leave leave() {
+        Dialog<Leave> dialog = dialog(text("write.leave.title"));
+        ButtonType save = new ButtonType(text("write.leave.save"), ButtonBar.ButtonData.OK_DONE);
+        ButtonType discard = new ButtonType(text("write.discard.yes"), ButtonBar.ButtonData.NO);
+        dialog.getDialogPane().getButtonTypes().addAll(save, discard, CANCEL);
+        VBox box = new VBox(words(text("write.leave")));
+        box.setPrefWidth(520);
+        dialog.getDialogPane().setContent(box);
+        dialog.setResultConverter(button -> button == save ? Leave.SAVE : button == discard ? Leave.DISCARD : Leave.STAY);
+        return show(dialog).orElse(Leave.STAY);
+    }
+
     boolean discard() {
         return ask(text("write.discard.title"), text("write.discard.yes"), words(text("write.discard")));
+    }
+
+    Optional<String> folder(Account account) {
+        Dialog<String> dialog = dialog(text("folder.new"));
+        ButtonType ok = new ButtonType(text("folder.new.yes"), ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(ok, CANCEL);
+        TextField name = field("folder", "", "");
+        VBox box = new VBox(10, words(text("folder.new.words", account.name())), name);
+        box.setPrefWidth(420);
+        dialog.getDialogPane().setContent(box);
+        dialog.setResultConverter(button -> button == ok && !name.getText().isBlank() ? name.getText().strip() : null);
+        Platform.runLater(name::requestFocus);
+        return show(dialog);
     }
 
     /** From the trash, for good. */

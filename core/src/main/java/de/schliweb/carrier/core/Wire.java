@@ -86,7 +86,7 @@ public final class Wire {
 
     public static void write(DataOutputStream out, Letter letter) throws IOException {
         text(out, letter.subject());
-        for (List<Address> some : List.of(letter.from(), letter.to(), letter.cc(), letter.replyTo())) {
+        for (List<Address> some : List.of(letter.from(), letter.to(), letter.cc(), letter.bcc(), letter.replyTo())) {
             all(out, some, address -> {
                 text(out, address.name());
                 text(out, address.address());
@@ -135,7 +135,7 @@ public final class Wire {
     public static Letter letter(DataInputStream in) throws IOException {
         String subject = Clean.line(text(in));
         List<List<Address>> people = new ArrayList<>();
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             people.add(all(in, () -> new Address(Clean.line(text(in)), Clean.line(text(in)))));
         }
         String id = Draft.ids(text(in)).stream().findFirst().orElse("");
@@ -152,7 +152,7 @@ public final class Wire {
         });
         List<Letter.Attachment> attachments = all(in, () -> new Letter.Attachment(in.readInt(),
                 Clean.fileName(text(in)), Clean.line(text(in)), Math.max(0, in.readInt()), in.readBoolean()));
-        return new Letter(subject, people.get(0), people.get(1), people.get(2), people.get(3), id, references, date, blocks,
+        return new Letter(subject, people.get(0), people.get(1), people.get(2), people.get(3), people.get(4), id, references, date, blocks,
                 attachments, in.readInt(), in.readBoolean());
     }
 }

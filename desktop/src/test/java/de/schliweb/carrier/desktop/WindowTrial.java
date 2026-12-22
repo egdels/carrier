@@ -60,6 +60,8 @@ public class WindowTrial {
     /** Fills in the next dialog, and says whether it is confirmed. Without one, a dialog is a mistake. */
     private final List<java.util.function.Predicate<Dialog<?>>> fillers = new ArrayList<>();
     private final List<String> browsed = new ArrayList<>();
+    private final List<String> told = new ArrayList<>();
+    private int badge;
     private File savedAs;
     private Post post;
     private Window window;
@@ -134,6 +136,17 @@ public class WindowTrial {
                 }
             };
             made.browser = browsed::add;
+            made.notices = new Notices() {
+                @Override
+                public void show(String title, String body) {
+                    told.add(title + "|" + body);
+                }
+
+                @Override
+                public void badge(int count) {
+                    badge = count;
+                }
+            };
             made.dark(false);
             made.open();
             return made;
@@ -1037,14 +1050,267 @@ public class WindowTrial {
         });
         run(() -> menu.getItems().get(0).fire());
         nextNo();
-        run(() -> menu.getItems().get(2).fire());
+        run(() -> menu.getItems().get(3).fire());
         idle();
         assertEquals("only after a yes", 1, window.desk.collectors().size());
         next(dialog -> { });
-        run(() -> menu.getItems().get(2).fire());
+        run(() -> menu.getItems().get(3).fire());
         idle();
         assertEquals(0, window.desk.collectors().size());
-        assertEquals("only adding is left", 1, (int) get(() -> window.accounts.getItems().size()));
+        assertEquals("only adding and the notices are left", 3, (int) get(() -> window.accounts.getItems().size()));
         assertEquals("the server keeps all", 41, count("INBOX"));
+    }
+
+    // ---- Drafts and the rest
+
+    private List<String> bars() {
+        return get(() -> all(window.bars).stream().filter(n -> n instanceof Label).map(n -> ((Label) n).getText()).toList());
+    }
+
+    private void bar(String button) {
+        run(() -> all(window.bars).stream().filter(n -> n instanceof Button b && b.getText().equals(button)).map(n -> (Button) n)
+                .findFirst().orElseThrow().fire());
+        idle();
+    }
+
+    private void kept(Writing writing) throws Exception {
+        get(() -> writing.keep(false)).get();
+    }
+
+    private void nextLeave(Dialogs.Leave what) {
+        fillers.add(dialog -> {
+            picture("leave", dialog);
+            @SuppressWarnings("unchecked")
+            Dialog<Object> its = (Dialog<Object>) dialog;
+            its.setResult(what);
+            return true;
+        });
+    }
+
+    @Test
+    public void afterACrashTheTextIsStillThere() throws Exception {
+        withSender();
+        select(0);
+        run(window.paper.answer::fire);
+        Writing writing = writing();
+        chosen = List.of(java.nio.file.Files.writeString(temporary.newFile("a.txt").toPath(), "4711").toFile());
+        run(writing.attach::fire);
+        until("attached", () -> writing.attached.getChildren().size() == 1);
+        run(() -> writing.text.insertText(0, "Viel geschrieben"));
+        kept(writing);
+        start(); // the window for writing was never closed
+        upToDate();
+        assertTrue(bars().toString(), bars().stream().anyMatch(bar -> bar.contains("„Re: Ihre Stromrechnung“ wurde nicht gesendet")));
+        picture("unsent");
+        bar("Weiterschreiben");
+        assertEquals("only once", 0, (int) get(() -> window.bars.getChildren().stream().filter(n -> n.toString().contains("Weiter")).toList().size()));
+        Writing again = writing();
+        assertTrue(again != writing);
+        assertTrue(get(again.text::getText).startsWith("Viel geschrieben"));
+        assertEquals(1, (int) get(() -> again.attached.getChildren().size()));
+        run(again.send::fire);
+        sent(1);
+        until("marked", () -> post.box("INBOX").letters.get(41L).flags.contains("Answered"));
+        assertEquals("4711", new String(Letter.open(office.taken.get(0).raw()).content(0), StandardCharsets.UTF_8));
+        until("nothing left", () -> window.desk.drafts() != null && left() == 0);
+        start();
+        upToDate();
+        assertEquals(List.of(), bars());
+    }
+
+    private int left() {
+        try {
+            return window.desk.drafts().all().size();
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** It may have arrived: nobody shall send it twice without knowing. */
+    @Test
+    public void aCrashWhileSending() throws Exception {
+        withSender();
+        run(window.write::fire);
+        Writing writing = writing();
+        run(() -> {
+            writing.to.setText("karl@example.org");
+            writing.subject.setText("Hallo");
+        });
+        office.hangsUpAtTheEnd = true;
+        next(dialog -> { });
+        run(writing.send::fire);
+        until("unsure", () -> writing.status.getText().contains("Unklar"));
+        get(() -> writing.keep(true)).get();
+        office.hangsUpAtTheEnd = false;
+        start();
+        upToDate();
+        assertTrue(bars().toString(), bars().stream().anyMatch(bar -> bar.contains("vielleicht schon angekommen")));
+        nextNo();
+        bar("Verwerfen");
+        assertEquals(1, left());
+        next(dialog -> { });
+        bar("Verwerfen");
+        assertEquals(0, left());
+        assertEquals(List.of(), bars());
+    }
+
+    @Test
+    public void aDraftIsSavedAndGoneOnWith() throws Exception {
+        withSender();
+        run(window.write::fire);
+        Writing writing = writing();
+        run(() -> {
+            writing.to.setText("karl@example.org, eri");
+            writing.subject.setText("Angefangen");
+            writing.text.setText("Hallo Karl,\n\nzwei Zeilen");
+        });
+        nextLeave(Dialogs.Leave.STAY);
+        run(writing::close);
+        nextLeave(Dialogs.Leave.SAVE);
+        run(writing::close);
+        until("saved", () -> post.boxes.containsKey("Drafts") && count("Drafts") == 1 && all(window).contains("Entwürfe"));
+        until("not needed here", () -> left() == 0);
+        idle();
+        choose("Entwürfe");
+        until("listed", () -> window.list.getItems().size() == 1);
+        select(0);
+        assertTrue(get(window.paper.resume::isVisible));
+        picture("draft");
+        run(window.paper.resume::fire);
+        until("another", () -> writings.size() == 2);
+        run(window.paper.resume::fire);
+        idle();
+        assertEquals("not two of the same", 2, writings.size());
+        assertEquals("karl@example.org, eri", get(writing().to::getText));
+        assertEquals("Hallo Karl,\n\nzwei Zeilen", get(writing().text::getText));
+        run(() -> {
+            writing().to.setText("karl@example.org");
+            writing().send.fire();
+        });
+        sent(1);
+        until("done with", () -> count("Drafts") == 0);
+        assertEquals(1, count("Trash"));
+        select(0);
+    }
+
+    @Test
+    public void withoutTheServerADraftStaysHere() throws Exception {
+        withSender();
+        run(window.write::fire);
+        Writing writing = writing();
+        run(() -> writing.text.setText("unterwegs"));
+        post.close();
+        nextLeave(Dialogs.Leave.SAVE);
+        next(dialog -> assertTrue(all(dialog.getDialogPane().getContent()).stream().anyMatch(n -> n instanceof Label l && l.getText().contains("auf diesem Computer"))));
+        run(writing::close);
+        until("said", () -> fillers.isEmpty());
+        until("offered", () -> bars().stream().anyMatch(bar -> bar.contains("(ohne Betreff)")));
+        bar("Weiterschreiben");
+        assertEquals("unterwegs", get(writing().text::getText));
+        nextLeave(Dialogs.Leave.DISCARD);
+        run(() -> writing().close());
+        idle();
+        assertEquals(0, left());
+    }
+
+    @Test
+    public void addressesAreOffered() throws Exception {
+        withSender();
+        run(window.write::fire);
+        idle();
+        Writing writing = writing();
+        run(() -> {
+            writing.to.setText("\"X, Y\" <x@example.org>, kar");
+            writing.to.positionCaret(writing.to.getLength());
+            writing.suggests.get(0).look();
+        });
+        assertEquals("[Karl <karl@example.org>]", get(() -> writing.suggests.get(0).list.getItems().toString()));
+        run(() -> writing.suggests.get(0).take());
+        assertEquals("\"X, Y\" <x@example.org>, Karl <karl@example.org>, ", get(writing.to::getText));
+        assertEquals(get(writing.to::getLength), get(writing.to::getCaretPosition));
+        run(() -> {
+            writing.subject.setText("x");
+            writing.send.fire();
+        });
+        sent(1);
+        assertEquals(List.of("x@example.org", "karl@example.org"), office.taken.get(0).to());
+        until("done with", () -> left() == 0);
+    }
+
+    @Test
+    public void theSignatureStandsUnderIt() throws Exception {
+        withSender();
+        run(() -> {
+            Account a = window.desk.collectors().get(0).account();
+            try {
+                window.desk.put(a.withSender(new Account.Sender("Erika", "erika@example.org", "localhost", office.port(), a.pin(), "Erika Müller\nKöln")), null);
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        run(window.write::fire);
+        Writing one = writing();
+        assertEquals("\n\n-- \nErika Müller\nKöln\n", get(one.text::getText));
+        run(one::close); // nothing was written: no question
+        assertEquals(0, left());
+        start();
+        upToDate();
+        select(0);
+        run(window.paper.answer::fire);
+        until("answer", () -> writings.size() == 2);
+        assertTrue(get(writing().text::getText).matches("(?s)\\n\\n-- \\nErika Müller\\nKöln\\n\\n\\nAm .* schrieb .*"));
+    }
+
+    @Test
+    public void starsAndFoldersAndDropping() throws Exception {
+        letters();
+        withAccount();
+        select(1);
+        run(() -> window.list.getContextMenu().getItems().get(2).fire());
+        idle();
+        assertTrue(post.box("INBOX").letters.get(40L).flags.contains("Flagged"));
+        run(() -> window.list.getContextMenu().getItems().get(2).fire());
+        idle();
+        assertFalse(post.box("INBOX").letters.get(40L).flags.contains("Flagged"));
+
+        var menu = (javafx.scene.control.Menu) get(() -> window.accounts.getItems().get(0));
+        next(dialog -> field(dialog, "folder").setText("Büro"));
+        run(() -> menu.getItems().get(2).fire());
+        idle();
+        assertTrue(all(window).toString(), all(window).contains("Büro"));
+
+        List<Window.Place> places = get(() -> window.places.getRoot().getChildren().get(0).getChildren().stream().map(i -> i.getValue()).toList());
+        Window.Place inbox = places.stream().filter(p -> p.name().equals("Posteingang")).findFirst().orElseThrow();
+        Window.Place made = places.stream().filter(p -> p.name().equals("Büro")).findFirst().orElseThrow();
+        assertFalse("there already", get(() -> window.canDrop(inbox)));
+        assertFalse("an account is no folder", get(() -> window.canDrop(window.places.getRoot().getChildren().get(0).getValue())));
+        assertTrue(get(() -> window.canDrop(made)));
+        run(() -> window.drop(made));
+        idle();
+        assertEquals(1, count("B&APw-ro"));
+        assertEquals(40, count("INBOX"));
+    }
+
+    @Test
+    public void newLettersAreTold() throws Exception {
+        letters();
+        withAccount();
+        assertEquals(14, badge);
+        assertEquals("not at the beginning", List.of(), told);
+        post.put("INBOX", "From: Neu <n@example.org>\nSubject: Geheim\n\nHallo\n", "", Instant.now());
+        until("told", () -> !told.isEmpty());
+        assertEquals(List.of("Neue Mail|Erika"), told);
+        until("counted", () -> badge == 15);
+        run(() -> {
+            var more = (javafx.scene.control.CheckMenuItem) window.accounts.getItems().get(window.accounts.getItems().size() - 1);
+            more.setSelected(true);
+            more.fire();
+        });
+        post.put("INBOX", "From: Neu <n@example.org>\nSubject: Termin\n\nHallo\n", "", Instant.now());
+        until("told more", () -> told.size() == 2);
+        assertEquals("Neu|Termin", told.get(1));
+        start();
+        upToDate();
+        assertTrue(window.desk.tellsMore());
     }
 }

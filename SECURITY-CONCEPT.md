@@ -46,6 +46,12 @@ Anybody can send a letter, so every letter is taken for hostile.
   time in UTC. Your mail server still sees your IP address and may write it into the letter.
 - Files are read when they are attached. What is attached is what is sent.
 
+- **Drafts** are kept on this computer like the letters, with AES-256-GCM, and deleted when the letter is sent or thrown
+  away. One that was being sent when the app ended is marked: it may have arrived. A draft that is replaced on the
+  server goes to the trash.
+- **Addresses offered** always stand there in full, and those one has written to come first: anybody can write to you
+  and call himself anything. They are taken from the letters when needed and kept nowhere.
+
 ## Moving and deleting
 
 - **Fetching never changes anything**: it uses `EXAMINE` and `BODY.PEEK` only (`CollectorTest.readingChangesNothingThere`).
@@ -70,10 +76,12 @@ Anybody can send a letter, so every letter is taken for hostile.
 
 - **Another program running as you**, or somebody at your unlocked computer.
 - **The server**, and those of the recipients. They see all mail that is not itself encrypted.
-- Without encryption: servers, user names, your name and address (`accounts.properties`), and the number and
+- Without encryption: servers, user names, your name, address and signature (`accounts.properties`), and the number and
   sizes of files. Attachments you save are ordinary files.
 - **A letter that takes over the reading process** cannot get out of it, but could see and falsify the letters the same
   process reads after it. The process is ended a minute after its last work, and a new one starts when needed. Letters that arrive and letters that are opened have a process each.
+- **Notices of new mail** are kept by the system, unencrypted. They say only how many there are and in which account,
+  unless you want sender and subject in them (menu *Accounts*).
 - **Pieces cut off the end** of a file of the store are not noticed, since a crash can do the same.
 - **Deleted letters** leave the list at once, and the opened copy goes with them, but their encrypted text stays in the file until it is written anew.
 - Passwords and letters are in memory while the app runs, and Java cannot erase them reliably.
