@@ -112,7 +112,7 @@ final class Window {
     private final Opener opener;
     private final BorderPane root = new BorderPane();
     private final Label nothing = new Label();
-    private final MenuButton accounts = new MenuButton(text("accounts"));
+    final MenuButton accounts = new MenuButton(text("accounts"));
     private final Map<String, Collector.State> states = new HashMap<>();
     /** Lists and searches; a newer one makes the one before give up. */
     private final ExecutorService lists = worker("lists");
@@ -465,7 +465,27 @@ final class Window {
         write.setDisable(desk == null || desk.collectors().isEmpty());
         MenuItem add = new MenuItem(text("account.new.menu"));
         add.setOnAction(e -> newAccount(false));
+        for (Collector collector : desk == null ? List.<Collector>of() : desk.collectors()) {
+            Menu menu = new Menu(collector.account().name());
+            menu.setMnemonicParsing(false);
+            menu.getItems().addAll(accountItems(collector));
+            accounts.getItems().add(menu);
+        }
+        if (!accounts.getItems().isEmpty()) {
+            accounts.getItems().add(new javafx.scene.control.SeparatorMenuItem());
+        }
         accounts.getItems().add(add);
+    }
+
+    /** What can be done with an account: above in the menu, and on its name on the left. */
+    private List<MenuItem> accountItems(Collector collector) {
+        MenuItem change = new MenuItem(text("account.change.menu"));
+        change.setOnAction(e -> changeAccount(collector.account()));
+        MenuItem sender = new MenuItem(text("sender.menu"));
+        sender.setOnAction(e -> askSender(collector.account(), null));
+        MenuItem gone = new MenuItem(text("account.remove.menu"));
+        gone.setOnAction(e -> removeAccount(collector.account()));
+        return List.of(change, sender, gone);
     }
 
     private void newAccount(boolean isFirst) {
@@ -590,13 +610,9 @@ final class Window {
                 name.getStyleClass().add("strong");
                 Collector collector = desk.collector(place.account());
                 if (collector != null) {
-                    MenuItem change = new MenuItem(text("account.change.menu"));
-                    change.setOnAction(e -> changeAccount(collector.account()));
-                    MenuItem remove = new MenuItem(text("account.remove.menu"));
-                    remove.setOnAction(e -> removeAccount(collector.account()));
-                    MenuItem sender = new MenuItem(text("sender.menu"));
-                    sender.setOnAction(e -> askSender(collector.account(), null));
-                    setContextMenu(new ContextMenu(change, sender, remove));
+                    ContextMenu menu = new ContextMenu();
+                    menu.getItems().addAll(accountItems(collector));
+                    setContextMenu(menu);
                 }
             } else if (place.folder().role().equals("trash")) {
                 MenuItem empty = new MenuItem(text("trash.empty"));
@@ -990,6 +1006,15 @@ final class Window {
             button.setOnAction(e -> undo());
             done.getChildren().add(button);
         }
+        Region space = new Region();
+        HBox.setHgrow(space, Priority.ALWAYS);
+        Button close = new Button("✕");
+        close.setId("close");
+        close.setTooltip(new Tooltip(text("undo.close")));
+        close.setAccessibleText(text("undo.close"));
+        close.setMinWidth(Region.USE_PREF_SIZE);
+        close.setOnAction(e -> done.setVisible(false)); // the keys still undo it, as long as they would have
+        done.getChildren().addAll(space, close);
         done.setVisible(true);
         undoing.playFromStart();
     }

@@ -835,6 +835,8 @@ public class WindowTrial {
         assertTrue(get(window.done::isVisible));
         assertEquals("Posteingang – 40", get(window.count::getText));
         picture("deleted");
+        run(() -> ((Button) window.done.lookup("#close")).fire());
+        assertFalse(get(window.done::isVisible));
         run(window::undo);
         idle();
         assertEquals(41, count("INBOX"));
@@ -966,5 +968,83 @@ public class WindowTrial {
         idle();
         assertEquals(41, count("INBOX"));
         assertEquals(1, count("Trash"));
+    }
+
+    @Test
+    public void asTextAndBack() throws Exception {
+        letters();
+        withAccount();
+        for (int letter : new int[] {0, 2}) {
+            select(letter);
+            picture("astext-" + letter + "-before");
+            run(window.paper.asText::fire);
+            idle();
+            picture("astext-" + letter + "-on");
+            assertTrue("the text", get(() -> window.paper.getCenter() == window.paper.plain));
+            assertFalse(shown().isBlank());
+            assertEquals("Formatiert", get(window.paper.asText::getText));
+            run(window.paper.asText::fire);
+            idle();
+            picture("astext-" + letter + "-off");
+            assertTrue("and back", get(() -> window.paper.getCenter() != window.paper.plain));
+            assertEquals("Als Text", get(window.paper.asText::getText));
+        }
+    }
+
+    private void press(int index, javafx.scene.input.MouseButton button, boolean isControl) {
+        run(() -> {
+            window.stage.getScene().getRoot().applyCss();
+            window.stage.getScene().getRoot().layout();
+            Node cell = window.list.lookupAll(".list-cell").stream()
+                    .filter(n -> n instanceof javafx.scene.control.ListCell<?> c && c.getIndex() == index).findFirst().orElseThrow();
+            for (var type : List.of(javafx.scene.input.MouseEvent.MOUSE_PRESSED, javafx.scene.input.MouseEvent.MOUSE_RELEASED)) {
+                cell.fireEvent(new javafx.scene.input.MouseEvent(type, 20, 20, 20, 20, button, 1, false, isControl, false, false,
+                        button == javafx.scene.input.MouseButton.PRIMARY, false, button == javafx.scene.input.MouseButton.SECONDARY, false,
+                        true, true, null));
+            }
+        });
+    }
+
+    @Test
+    public void manyAreMarkedAsRead() throws Exception {
+        letters();
+        withAccount();
+        for (boolean isControl : new boolean[] {false, true}) {
+            run(() -> {
+                window.list.getSelectionModel().clearAndSelect(2);
+                window.list.getSelectionModel().selectRange(2, 6);
+            });
+            press(3, isControl ? javafx.scene.input.MouseButton.PRIMARY : javafx.scene.input.MouseButton.SECONDARY, isControl);
+            assertEquals("still chosen, control " + isControl, 4, (int) get(() -> window.list.getSelectionModel().getSelectedItems().size()));
+        }
+        run(() -> window.list.getContextMenu().getItems().get(0).fire());
+        idle();
+        for (long uid = 36; uid <= 39; uid++) {
+            assertEquals("\\Seen", post.box("INBOX").letters.get(uid).flags);
+        }
+        until("counted", () -> window.place().unread() == 12);
+    }
+
+    @Test
+    public void anAccountIsChangedAndRemovedFromTheMenu() throws Exception {
+        letters();
+        withAccount();
+        var menu = (javafx.scene.control.Menu) get(() -> window.accounts.getItems().get(0));
+        assertEquals("Erika", menu.getText());
+        fillers.add(dialog -> {
+            assertEquals("localhost", field(dialog, "host").getText());
+            return false;
+        });
+        run(() -> menu.getItems().get(0).fire());
+        nextNo();
+        run(() -> menu.getItems().get(2).fire());
+        idle();
+        assertEquals("only after a yes", 1, window.desk.collectors().size());
+        next(dialog -> { });
+        run(() -> menu.getItems().get(2).fire());
+        idle();
+        assertEquals(0, window.desk.collectors().size());
+        assertEquals("only adding is left", 1, (int) get(() -> window.accounts.getItems().size()));
+        assertEquals("the server keeps all", 41, count("INBOX"));
     }
 }

@@ -87,7 +87,10 @@ final class Paper extends BorderPane {
         date.setMinWidth(Region.USE_PREF_SIZE);
         asText.setMinWidth(Region.USE_PREF_SIZE);
         asText.setTooltip(new Tooltip(text("paper.astext.tip")));
-        asText.selectedProperty().addListener((o, was, is) -> show(is ? plain : scroll));
+        asText.selectedProperty().addListener((o, was, is) -> {
+            asText.setText(text(is ? "paper.formatted" : "paper.astext")); // where it leads: many letters look much the same
+            show(is ? plain : scroll);
+        });
         Region space = new Region();
         HBox.setHgrow(space, Priority.ALWAYS);
         HBox first = new HBox(10, subject, space, asText);
@@ -114,6 +117,7 @@ final class Paper extends BorderPane {
         plain.setEditable(false);
         plain.setWrapText(true);
         plain.setId("plain");
+        plain.getStyleClass().add("mono");
         nothing.getStyleClass().add("quiet");
         waiting.getStyleClass().add("quiet");
         clear();
