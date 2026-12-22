@@ -89,7 +89,7 @@ public final class Post implements Closeable {
     }
 
     /** Made with Java's own keytool, once for all tests. */
-    private static synchronized KeyStore store() throws Exception {
+    static synchronized KeyStore store() throws Exception {
         if (store == null) {
             Path folder = Files.createTempDirectory("post");
             Path file = folder.resolve("post.p12");
@@ -382,6 +382,19 @@ public final class Post implements Closeable {
                         isOver[0] = true;
                         notifyAll();
                     }
+                    say(out, tag + " OK done");
+                }
+                case "APPEND" -> {
+                    Box box = boxes.get(words.get(2));
+                    if (box == null) {
+                        say(out, tag + " NO [TRYCREATE] no such box");
+                        break;
+                    }
+                    int size = Integer.parseInt(line.replaceAll(".*\\{(\\d+)\\}$", "$1"));
+                    say(out, "+ go on");
+                    byte[] raw = in.readNBytes(size);
+                    line(in);
+                    put(words.get(2), raw, line.replaceAll(".*\\((.*)\\).*", "$1"), Instant.now());
                     say(out, tag + " OK done");
                 }
                 case "LOGOUT" -> {

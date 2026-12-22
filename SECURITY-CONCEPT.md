@@ -16,7 +16,8 @@ Anybody can send a letter, so every letter is taken for hostile.
 - **Hidden text** (`display:none`, tiny type) is left out. White text on white is shown.
 - **Senders** are shown with their address, always; a name can be anything. Characters that turn the direction of
   text or cannot be seen are removed, also from file names.
-- **Links** can only be http, https or mailto. The app asks before it opens one, names the real server (in ASCII, so
+- **Links** can only be http, https or mailto. A mailto link opens a window for writing, with address and subject
+  only; other recipients, text or files it names are left out. For the others the app asks before it opens one, names the real server (in ASCII, so
   that look-alikes show), and warns if the text names another one.
 - **Attachments** can only be saved, not opened. They are marked as coming from the internet, as browsers do.
 
@@ -30,6 +31,21 @@ Anybody can send a letter, so every letter is taken for hostile.
 - A refused password is not tried again by itself.
 - The server's answers are limited in size as well.
 
+## Sending
+
+- By the same rules for TLS and certificates, on port 465. The password comes from the keychain.
+- **To all or to nobody**: if the server refuses one address, the letter is not handed over, and the app names it.
+- **Never twice by itself**: if the connection breaks after the whole letter was handed over, nobody can know whether
+  it was sent. The app says just that and leaves the choice to you. Another try has the same `Message-ID`.
+- **Answers** go where the letter asks for (`Reply-To`). If that is another address, it is said above the letter, and
+  the full address stands in the window before anything is sent.
+- **Nothing can be smuggled in**: line breaks are removed from all that goes into a header, addresses are checked, and
+  a command with a line break is not sent at all (`SendTest.nothingIsSmuggledIn`).
+- **Blind copies** are in no letter that is sent, only in your own copy.
+- **Little is told about you**: no name of the app or system, no name or address of the computer in the greeting, the
+  time in UTC. Your mail server still sees your IP address and may write it into the letter.
+- Files are read when they are attached. What is attached is what is sent.
+
 ## On this computer
 
 - Letters, their search text and the opened ones are encrypted with AES-256-GCM. Every piece is bound to its place in
@@ -41,8 +57,8 @@ Anybody can send a letter, so every letter is taken for hostile.
 ## What it does not protect from
 
 - **Another program running as you**, or somebody at your unlocked computer.
-- **The server.** It sees all mail that is not itself encrypted.
-- Without encryption: names and addresses of the servers and user names (`accounts.properties`), and the number and
+- **The server**, and those of the recipients. They see all mail that is not itself encrypted.
+- Without encryption: servers, user names, your name and address (`accounts.properties`), and the number and
   sizes of files. Attachments you save are ordinary files.
 - **A letter that takes over the reading process** cannot get out of it, but could see and falsify the letters the same
   process reads after it. The process is ended a minute after its last work, and a new one starts when needed. Letters that arrive and letters that are opened have a process each.

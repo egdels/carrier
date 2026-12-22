@@ -3,8 +3,11 @@ package de.schliweb.carrier.desktop;
 import static de.schliweb.carrier.desktop.Texts.text;
 
 import de.schliweb.carrier.core.Account;
+import de.schliweb.carrier.core.Address;
+import de.schliweb.carrier.core.Clean;
 import de.schliweb.carrier.core.Collector;
 import de.schliweb.carrier.core.Collector.Doing;
+import de.schliweb.carrier.core.Draft;
 import de.schliweb.carrier.core.Entry;
 import de.schliweb.carrier.core.Folded;
 import de.schliweb.carrier.core.Letter;
@@ -81,11 +84,15 @@ final class Window {
     final TreeView<Place> places = new TreeView<>(new TreeItem<>());
     final ListView<Item> list = new ListView<>();
     final TextField search = new TextField();
+    final Button write = new Button(text("write.new"));
     final Label status = new Label();
     final Label count = new Label();
     final VBox bars = new VBox();
     final Paper paper;
     Dialogs dialogs;
+    /** For the windows letters are written in; the tests answer in their place. */
+    java.util.function.Function<Stage, Dialogs> dialogsFor = Dialogs::new;
+    java.util.function.Consumer<Writing> showWriting = writing -> writing.stage.show();
     /** The tests look at it. */
     java.util.function.Consumer<String> browser = Window::browse;
     Desk desk;
@@ -102,6 +109,7 @@ final class Window {
     private final AtomicInteger waiting = new AtomicInteger();
     private final PauseTransition typing = new PauseTransition(Duration.millis(150));
     private final PauseTransition settling = new PauseTransition(Duration.millis(250));
+    private final javafx.animation.Timeline day;
     private volatile int listNumber;
     private volatile int letterNumber;
     private Item reading;
@@ -113,7 +121,7 @@ final class Window {
         this.stage = stage;
         this.opener = opener;
         dialogs = new Dialogs(stage);
-        paper = new Paper(this::openLink, this::save);
+        paper = new Paper(this::openLink, this::save, this::answer);
         search.setPromptText(text("search.hint"));
         search.setId("search");
         search.textProperty().addListener((o, was, is) -> typing.playFromStart());
@@ -130,10 +138,13 @@ final class Window {
         Button refresh = new Button(text("refresh"));
         refresh.setTooltip(new Tooltip(text("refresh.tip")));
         refresh.setOnAction(e -> refresh());
-        HBox top = new HBox(8, search, refresh, accounts);
+        write.setOnAction(e -> writeTo(List.of(), ""));
+        write.setTooltip(new Tooltip(text("write.new.tip")));
+        write.setDisable(true);
+        HBox top = new HBox(8, write, search, refresh, accounts);
         top.setPadding(new Insets(8));
         top.setAlignment(Pos.CENTER);
-        for (Region one : List.of(refresh, accounts)) {
+        for (Region one : List.of(write, refresh, accounts)) {
             one.setMinWidth(Region.USE_PREF_SIZE);
         }
 
@@ -183,6 +194,7 @@ final class Window {
             search.selectAll();
         });
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.R, KeyCombination.SHORTCUT_DOWN), this::refresh);
+        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.N, KeyCombination.SHORTCUT_DOWN), write::fire);
         Platform.Preferences system = Platform.getPreferences();
         system.colorSchemeProperty().addListener((o, was, is) -> dark(is == ColorScheme.DARK));
         dark(system.getColorScheme() == ColorScheme.DARK);
@@ -191,7 +203,7 @@ final class Window {
             fillList(false);
         });
         // the times in the list are of today
-        javafx.animation.Timeline day = new javafx.animation.Timeline(new javafx.animation.KeyFrame(Duration.minutes(1), e -> {
+        day = new javafx.animation.Timeline(new javafx.animation.KeyFrame(Duration.minutes(1), e -> {
             if (!LocalDate.now().equals(today)) {
                 today = LocalDate.now();
                 list.refresh();
@@ -230,6 +242,9 @@ final class Window {
     }
 
     private <T> void work(ExecutorService on, Task<T> task, Done<T> done) {
+        if (isClosed) {
+            return; // a timer that was still running
+        }
         waiting.incrementAndGet();
         on.submit(() -> {
             T result = null;
@@ -291,6 +306,9 @@ final class Window {
 
     void close() {
         isClosed = true;
+        typing.stop();
+        settling.stop();
+        day.stop();
         lists.shutdown();
         letters.shutdown();
         if (desk != null) {
@@ -374,6 +392,7 @@ final class Window {
     private void fillAccounts() {
         accounts.getItems().clear();
         accounts.setDisable(desk == null);
+        write.setDisable(desk == null || desk.collectors().isEmpty());
         MenuItem add = new MenuItem(text("account.new.menu"));
         add.setOnAction(e -> newAccount(false));
         accounts.getItems().add(add);
@@ -411,6 +430,7 @@ final class Window {
         if (reading != null && !desk.collectors().contains(reading.collector())) {
             endReading();
         }
+        fillAccounts();
         fillPlaces();
         showStates();
         fillList(true);
@@ -504,7 +524,9 @@ final class Window {
                     change.setOnAction(e -> changeAccount(collector.account()));
                     MenuItem remove = new MenuItem(text("account.remove.menu"));
                     remove.setOnAction(e -> removeAccount(collector.account()));
-                    setContextMenu(new ContextMenu(change, remove));
+                    MenuItem sender = new MenuItem(text("sender.menu"));
+                    sender.setOnAction(e -> askSender(collector.account(), null));
+                    setContextMenu(new ContextMenu(change, sender, remove));
                 }
             }
             unread.setText(place.unread() == 0 ? "" : String.valueOf(place.unread()));
@@ -724,13 +746,102 @@ final class Window {
         paper.clear();
     }
 
+    // ---- Writing
+
+    /** Asks how to send if it is not known yet, and goes on afterwards. */
+    private void askSender(Account account, java.util.function.Consumer<Account> then) {
+        dialogs.sender(account, desk::checkSender).ifPresent(known -> work(lists, () -> {
+            desk.put(known, null);
+            return null;
+        }, (nothing, problem) -> {
+            accountsChanged(problem);
+            if (problem == null && then != null) {
+                then.accept(known);
+            }
+        }));
+    }
+
+    private void write(Account account, java.util.function.Function<Account, Draft> begin, java.util.function.Consumer<Writing> then) {
+        if (account.sender() == null) {
+            askSender(account, known -> write(known, begin, then));
+            return;
+        }
+        // The account may be opened anew meanwhile, so it is looked up when the letter is sent.
+        Writing writing = new Writing(begin.apply(account), (draft, id) -> {
+            Collector collector = desk.collector(account.id());
+            if (collector == null) {
+                throw new IOException(text("write.noaccount"));
+            }
+            collector.send(draft, id);
+        }, dialogsFor, root.getStyleClass().contains("dark"));
+        showWriting.accept(writing);
+        then.accept(writing);
+    }
+
+    /** From the account whose folder is shown. */
+    private void writeTo(List<Address> to, String subject) {
+        if (desk == null || desk.collectors().isEmpty()) {
+            return;
+        }
+        Collector collector = place() == null ? null : desk.collector(place().account());
+        write((collector == null ? desk.collectors().get(0) : collector).account(), account -> new Draft(account.sender().from(), to,
+                List.of(), List.of(), subject, "", "", List.of(), List.of()), writing -> { });
+    }
+
+    private void answer(Letter letter, Paper.Answer kind) {
+        if (reading == null) {
+            return;
+        }
+        Collector now = desk.collector(reading.collector().account().id());
+        long arrived = reading.entry().arrived();
+        String from = Draft.written(letter.from());
+        int number = letterNumber;
+        write(now.account(), account -> kind != Paper.Answer.FORWARD
+                ? Draft.answer(letter, account.sender().from(), kind == Paper.Answer.ALL, text("write.intro", Show.full(arrived), from))
+                : Draft.forward(letter, account.sender().from(), text("write.forwarded", from, Show.full(arrived), letter.subject(),
+                        Draft.written(letter.to()))), writing -> {
+            if (kind != Paper.Answer.FORWARD) {
+                return;
+            }
+            for (Letter.Attachment one : letter.attachments()) {
+                writing.await(one.name());
+                work(letters, () -> number == letterNumber ? desk.reading().content(one.number()) : null,
+                        (content, problem) -> writing.arrived(one.name(), one.type(), content));
+            }
+        });
+    }
+
+    /** Only the address and the subject: what else such a link could bring, nobody might notice. */
+    private void writeTo(String link) {
+        String[] parts = link.substring("mailto:".length()).split("\\?", 2);
+        String subject = "";
+        for (String one : parts.length < 2 ? new String[0] : parts[1].split("&")) {
+            if (one.toLowerCase(java.util.Locale.ROOT).startsWith("subject=")) {
+                subject = unescaped(one.substring(8));
+            }
+        }
+        writeTo(Draft.addresses(unescaped(parts[0])).stream().filter(Draft::isGood).toList(), Clean.line(subject));
+    }
+
+    private static String unescaped(String text) {
+        try {
+            return java.net.URLDecoder.decode(text.replace("+", "%2B"), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            return text;
+        }
+    }
+
     private void openLink(String shown, String link) {
+        if (link.toLowerCase(java.util.Locale.ROOT).startsWith("mailto:")) {
+            writeTo(link);
+            return;
+        }
         if (dialogs.open(shown, link)) {
             browser.accept(link);
         }
     }
 
-    /** Only http, https and mailto get here, see {@link de.schliweb.carrier.core.Links}. */
+    /** Only http and https get here, see {@link de.schliweb.carrier.core.Links}. */
     private static void browse(String link) {
         String os = System.getProperty("os.name", "");
         List<String> command = os.startsWith("Mac") ? List.of("/usr/bin/open", "-u", link)

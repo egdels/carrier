@@ -67,7 +67,7 @@ public final class Collector implements Closeable {
     private static final long EVERYTHING = 10 * 60_000;
     private static final long WITHOUT_IDLE = 60_000;
 
-    private final Account account;
+    private volatile Account account;
     private final Digest.Maker maker;
     private final Listener listener;
     private final Shelf shelf;
@@ -113,6 +113,11 @@ public final class Collector implements Closeable {
 
     public Account account() {
         return account;
+    }
+
+    /** How letters are sent from now on; the fetching goes on as it is. */
+    public void setSender(Account.Sender sender) {
+        account = account.withSender(sender);
     }
 
     public State state() {
@@ -338,8 +343,34 @@ public final class Collector implements Closeable {
             }
             folders.add(new Shelf.Folder(0, one.name(), shown, role, 0, 0));
         }
+        guessRoles(folders);
         doHere(() -> shelf.setFolders(folders));
         listener.changed();
+    }
+
+    private static final Map<String, List<String>> USUAL_NAMES = Map.of(
+            "sent", List.of("sent", "sent items", "sent messages", "sent mail", "gesendet", "gesendete objekte", "gesendete elemente"),
+            "drafts", List.of("drafts", "entwürfe"),
+            "trash", List.of("trash", "deleted items", "deleted messages", "papierkorb", "gelöschte objekte", "gelöschte elemente"),
+            "junk", List.of("junk", "spam", "junk-e-mail"),
+            "archive", List.of("archive", "archiv"));
+
+    /** Not every server says what a folder is for; then its name does, if it is at the top or in the inbox. */
+    private static void guessRoles(List<Shelf.Folder> folders) {
+        USUAL_NAMES.forEach((role, names) -> {
+            if (folders.stream().anyMatch(folder -> folder.role().equals(role))) {
+                return;
+            }
+            for (String name : names) {
+                for (int i = 0; i < folders.size(); i++) {
+                    Shelf.Folder one = folders.get(i);
+                    if (one.role().isEmpty() && one.shown().toLowerCase(Locale.ROOT).replaceFirst("^inbox / ", "").equals(name)) {
+                        folders.set(i, new Shelf.Folder(0, one.name(), one.shown(), role, 0, 0));
+                        return;
+                    }
+                }
+            }
+        });
     }
 
     private static final List<String> ORDER = List.of("inbox", "drafts", "sent", "", "archive", "junk", "trash");
@@ -630,6 +661,47 @@ public final class Collector implements Closeable {
         }
         closeReading(-1);
         shelf.close();
+    }
+
+    // ---- Sending
+
+    /** The letter was sent, but there is no copy of it in the folder for sent ones. */
+    public static final class NoCopy extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        NoCopy(IOException cause) {
+            super("sent, but not kept", cause);
+        }
+
+        /** The server has no folder for sent letters, as far as can be seen. */
+        public boolean hasNoFolder() {
+            return getCause() == null;
+        }
+    }
+
+    /**
+     * Sends a letter and puts a copy into the folder for sent ones. Fails with {@link NoCopy} if only the latter
+     * did not work, with {@link Smtp.Unsure} if nobody knows, and with anything else if it was not sent.
+     *
+     * @param id see {@link Draft#newId}; the same if the same letter is sent again
+     */
+    public void send(Draft draft, String id) throws IOException {
+        char[] secret = password;
+        if (secret == null || account.sender() == null) {
+            throw new IOException("no password");
+        }
+        java.time.Instant now = java.time.Instant.now();
+        Smtp.send(account, new String(secret), draft.recipients(), draft.message(id, now, false));
+        Shelf.Folder sent = shelf.folders().stream().filter(folder -> folder.role().equals("sent")).findFirst().orElse(null);
+        if (sent == null) {
+            throw new NoCopy(null);
+        }
+        try (Imap imap = connect()) {
+            imap.append(sent.name(), draft.message(id, now, true));
+        } catch (IOException e) {
+            throw new NoCopy(e);
+        }
+        refresh();
     }
 
     /** See {@link Sealed#warmUp}. */

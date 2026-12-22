@@ -2,8 +2,8 @@
 
 Named after the carrier pigeon: an e-mail client for your own IMAP server: fast, encrypted on disk, and careful with what strangers send.
 
-**The first version only reads.** It opens folders read-only and asks for letters in a way that does not even mark
-them as read. Nothing is ever changed on the server. Sending, moving and deleting are not there yet.
+**It reads and sends.** Reading changes nothing on the server: folders are opened read-only, and letters are not even
+marked as read. The only thing ever added there is a copy of what you send. Moving and deleting are not there yet.
 
 - All folders of any number of accounts are kept on this computer, encrypted, and can be read offline.
 - Search over everything while typing: parts of words, with or without umlauts and accents (`koln` finds *Köln*),
@@ -11,6 +11,8 @@ them as read. Nothing is ever changed on the server. Sending, moving and deletin
 - New mail in the inbox appears by itself (IMAP IDLE). With CONDSTORE and QRESYNC only what changed is fetched.
 - HTML mail is shown without a browser: text, links, lists, tables and the pictures that came along. No scripts,
   no forms, nothing is loaded from the internet. *As text* shows it for selecting and copying.
+- Writing, answering (to one or all) and passing on with the attachments, as plain text with files. A letter goes to
+  everybody it is for or to nobody, and it is never sent again by itself. The window stays until the server has said yes.
 - A link asks before it opens, and says where it really leads.
 - TLS 1.3 or 1.2 only, never without. A certificate of your own is accepted once, by its fingerprint.
 
@@ -18,8 +20,11 @@ See [SECURITY-CONCEPT.md](SECURITY-CONCEPT.md) for what protects you, and what d
 
 ## Limits
 
+- Sending needs a server that takes TLS from the first byte (port 465), with the login of the IMAP server.
+- What is being written is not saved as a draft: it is lost if the app crashes. Addresses are not completed,
+  and a letter that was answered is not marked as such.
 - Login with user name and password only, no OAuth: Gmail and Microsoft 365 do not work.
-- Tried on macOS 12 (Intel) and against the IMAP server of its own tests. Windows and Linux are prepared, not tried.
+- Tried on macOS 12 (Intel) and against the mail servers of its own tests. Windows and Linux are prepared, not tried.
   There the process that reads letters cannot be shut in yet; letters are shown as text only, without pictures.
 - Only the first 256 KB of a letter are searched; text usually stands there, before what is attached.
   Attachments are not searched.

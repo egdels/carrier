@@ -45,3 +45,5 @@
 .item:filled:odd:selected { -fx-background-color: -fx-accent; }
 .tree-cell { -fx-border-width: 0; -fx-background-insets: 0; }
 .text-input { -fx-prompt-text-fill: -soft; }
+.writing, .writing .content { -fx-background-color: -paper; -fx-background-insets: 0; -fx-background-radius: 0; }
+.writing { -fx-font-size: 14px; -fx-text-fill: -ink; -fx-border-color: -line transparent -line transparent; }

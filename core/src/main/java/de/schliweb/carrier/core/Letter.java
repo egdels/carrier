@@ -9,12 +9,15 @@ import java.util.Map;
 /**
  * A letter, read and ready to be shown.
  *
+ * @param messageId as {@code <...@...>}, or empty
+ * @param references those of the letters before it in the conversation
  * @param date as the sender says, or empty
  * @param remoteImages pictures that were not fetched
  * @param isCut there was more than is shown
  */
 public record Letter(String subject, List<Address> from, List<Address> to, List<Address> cc, List<Address> replyTo,
-        String date, List<Block> blocks, List<Attachment> attachments, int remoteImages, boolean isCut) {
+        String messageId, List<String> references, String date, List<Block> blocks, List<Attachment> attachments,
+        int remoteImages, boolean isCut) {
 
     /**
      * @param number its place in the letter, for asking for it
@@ -80,8 +83,14 @@ public record Letter(String subject, List<Address> from, List<Address> to, List<
         }
         Letter letter = new Letter(Clean.line(Codes.words(root.header("subject"))),
                 Address.list(root.header("from")), Address.list(root.header("to")), Address.list(root.header("cc")),
-                Address.list(root.header("reply-to")), Clean.line(root.header("date")), blocks, attachments, remote, isCut);
+                Address.list(root.header("reply-to")),
+                Draft.ids(root.header("message-id")).stream().findFirst().orElse(""), references(root), Clean.line(root.header("date")), blocks, attachments, remote, isCut);
         return new Opened(letter, reading.others);
+    }
+
+    private static List<String> references(Part root) {
+        List<String> all = Draft.ids(root.header("references"));
+        return all.isEmpty() ? Draft.ids(root.header("in-reply-to")) : all;
     }
 
     private static String name(Part part) {

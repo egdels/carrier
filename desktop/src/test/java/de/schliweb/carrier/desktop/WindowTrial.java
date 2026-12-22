@@ -9,6 +9,8 @@ import static org.junit.Assert.assertTrue;
 
 import de.schliweb.carrier.core.Account;
 import de.schliweb.carrier.core.Collector.Doing;
+import de.schliweb.carrier.core.Letter;
+import de.schliweb.carrier.core.Office;
 import de.schliweb.carrier.core.Post;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -61,6 +63,9 @@ public class WindowTrial {
     private File savedAs;
     private Post post;
     private Window window;
+    private Office office;
+    private final List<Writing> writings = new ArrayList<>();
+    private List<File> chosen = List.of();
     private Path data;
 
     @BeforeClass
@@ -80,6 +85,7 @@ public class WindowTrial {
     @Before
     public void open() throws Exception {
         post = new Post();
+        office = new Office();
         data = temporary.newFolder("data").toPath();
     }
 
@@ -89,6 +95,7 @@ public class WindowTrial {
             run(window::close);
         }
         post.close();
+        office.close();
         Throwable e = unexpected;
         unexpected = null;
         if (e != null) {
@@ -103,6 +110,7 @@ public class WindowTrial {
         }
         window = get(() -> {
             Window made = new Window(new Stage(), listener -> new Desk(data, secrets, listener));
+            made.showWriting = writings::add;
             made.dialogs = new Dialogs(null) {
                 @Override
                 <T> Optional<T> show(Dialog<T> dialog) {
@@ -112,6 +120,17 @@ public class WindowTrial {
                 @Override
                 File save(String name) {
                     return savedAs == null ? null : new File(savedAs, name);
+                }
+            };
+            made.dialogsFor = stage -> new Dialogs(null) {
+                @Override
+                <T> Optional<T> show(Dialog<T> dialog) {
+                    return fill(dialog);
+                }
+
+                @Override
+                List<File> files() {
+                    return chosen;
                 }
             };
             made.browser = browsed::add;
@@ -128,6 +147,9 @@ public class WindowTrial {
         boolean isYes = fillers.remove(0).test(dialog);
         var pane = dialog.getDialogPane();
         var ok = pane.getButtonTypes().stream().filter(b -> b.getButtonData() == ButtonBar.ButtonData.OK_DONE).findFirst().orElseThrow();
+        if (dialog.getResultConverter() == null) {
+            return Optional.empty(); // it only says something
+        }
         if (!isYes) {
             return Optional.ofNullable(dialog.getResultConverter().call(Dialogs.CANCEL));
         }
@@ -563,5 +585,221 @@ public class WindowTrial {
         assertFalse(java.nio.file.Files.exists(data.resolve("accounts").resolve(id)));
         assertNull(secrets.get("password:" + id));
         assertEquals("the server keeps all", 41, post.box("INBOX").letters.size());
+    }
+
+    // ---- Writing
+
+    private void setUp(Dialog<?> dialog, String address) {
+        assertEquals("localhost", field(dialog, "host").getText());
+        assertEquals("465", field(dialog, "port").getText());
+        field(dialog, "name").setText("Erika Müller");
+        field(dialog, "address").setText(address);
+        field(dialog, "port").setText(String.valueOf(office.port()));
+    }
+
+    /** The dialog checks with the server, which takes a while; here in one go. */
+    private void withSender() throws Exception {
+        letters();
+        withAccount();
+        run(() -> {
+            Account a = window.desk.collectors().get(0).account();
+            try {
+                window.desk.put(a.withSender(new Account.Sender("Erika Müller", "erika@example.org", "localhost", office.port(), a.pin())), null);
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+    }
+
+    private Writing writing() {
+        until("a window for writing", () -> !writings.isEmpty());
+        return writings.get(writings.size() - 1);
+    }
+
+    private void picture(String name, Writing writing) {
+        if (System.getProperty("trial") != null) {
+            picture(name, get(() -> writing.stage.getScene().snapshot(null)));
+        }
+    }
+
+    private void sent(int count) {
+        until("sent", () -> office.taken.size() == count || writing().status.getStyleClass().contains("warning"));
+        assertEquals(get(writing().status::getText), count, office.taken.size());
+    }
+
+    @Test
+    public void sendingIsSetUpAndChecked() throws Exception {
+        letters();
+        withAccount();
+        AtomicReference<Dialog<?>> dialog = new AtomicReference<>();
+        fillers.add(asked -> {
+            setUp(asked, "erika@example");
+            field(asked, "address").setText("keine Adresse");
+            connect(asked);
+            assertTrue(label(asked, "said").getText().contains("vollständige"));
+            field(asked, "address").setText("erika@example.org");
+            connect(asked);
+            dialog.set(asked);
+            return false;
+        });
+        next(asked -> assertTrue(all(asked.getDialogPane().getContent()).stream().anyMatch(n -> n instanceof Label l && l.getText().contains("bürgt niemand"))));
+        run(window.write::fire);
+        until("let in", () -> dialog.get().getResult() != null);
+        picture2("sender", dialog.get());
+        Account known = (Account) dialog.get().getResult();
+        assertEquals(post.fingerprint(), known.sender().pin());
+        assertEquals("nothing is sent for that", 0, office.taken.size());
+        assertEquals(0, writings.size());
+        run(() -> {
+            try {
+                window.desk.put(known, null);
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        start();
+        upToDate();
+        assertEquals("kept", known.sender(), window.desk.collectors().get(0).account().sender());
+    }
+
+    @Test
+    public void anAnswerIsSentAndKept() throws Exception {
+        withSender();
+        select(0);
+        assertFalse(get(window.paper.answer::isDisabled));
+        assertTrue("there is nobody else", get(window.paper.answerAll::isDisabled));
+        run(window.paper.answer::fire);
+        Writing writing = writing();
+        assertEquals("where the letter wants it", "kasse@stadtwerke.example", get(writing.to::getText));
+        assertEquals("Re: Ihre Stromrechnung", get(writing.subject::getText));
+        assertTrue(get(writing.text::getText), get(writing.text::getText).contains("schrieb Stadtwerke <rechnung@stadtwerke.example>:\n> Ihre Rechnung"));
+        Path file = temporary.newFile("Zählerstand.txt").toPath();
+        java.nio.file.Files.writeString(file, "4711");
+        chosen = List.of(file.toFile());
+        run(writing.attach::fire);
+        until("attached", () -> writing.attached.getChildren().size() == 1);
+        java.nio.file.Files.writeString(file, "danach geändert");
+        run(() -> writing.text.insertText(0, "Danke, ist überwiesen.\n\nGrüße\nErika"));
+        picture("writing", writing);
+        run(writing.send::fire);
+        sent(1);
+        Letter.Opened got = Letter.open(office.taken.get(0).raw());
+        assertEquals("Erika Müller <erika@example.org>", got.letter().from().get(0).toString());
+        assertTrue(de.schliweb.carrier.core.Block.text(got.letter().blocks()).startsWith("Danke, ist überwiesen.\n\nGrüße\nErika"));
+        assertEquals("Zählerstand.txt", got.letter().attachments().get(0).name());
+        assertEquals("4711", new String(got.content(0), StandardCharsets.UTF_8));
+        until("kept", () -> post.box("Sent").letters.size() == 2);
+        assertEquals("the letter answered is not touched", "\\Flagged", post.box("INBOX").letters.get(41L).flags);
+    }
+
+    @Test
+    public void whatFailsIsNotLost() throws Exception {
+        withSender();
+        run(window.write::fire);
+        Writing writing = writing();
+        run(writing.send::fire);
+        assertTrue(get(writing.status::getText).contains("an wen"));
+        run(() -> {
+            writing.to.setText("Karl <karl@example.org>, erika");
+            writing.send.fire();
+        });
+        assertTrue(get(writing.status::getText).contains("keine vollständige Adresse: erika"));
+        run(() -> writing.to.setText("karl@example.org, weg@example.org"));
+        nextNo(); // no subject: not like that
+        run(writing.send::fire);
+        assertEquals(0, office.taken.size());
+        run(() -> {
+            writing.subject.setText("Hallo");
+            writing.text.setText("Text");
+        });
+        office.unknown.add("weg@example.org");
+        run(writing.send::fire);
+        until("refused", () -> writing.status.getText().contains("weg@example.org"));
+        picture("writing-refused", writing);
+        assertEquals(0, office.taken.size());
+        assertEquals("Text", get(writing.text::getText));
+        office.unknown.clear();
+        office.hangsUpAtTheEnd = true;
+        next(dialog -> assertTrue(all(dialog.getDialogPane().getContent()).stream().anyMatch(n -> n instanceof Label l && l.getText().contains("zweimal"))));
+        run(writing.send::fire);
+        until("unsure", () -> writing.status.getText().contains("Unklar"));
+        assertEquals("not by itself once more", 1, office.taken.size());
+        office.hangsUpAtTheEnd = false;
+        run(writing.send::fire);
+        sent(2);
+        String id = "(?s).*(Message-ID: <[^>]+>).*";
+        assertEquals("known as the same", new String(office.taken.get(0).raw(), StandardCharsets.UTF_8).replaceAll(id, "$1"),
+                new String(office.taken.get(1).raw(), StandardCharsets.UTF_8).replaceAll(id, "$1"));
+        until("kept", () -> post.box("Sent").letters.size() == 2);
+
+        run(window.write::fire);
+        until("another", () -> writings.size() == 2);
+        run(() -> writing().text.setText("angefangen"));
+        nextNo();
+        run(() -> writing().close());
+        assertEquals("asked once", 0, fillers.size());
+    }
+
+    @Test
+    public void aLetterIsPassedOnWithItsFiles() throws Exception {
+        withSender();
+        select(0);
+        run(window.paper.forward::fire);
+        Writing writing = writing();
+        until("both files", () -> writing.attached.getChildren().size() == 2 && !writing.send.isDisabled());
+        assertEquals("", get(writing.to::getText));
+        assertTrue(get(writing.text::getText).contains("Weitergeleitete Mail"));
+        run(() -> {
+            writing.to.setText("karl@example.org");
+            writing.send.fire();
+        });
+        sent(1);
+        Letter.Opened got = Letter.open(office.taken.get(0).raw());
+        assertEquals("Fwd: Ihre Stromrechnung", got.letter().subject());
+        assertEquals(List.of("image/png", "application/pdf"), got.letter().attachments().stream().map(Letter.Attachment::type).toList());
+        assertEquals("%PDF nicht wirklich", new String(got.content(1), StandardCharsets.UTF_8));
+        until("kept", () -> post.box("Sent").letters.size() == 2);
+    }
+
+    /** Such links are clicked in letters of strangers. */
+    @Test
+    public void aLinkToAnAddressOnlyBringsAddressAndSubject() throws Exception {
+        withSender();
+        post.put("INBOX", "Subject: Link\nContent-Type: text/html\n\n<a href='mailto:a%40example.org?subject=Hallo%20du&amp;bcc=evil@example.net&amp;body=x&amp;attach=/etc/passwd'>schreib</a>",
+                "", Instant.now());
+        until("there", () -> window.list.getItems().size() == 42);
+        idle();
+        select(0);
+        click("schreib");
+        Writing writing = writing();
+        assertEquals("a@example.org", get(writing.to::getText));
+        assertEquals("Hallo du", get(writing.subject::getText));
+        assertEquals("", get(writing.bcc::getText) + get(writing.cc::getText) + get(writing.text::getText));
+        assertEquals(0, (int) get(() -> writing.attached.getChildren().size()));
+        assertEquals(List.of(), browsed);
+    }
+
+    @Test
+    public void whatIsMissingIsSaid() throws Exception {
+        withSender();
+        post.boxes.remove("Sent");
+        run(window.write::fire);
+        Writing writing = writing();
+        File good = temporary.newFile("gut.txt");
+        run(() -> {
+            writing.attachFiles(List.of(temporary.getRoot()));
+            writing.attachFiles(List.of(good));
+        });
+        until("both looked at", () -> !writing.send.isDisabled());
+        assertEquals(1, (int) get(() -> writing.attached.getChildren().size()));
+        assertTrue("not hidden by the one that worked", get(writing.status::getText).contains("wurde nicht angehängt: Das ist ein Ordner"));
+        run(() -> {
+            writing.to.setText("karl@example.org");
+            writing.subject.setText("x");
+        });
+        next(dialog -> assertTrue(all(dialog.getDialogPane().getContent()).stream().anyMatch(n -> n instanceof Label l && l.getText().contains("Die Mail ist gesendet"))));
+        run(writing.send::fire);
+        until("said", () -> fillers.isEmpty());
+        assertEquals(1, office.taken.size());
     }
 }

@@ -3,7 +3,9 @@ package de.schliweb.carrier.desktop;
 import static de.schliweb.carrier.desktop.Texts.text;
 
 import de.schliweb.carrier.core.Account;
+import de.schliweb.carrier.core.Address;
 import de.schliweb.carrier.core.Collector;
+import de.schliweb.carrier.core.Draft;
 import de.schliweb.carrier.core.Links;
 import de.schliweb.carrier.core.Tls;
 import java.io.File;
@@ -98,9 +100,6 @@ class Dialogs {
 
     /** Whether to open a link: where it leads stands there in full. */
     boolean open(String shown, String link) {
-        if (link.toLowerCase(java.util.Locale.ROOT).startsWith("mailto:")) {
-            return ask(text("link.title"), text("link.open"), words(text("link.mail")), fixed(link, 2));
-        }
         VBox box = new VBox(12);
         if (Links.isMisleading(shown, link)) {
             box.getChildren().add(words(text("link.misleading", shown.strip(), Links.host(link)), "warning"));
@@ -182,18 +181,8 @@ class Dialogs {
         password.setPromptText(before == null ? "" : text("account.password.again"));
         port.setPrefColumnCount(5);
         port.setMaxWidth(80);
-        GridPane grid = new GridPane();
-        grid.setHgap(10);
-        grid.setVgap(8);
-        Node[] fields = {name, host, port, user, password};
-        String[] labels = {"account.name", "account.host", "account.port", "account.user", "account.password"};
-        for (int i = 0; i < fields.length; i++) {
-            Label label = new Label(text(labels[i]));
-            label.setMinWidth(Label.USE_PREF_SIZE);
-            label.setLabelFor(fields[i]);
-            grid.addRow(i, label, fields[i]);
-            GridPane.setHgrow(fields[i], Priority.ALWAYS);
-        }
+        GridPane grid = grid(new String[] {"account.name", "account.host", "account.port", "account.user", "account.password"},
+                name, host, port, user, password);
         Label said = words("");
         said.setId("said");
         VBox box = new VBox(12);
@@ -218,28 +207,23 @@ class Dialogs {
                 return; // the server has said yes
             }
             event.consume();
-            int number;
-            try {
-                number = Integer.parseInt(port.getText().strip());
-            } catch (NumberFormatException e) {
-                number = 0;
-            }
+            int number = port(port);
             String where = host.getText().strip();
-            if (where.isEmpty() || user.getText().isBlank() || password.getText().isEmpty() || number < 1 || number > 65535) {
+            if (where.isEmpty() || user.getText().isBlank() || password.getText().isEmpty() || number == 0) {
                 tell(said, text("account.incomplete"), true);
                 return;
             }
             Account wanted = new Account(before == null ? Desk.newId() : before.id(),
                     name.getText().isBlank() ? user.getText().strip() : name.getText().strip(), where, number,
                     user.getText().strip(), before != null && before.host().equalsIgnoreCase(where)
-                            && before.port() == number ? before.pin() : "");
+                            && before.port() == number ? before.pin() : "", before == null ? null : before.sender());
             grid.setDisable(true);
             connect.setDisable(true);
             tell(said, text("account.trying"), false);
-            attempt(wanted, password.getText(), isGone, new Outcome() {
+            attempt(where, wanted.pin(), pin -> Collector.check(wanted.withPin(pin), password.getText()), isGone, new Outcome() {
                 @Override
-                public void good(Account account) {
-                    result[0] = new Filled(account, password.getText());
+                public void good(String pin) {
+                    result[0] = new Filled(wanted.withPin(pin), password.getText());
                     dialog.setResult(result[0]);
                     dialog.close();
                 }
@@ -257,16 +241,22 @@ class Dialogs {
     }
 
     private interface Outcome {
-        void good(Account account);
+        void good(String pin);
 
         void bad(String words);
     }
 
-    private void attempt(Account account, String password, AtomicBoolean isGone, Outcome outcome) {
+    /** Fails with what is in the way. */
+    interface Check {
+        void check(String pin) throws Exception;
+    }
+
+    /** Asks about the certificate if need be, and then once more with the one that was accepted. */
+    private void attempt(String host, String pin, Check check, AtomicBoolean isGone, Outcome outcome) {
         Thread thread = new Thread(() -> {
             Exception problem = null;
             try {
-                Collector.check(account, password);
+                check.check(pin);
             } catch (Exception e) {
                 problem = e;
             }
@@ -276,12 +266,12 @@ class Dialogs {
                     return;
                 }
                 if (e == null) {
-                    outcome.good(account);
+                    outcome.good(pin);
                 } else if (e instanceof Tls.Unknown unknown && !unknown.names().isEmpty()) {
-                    outcome.bad(otherName(account.host(), unknown));
+                    outcome.bad(otherName(host, unknown));
                 } else if (e instanceof Tls.Unknown unknown) {
-                    if (certificate(account.host(), unknown)) {
-                        attempt(account.withPin(unknown.fingerprint()), password, isGone, outcome);
+                    if (certificate(host, unknown)) {
+                        attempt(host, unknown.fingerprint(), check, isGone, outcome);
                     } else {
                         outcome.bad(text("certificate.refused"));
                     }
@@ -292,6 +282,108 @@ class Dialogs {
         }, "check");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    interface SenderCheck {
+        void check(Account account) throws Exception;
+    }
+
+    /** Asks how letters are sent, and only gives it once the server has let in. */
+    Optional<Account> sender(Account account, SenderCheck check) {
+        Dialog<Account> dialog = dialog(text("sender.title"));
+        ButtonType ok = new ButtonType(text("sender.check"), ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(ok, CANCEL);
+        Account.Sender before = account.sender();
+        TextField name = field("name", before == null ? "" : before.name(), text("sender.name.hint"));
+        TextField address = field("address", before != null ? before.address() : account.user().contains("@") ? account.user() : "",
+                text("sender.address.hint"));
+        TextField host = field("host", before != null ? before.host() : account.host().replaceFirst("^imap\\.", "smtp."), "");
+        TextField port = field("port", before != null ? String.valueOf(before.port()) : "465", "");
+        GridPane grid = grid(new String[] {"sender.name", "sender.address", "sender.host", "account.port"}, name, address, host, port);
+        port.setMaxWidth(80);
+        Label said = words("");
+        said.setId("said");
+        VBox box = new VBox(12, words(text("sender.words", account.name())), grid, words(text("sender.login"), "quiet"), said);
+        box.setPrefWidth(520);
+        dialog.getDialogPane().setContent(box);
+        Button connect = (Button) dialog.getDialogPane().lookupButton(ok);
+        AtomicBoolean isGone = new AtomicBoolean();
+        Account[] result = {null};
+        dialog.setResultConverter(button -> button == ok ? result[0] : null);
+        dialog.setOnHidden(e -> isGone.set(true));
+        connect.addEventFilter(ActionEvent.ACTION, event -> {
+            if (result[0] != null) {
+                return;
+            }
+            event.consume();
+            int number = port(port);
+            String where = host.getText().strip();
+            String who = address.getText().strip();
+            if (where.isEmpty() || number == 0 || !Draft.isGood(new Address("", who))) {
+                tell(said, text("sender.incomplete"), true);
+                return;
+            }
+            Account.Sender wanted = new Account.Sender(name.getText().strip(), who, where, number, "");
+            String pin = before != null && before.host().equalsIgnoreCase(where) && before.port() == number ? before.pin() : "";
+            grid.setDisable(true);
+            connect.setDisable(true);
+            tell(said, text("account.trying"), false);
+            attempt(where, pin, now -> check.check(account.withSender(wanted.withPin(now))), isGone, new Outcome() {
+                @Override
+                public void good(String accepted) {
+                    result[0] = account.withSender(wanted.withPin(accepted));
+                    dialog.setResult(result[0]);
+                    dialog.close();
+                }
+
+                @Override
+                public void bad(String words) {
+                    grid.setDisable(false);
+                    connect.setDisable(false);
+                    tell(said, words, true);
+                }
+            });
+        });
+        Platform.runLater(name::requestFocus);
+        return show(dialog);
+    }
+
+    boolean discard() {
+        return ask(text("write.discard.title"), text("write.discard.yes"), words(text("write.discard")));
+    }
+
+    boolean withoutSubject() {
+        return ask(text("write.send"), text("write.nosubject.yes"), words(text("write.nosubject")));
+    }
+
+    java.util.List<File> files() {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle(text("write.attach"));
+        return chooser.showOpenMultipleDialog(owner);
+    }
+
+    /** 0 if it is none. */
+    private static int port(TextField field) {
+        try {
+            int number = Integer.parseInt(field.getText().strip());
+            return number < 1 || number > 65535 ? 0 : number;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static GridPane grid(String[] labels, Node... fields) {
+        GridPane grid = new GridPane();
+        grid.setHgap(10);
+        grid.setVgap(8);
+        for (int i = 0; i < fields.length; i++) {
+            Label label = new Label(text(labels[i]));
+            label.setMinWidth(Label.USE_PREF_SIZE);
+            label.setLabelFor(fields[i]);
+            grid.addRow(i, label, fields[i]);
+            GridPane.setHgrow(fields[i], Priority.ALWAYS);
+        }
+        return grid;
     }
 
     private static void tell(Label label, String words, boolean isBad) {

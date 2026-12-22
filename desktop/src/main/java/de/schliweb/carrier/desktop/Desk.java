@@ -2,6 +2,7 @@ package de.schliweb.carrier.desktop;
 
 import de.schliweb.carrier.core.Account;
 import de.schliweb.carrier.core.Collector;
+import de.schliweb.carrier.core.Smtp;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
@@ -101,7 +102,11 @@ final class Desk implements AutoCloseable {
             }
             accounts.add(new Account(id, all.getProperty(i + ".name", ""), all.getProperty(i + ".host", ""),
                     Integer.parseInt(all.getProperty(i + ".port", "993")), all.getProperty(i + ".user", ""),
-                    all.getProperty(i + ".pin", "")));
+                    all.getProperty(i + ".pin", ""), !all.containsKey(i + ".sender.address") ? null
+                            : new Account.Sender(all.getProperty(i + ".sender.name", ""), all.getProperty(i + ".sender.address"),
+                                    all.getProperty(i + ".sender.host", ""),
+                                    Integer.parseInt(all.getProperty(i + ".sender.port", "465")),
+                                    all.getProperty(i + ".sender.pin", ""))));
         }
         return accounts;
     }
@@ -116,6 +121,13 @@ final class Desk implements AutoCloseable {
             all.setProperty(i + ".port", String.valueOf(one.port()));
             all.setProperty(i + ".user", one.user());
             all.setProperty(i + ".pin", one.pin());
+            if (one.sender() != null) {
+                all.setProperty(i + ".sender.name", one.sender().name());
+                all.setProperty(i + ".sender.address", one.sender().address());
+                all.setProperty(i + ".sender.host", one.sender().host());
+                all.setProperty(i + ".sender.port", String.valueOf(one.sender().port()));
+                all.setProperty(i + ".sender.pin", one.sender().pin());
+            }
         }
         Files.write(file(), all);
     }
@@ -181,6 +193,10 @@ final class Desk implements AutoCloseable {
             secrets.put("password:" + account.id(), password);
         }
         save(all);
+        if (before != null && password == null && before.account().withSender(account.sender()).equals(account)) {
+            before.setSender(account.sender()); // what is being read stays open
+            return;
+        }
         if (before != null) {
             before.close();
             if (!before.account().isSamePlace(account)) {
@@ -188,6 +204,15 @@ final class Desk implements AutoCloseable {
             }
         }
         open(account);
+    }
+
+    /** Whether letters can be sent with this; nothing is sent. */
+    void checkSender(Account account) throws IOException {
+        String password = secrets.get("password:" + account.id());
+        if (password == null) {
+            throw new IOException(Texts.text("state.nopassword"));
+        }
+        Smtp.check(account, password);
     }
 
     /** With its password and the letters kept here; the server keeps all of them. */

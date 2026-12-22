@@ -18,9 +18,9 @@ import java.util.Set;
 import javax.net.ssl.SSLSocket;
 
 /**
- * Talks to an IMAP server (RFC 9051 and 3501), and only reads there: folders are opened with EXAMINE and
- * letters fetched with BODY.PEEK, so that not even the mark for "read" changes. There is no command in here
- * that would change anything.
+ * Talks to an IMAP server (RFC 9051 and 3501), and nearly only reads there: folders are opened with EXAMINE
+ * and letters fetched with BODY.PEEK, so that not even the mark for "read" changes. The only command in here
+ * that changes something is {@link #append}, for a copy of what one has sent.
  *
  * <p>For one thread; only {@link #wake} and {@link #close} may come from others.
  */
@@ -281,6 +281,23 @@ final class Imap implements Closeable {
     /** Ends {@link #idle} within about a second. */
     void wake() {
         isWoken = true;
+    }
+
+    /**
+     * Puts a letter into a folder, as read. It is the only thing that changes something on the server, and it
+     * only adds.
+     */
+    void append(String folder, byte[] letter) throws IOException {
+        String tag = begin("APPEND " + quoted(folder) + " (\\Seen) {" + letter.length + "}");
+        for (Reply reply = read(); !reply.kind.equals("+"); reply = read()) {
+            if (reply.tag.equals(tag)) {
+                finish(reply); // it does not want it
+                throw new IOException("the server's answer cannot be understood");
+            }
+        }
+        out.write(letter);
+        send("");
+        finish(tag, null);
     }
 
     // ---- Sending

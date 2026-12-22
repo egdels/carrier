@@ -325,7 +325,8 @@ class Workshop implements AutoCloseable, Digest.Maker {
         Block one = new Block(Block.Kind.TEXT, 0, 0, "", List.of(new Block.Run(text, false, false, false, false, "")), -1, List.of());
         List<Letter.Attachment> attachments = all.attachments().stream()
                 .map(a -> new Letter.Attachment(a.number(), a.name(), a.type(), a.size(), false)).toList();
-        return new Letter(all.subject(), all.from(), all.to(), all.cc(), all.replyTo(), all.date(), List.of(one),
+        return new Letter(all.subject(), all.from(), all.to(), all.cc(), all.replyTo(), all.messageId(),
+                all.references(), all.date(), List.of(one),
                 attachments, all.remoteImages(), all.isCut());
     }
 

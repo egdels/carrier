@@ -43,6 +43,8 @@ final class Paper extends BorderPane {
     private static final int LONGEST_TEXT = 1_000_000;
     private static final double WIDEST = 820;
 
+    enum Answer { SENDER, ALL, FORWARD }
+
     final Label subject = new Label();
     final Label from = new Label();
     final Label date = new Label();
@@ -53,6 +55,9 @@ final class Paper extends BorderPane {
     final ScrollPane scroll = new ScrollPane(body);
     final TextArea plain = new TextArea();
     final ToggleButton asText = new ToggleButton(text("paper.astext"));
+    final Button answer = new Button(text("paper.answer"));
+    final Button answerAll = new Button(text("paper.answerall"));
+    final Button forward = new Button(text("paper.forward"));
     private final Label nothing = new Label(text("paper.nothing"));
     private final Label waiting = new Label(text("paper.loading"));
     private final VBox head;
@@ -61,9 +66,10 @@ final class Paper extends BorderPane {
     private final Map<Integer, List<ImageView>> pictures = new HashMap<>();
     private List<String> terms = List.of();
     private Node firstHit;
+    private Letter letter;
     private int nodes;
 
-    Paper(BiConsumer<String, String> openLink, Consumer<Letter.Attachment> save) {
+    Paper(BiConsumer<String, String> openLink, Consumer<Letter.Attachment> save, BiConsumer<Letter, Answer> write) {
         this.openLink = openLink;
         this.save = save;
         getStyleClass().add("paper");
@@ -85,10 +91,20 @@ final class Paper extends BorderPane {
         Region space = new Region();
         HBox.setHgrow(space, Priority.ALWAYS);
         HBox first = new HBox(10, subject, space, asText);
+        List<Button> buttons = List.of(answer, answerAll, forward);
+        for (int i = 0; i < buttons.size(); i++) {
+            Answer kind = Answer.values()[i];
+            buttons.get(i).setOnAction(e -> {
+                if (letter != null) {
+                    write.accept(letter, kind);
+                }
+            });
+        }
+        HBox answers = new HBox(8, answer, answerAll, forward);
         HBox.setHgrow(from, Priority.ALWAYS);
         from.setMaxWidth(Double.MAX_VALUE);
         HBox second = new HBox(10, from, date);
-        head = new VBox(6, first, second, people, notes, attachments);
+        head = new VBox(6, first, second, people, answers, notes, attachments);
         head.setPadding(new Insets(14, 18, 10, 18));
         head.getStyleClass().add("head");
         body.setPadding(new Insets(14, 18, 24, 18));
@@ -114,6 +130,7 @@ final class Paper extends BorderPane {
     }
 
     private void empty() {
+        canAnswer(null);
         body.getChildren().clear();
         plain.clear();
         notes.getChildren().clear();
@@ -141,6 +158,13 @@ final class Paper extends BorderPane {
         later.play();
     }
 
+    private void canAnswer(Letter its) {
+        letter = its;
+        answer.setDisable(its == null);
+        answerAll.setDisable(its == null || its.to().size() + its.cc().size() < 2);
+        forward.setDisable(its == null);
+    }
+
     void note(String words, boolean isBad) {
         Label note = Dialogs.words(words, "note");
         note.setMaxWidth(Double.MAX_VALUE);
@@ -165,6 +189,7 @@ final class Paper extends BorderPane {
 
     void letter(Letter letter, List<String> hits, boolean isShutIn) {
         terms = hits;
+        canAnswer(letter);
         subject.setText(letter.subject().isBlank() ? text("letter.nosubject") : letter.subject());
         from.setText(names(letter.from()));
         String to = letter.to().isEmpty() ? "" : text("paper.to", names(letter.to()));

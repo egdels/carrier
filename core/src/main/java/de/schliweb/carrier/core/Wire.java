@@ -92,6 +92,8 @@ public final class Wire {
                 text(out, address.address());
             });
         }
+        text(out, letter.messageId());
+        all(out, letter.references(), one -> text(out, one));
         text(out, letter.date());
         all(out, letter.blocks(), block -> {
             out.writeByte(block.kind().ordinal());
@@ -136,6 +138,8 @@ public final class Wire {
         for (int i = 0; i < 4; i++) {
             people.add(all(in, () -> new Address(Clean.line(text(in)), Clean.line(text(in)))));
         }
+        String id = Draft.ids(text(in)).stream().findFirst().orElse("");
+        List<String> references = Draft.ids(String.join(" ", all(in, () -> text(in))));
         String date = Clean.line(text(in));
         List<Block> blocks = all(in, () -> {
             int kind = in.readByte();
@@ -148,7 +152,7 @@ public final class Wire {
         });
         List<Letter.Attachment> attachments = all(in, () -> new Letter.Attachment(in.readInt(),
                 Clean.fileName(text(in)), Clean.line(text(in)), Math.max(0, in.readInt()), in.readBoolean()));
-        return new Letter(subject, people.get(0), people.get(1), people.get(2), people.get(3), date, blocks,
+        return new Letter(subject, people.get(0), people.get(1), people.get(2), people.get(3), id, references, date, blocks,
                 attachments, in.readInt(), in.readBoolean());
     }
 }
