@@ -4,6 +4,7 @@ import java.awt.GradientPaint;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.Shape;
+import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
@@ -20,7 +21,7 @@ import javax.imageio.ImageIO;
 /**
  * Draws the icons: java packaging/Icon.java (in desktop/)
  *
- * <p>An open envelope with a letter in it, in the tile of SambaLite and KeepAKey: a tenth of the canvas is
+ * <p>A carrier pigeon with a letter in its beak, in the tile of SambaLite and KeepAKey: a tenth of the canvas is
  * free on every side, the corners are 18 % of it, and nothing is drawn outside. macOS 26 takes that for an
  * app's tile and leaves it alone.
  */
@@ -42,33 +43,66 @@ public class Icon {
         Shape tile = new RoundRectangle2D.Double(102.4, 102.4, 819.2, 819.2, 368.64, 368.64);
         g.setPaint(new GradientPaint(0, 102.4f, new Color(0x4F93D1), 0, 921.6f, new Color(0x235B92)));
         g.fill(tile);
-        Path2D back = new Path2D.Double(); // the flap stands open
-        back.moveTo(252, 500);
-        back.lineTo(512, 290);
-        back.lineTo(772, 500);
-        back.lineTo(772, 720);
-        back.lineTo(252, 720);
-        back.closePath();
-        g.setColor(new Color(0xBCD6EE));
-        g.setStroke(new BasicStroke(24, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.fill(back);
-        g.draw(back);
+        g.translate(18, 78); // the bird in the middle of the tile
+        g.scale(0.93, 0.93);
+        Path2D far = new Path2D.Double(); // the wing behind
+        far.moveTo(560, 440);
+        far.curveTo(560, 330, 610, 240, 700, 190);
+        far.curveTo(716, 290, 700, 380, 640, 450);
+        far.closePath();
+        g.setColor(new Color(0xA9C9E6));
+        g.fill(far);
+        Path2D body = new Path2D.Double();
+        body.moveTo(742, 398); // the forehead, over the beak
+        body.curveTo(728, 340, 640, 322, 594, 376);
+        body.curveTo(540, 440, 440, 500, 330, 548);
+        body.lineTo(196, 566); // the tail
+        body.lineTo(236, 612);
+        body.lineTo(204, 658);
+        body.lineTo(262, 672);
+        body.lineTo(268, 722);
+        body.lineTo(392, 664);
+        body.curveTo(560, 730, 730, 640, 742, 470);
+        body.closePath();
         g.setColor(Color.WHITE);
-        g.fill(new RoundRectangle2D.Double(312, 268, 400, 420, 36, 36));
-        g.setColor(new Color(0x8FB6DB));
-        g.fill(new RoundRectangle2D.Double(364, 334, 210, 30, 30, 30));
-        g.fill(new RoundRectangle2D.Double(364, 402, 296, 30, 30, 30));
-        g.fill(new RoundRectangle2D.Double(364, 470, 296, 30, 30, 30));
-        Path2D front = new Path2D.Double();
-        front.moveTo(252, 512);
-        front.lineTo(512, 640);
-        front.lineTo(772, 512);
-        front.lineTo(772, 742);
-        front.lineTo(252, 742);
-        front.closePath();
-        g.setColor(new Color(0xE4EFF9));
-        g.fill(front);
-        g.draw(front);
+        g.fill(body);
+        Path2D wing = new Path2D.Double(); // three feathers at its end
+        wing.moveTo(622, 500);
+        wing.curveTo(590, 370, 480, 250, 300, 214);
+        wing.curveTo(290, 262, 304, 300, 330, 330);
+        wing.curveTo(306, 336, 300, 340, 292, 344);
+        wing.curveTo(300, 392, 330, 424, 366, 442);
+        wing.curveTo(350, 450, 344, 454, 336, 460);
+        wing.curveTo(390, 560, 560, 610, 622, 500);
+        wing.closePath();
+        g.setColor(new Color(0xDCEAF6));
+        g.fill(wing);
+        g.setColor(new Color(0x3B76AE));
+        g.setStroke(new BasicStroke(12, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(wing);
+        g.setColor(new Color(0x1F4F80));
+        g.fill(new Ellipse2D.Double(664, 378, 32, 32));
+        java.awt.geom.AffineTransform straight = g.getTransform(); // the letter hangs from the beak
+        g.rotate(Math.toRadians(8), 800, 450);
+        Shape letter = new RoundRectangle2D.Double(712, 440, 184, 128, 20, 20);
+        g.setColor(new Color(0xFFF3DC));
+        g.fill(letter);
+        g.setColor(new Color(0xC97F1E));
+        g.setStroke(new BasicStroke(14, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(letter);
+        Path2D flap = new Path2D.Double();
+        flap.moveTo(720, 450);
+        flap.lineTo(804, 512);
+        flap.lineTo(888, 450);
+        g.draw(flap);
+        g.setTransform(straight);
+        Path2D beak = new Path2D.Double();
+        beak.moveTo(730, 384);
+        beak.lineTo(828, 440);
+        beak.lineTo(738, 458);
+        beak.closePath();
+        g.setColor(new Color(0xF2A33A));
+        g.fill(beak);
         g.dispose();
         return image;
     }
