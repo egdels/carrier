@@ -184,6 +184,7 @@ def register = { String name, String type, String folder ->
                         '--linux-app-category', 'mail',
                         '--linux-menu-group', 'Network;Email']
         }
+        inputs.property('options', options.collect { it.toString() }) // else a changed one is not noticed
         // macOS: the .dmg is made of the app of appImage, which has the launcher with its own UUID
         def fromImage = isMac && type == 'dmg'
         def bundle = layout.buildDirectory.dir('app').map { it.dir('Carrier.app') }
