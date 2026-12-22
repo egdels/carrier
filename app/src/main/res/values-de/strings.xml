@@ -193,4 +193,16 @@
     <string name="sender_trying">Die Anmeldung wird geprüft …</string>
     <string name="sender_failed">Das hat nicht geklappt: %1$s</string>
     <string name="sender_refused">Der Server lehnt den Benutzernamen oder das Kennwort ab.</string>
+    <string name="notice_menu">Neue Mails melden …</string>
+    <string name="notice_title">Neue Mails</string>
+    <string name="notice_watch">Im Hintergrund nach neuen Mails sehen und sie melden</string>
+    <string name="notice_more">Mit Absender und Betreff</string>
+    <string name="notice_keep">Übernehmen</string>
+    <string name="notice_words">Android lässt Carrier etwa jede Viertelstunde nachsehen, im Stromsparmodus seltener. Sofort kommt eine Mail nur an, solange Carrier offen ist. Ohne diese Einstellung läuft nichts im Hintergrund.</string>
+    <string name="notice_denied">Android zeigt keine Mitteilungen von Carrier, darum wird im Hintergrund auch nicht nachgesehen. Das lässt sich in den Einstellungen des Systems für die App ändern.</string>
+    <string name="notice_channel">Neue Mails</string>
+    <plurals name="notice_new">
+        <item quantity="one">Eine neue Mail</item>
+        <item quantity="other">%1$d neue Mails</item>
+    </plurals>
 </resources>

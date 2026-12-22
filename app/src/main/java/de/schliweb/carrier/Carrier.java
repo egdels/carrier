@@ -48,8 +48,65 @@ final class Carrier {
     private static Workshop arriving;
     private static Workshop reading;
     private static boolean isWatching;
+    /** The screens there are, shown or not: while there is one, nothing is closed under it. */
+    private static int screens;
 
     private Carrier() {}
+
+    static synchronized void screenCame() {
+        screens++;
+    }
+
+    static synchronized void screenLeft() {
+        screens--;
+    }
+
+    static synchronized boolean isOpen() {
+        return desk != null;
+    }
+
+    /** After a look in the background; see {@link Watch}. */
+    static synchronized void closeIfUnseen() {
+        if (screens == 0 && WRITING.isEmpty()) {
+            try {
+                close();
+            } catch (IOException e) {
+                android.util.Log.w("Carrier", "could not close", e);
+            }
+        }
+    }
+
+    // ---- What the user has set; nothing secret
+
+    private static final String WATCH = "watch";
+    private static final String MORE = "notice.more";
+
+    private static String setting(Context context, String name) {
+        try {
+            return Stored.read(folder(context.getApplicationContext()).resolve("settings.properties")).getProperty(name, "");
+        } catch (IOException | RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** Looks for new letters in the background and tells of them. */
+    static boolean isWatching(Context context) {
+        return setting(context, WATCH).equals("true");
+    }
+
+    /** Tells who wrote and about what, not only how many. */
+    static boolean isTellingMore(Context context) {
+        return setting(context, MORE).equals("true");
+    }
+
+    static synchronized void set(Context context, boolean watch, boolean more) throws IOException {
+        Path all = folder(context.getApplicationContext());
+        java.nio.file.Files.createDirectories(all);
+        java.util.Properties kept = new java.util.Properties();
+        kept.setProperty(WATCH, String.valueOf(watch));
+        kept.setProperty(MORE, String.valueOf(more));
+        Stored.write(all.resolve("settings.properties"), kept);
+    }
 
     static void add(Listener listener) {
         LISTENERS.add(listener);
@@ -93,7 +150,14 @@ final class Carrier {
 
                 @Override
                 public void arrived(String account, List<Entry> fresh) {
-                    // no notices yet
+                    // Only while nobody looks: who has the list in front sees them come.
+                    Collector its;
+                    synchronized (Carrier.class) {
+                        its = desk == null ? null : desk.collector(account);
+                    }
+                    if (its != null && LISTENERS.isEmpty() && isWatching(app)) {
+                        Notify.arrived(app, account, its.account().name(), fresh, isTellingMore(app));
+                    }
                 }
             });
             watchTheNetwork(app);

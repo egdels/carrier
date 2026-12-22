@@ -115,6 +115,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     @Override
     protected void onCreate(Bundle before) {
         super.onCreate(before);
+        Carrier.screenCame();
         root = new FrameLayout(this);
         root.setFitsSystemWindows(true);
         setContentView(root);
@@ -136,6 +137,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     protected void onStart() {
         super.onStart();
         Carrier.add(this);
+        Notify.clear(this); // they are looked at now
         Carrier.WORK.execute(Carrier::refresh); // a connection may have died while nobody looked
         if (showing == Showing.LIST) {
             reload();
@@ -158,6 +160,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         if (writing != null && !writing.isBusy()) {
             Carrier.WRITING.remove(writing.key);
         }
+        Carrier.screenLeft();
         super.onDestroy();
     }
 
@@ -704,7 +707,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     }
 
     private void accountMenu(Account its) {
-        String[] names = {getString(R.string.account_change_menu), getString(R.string.sender_title), getString(R.string.account_remove_menu)};
+        String[] names = {getString(R.string.account_change_menu), getString(R.string.sender_title), getString(R.string.account_remove_menu),
+                getString(R.string.notice_menu)};
         new Asking(this).setTitle(its.name()).setItems(names, (dialog, which) -> {
             if (which == 0) {
                 showForm(its, null);
@@ -712,6 +716,10 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             }
             if (which == 1) {
                 showSender(its, null);
+                return;
+            }
+            if (which == 3) {
+                askNotices();
                 return;
             }
             new Asking(this).setTitle(R.string.account_remove)
@@ -1137,6 +1145,54 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 })
                 .setNeutralButton(R.string.link_copy, (dialog, which) -> Ui.copy(this, link))
                 .setNegativeButton(R.string.cancel, null).show();
+    }
+
+    // ---- Being told of new letters
+
+    private static final int NOTICES = 3;
+
+    /** For all accounts. What the system allows is said as it is: now and then, not at once. */
+    private void askNotices() {
+        boolean[] wanted = {Carrier.isWatching(this), Carrier.isTellingMore(this)};
+        LinearLayout words = Ui.column(this);
+        Ui.pad(words, 20);
+        android.widget.CheckBox watch = new android.widget.CheckBox(this);
+        watch.setText(R.string.notice_watch);
+        watch.setChecked(wanted[0]);
+        watch.setTag("watch");
+        android.widget.CheckBox more = new android.widget.CheckBox(this);
+        more.setText(R.string.notice_more);
+        more.setChecked(wanted[1]);
+        more.setEnabled(wanted[0]);
+        watch.setOnCheckedChangeListener((box, is) -> more.setEnabled(is));
+        words.addView(watch, Ui.wide());
+        words.addView(more, Ui.wide());
+        words.addView(Ui.text(this, getString(R.string.notice_words), true), Ui.wide(this, 12));
+        new Asking(this).setTitle(R.string.notice_title).setView(words).setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.notice_keep, (dialog, which) -> setNotices(watch.isChecked(), more.isChecked())).show();
+    }
+
+    private void setNotices(boolean watch, boolean more) {
+        try {
+            Carrier.set(this, watch, more);
+        } catch (IOException | RuntimeException e) {
+            Toast.makeText(this, Ui.why(e), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Watch.plan(this, watch);
+        if (watch && !Notify.isAllowed(this)) {
+            requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, NOTICES);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] asked, int[] given) {
+        super.onRequestPermissionsResult(request, asked, given);
+        if (request == NOTICES && !Notify.isAllowed(this)) {
+            // Looking without telling would only cost energy.
+            setNotices(false, Carrier.isTellingMore(this));
+            say(getString(R.string.notice_title), getString(R.string.notice_denied));
+        }
     }
 
     // ---- Writing

@@ -4,6 +4,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- To look for letters at once when the network has changed. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Only asked for when the user wants to be told of new letters. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- So that looking for new letters goes on after the device was started anew, if the user wants it. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- A large heap: a whole letter lies in the memory while it is fetched and read, here and in
          the process that reads it, and one with much attached needs several times its size.
@@ -36,5 +40,10 @@
             android:exported="false"
             android:isolatedProcess="true"
             android:process=":reader" />
+        <!-- Looks for new letters now and then, when the system says so; only the system can start it. -->
+        <service
+            android:name=".Watch"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>

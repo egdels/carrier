@@ -194,4 +194,16 @@
     <string name="sender_trying">Checking the login …</string>
     <string name="sender_failed">That did not work: %1$s</string>
     <string name="sender_refused">The server refuses the user name or the password.</string>
+    <string name="notice_menu">Being told of new letters …</string>
+    <string name="notice_title">New letters</string>
+    <string name="notice_watch">Look for new letters in the background and tell me</string>
+    <string name="notice_more">With who wrote and about what</string>
+    <string name="notice_keep">Keep</string>
+    <string name="notice_words">Android lets Carrier look about every quarter of an hour, less often while it saves energy. A letter arrives at once only while Carrier is open. Without this, nothing runs in the background.</string>
+    <string name="notice_denied">Android shows no notices from Carrier, so nothing is looked for in the background. This can be changed in the system’s settings for the app.</string>
+    <string name="notice_channel">New letters</string>
+    <plurals name="notice_new">
+        <item quantity="one">One new letter</item>
+        <item quantity="other">%1$d new letters</item>
+    </plurals>
 </resources>

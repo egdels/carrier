@@ -91,7 +91,7 @@ public final class CoreOnAndroid extends Instrumentation {
     private Request chosen() {
         Class<?>[] all = {
             LetterTest.class, ReviewTest.class, ShelfTest.class, DraftsTest.class, CollectorTest.class, SendTest.class,
-            WorkshopTest.class, DeskTest.class, ScreenTest.class
+            WorkshopTest.class, DeskTest.class, ScreenTest.class, WatchTest.class
         };
         if (only == null) {
             return Request.classes(all);
