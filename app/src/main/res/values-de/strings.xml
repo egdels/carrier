@@ -192,7 +192,7 @@
     <string name="sender_port">Port (TLS)</string>
     <string name="sender_trying">Die Anmeldung wird geprüft …</string>
     <string name="sender_failed">Das hat nicht geklappt: %1$s</string>
-    <string name="sender_refused">Der Server lehnt den Benutzernamen oder das Kennwort ab.</string>
+    <string name="sender_refused">Der Server lehnt Benutzername oder Kennwort ab.</string>
     <string name="notice_menu">Mitteilungen und Bildschirm …</string>
     <string name="notice_title">Neue Mails</string>
     <string name="notice_watch">Im Hintergrund nach neuen Mails sehen und sie melden</string>

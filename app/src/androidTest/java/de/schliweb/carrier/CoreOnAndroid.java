@@ -12,6 +12,7 @@ import de.schliweb.carrier.core.ReviewTest;
 import de.schliweb.carrier.core.SendTest;
 import de.schliweb.carrier.core.SenderTest;
 import de.schliweb.carrier.core.ShelfTest;
+import de.schliweb.carrier.core.SuitesTest;
 import org.junit.runner.Description;
 import org.junit.runner.JUnitCore;
 import org.junit.runner.Request;
@@ -91,7 +92,7 @@ public final class CoreOnAndroid extends Instrumentation {
 
     private Request chosen() {
         Class<?>[] all = {
-            LetterTest.class, ReviewTest.class, ShelfTest.class, SenderTest.class, DraftsTest.class, CollectorTest.class, SendTest.class,
+            LetterTest.class, ReviewTest.class, ShelfTest.class, SenderTest.class, SuitesTest.class, DraftsTest.class, CollectorTest.class, SendTest.class,
             WorkshopTest.class, DeskTest.class, ScreenTest.class, WatchTest.class
         };
         if (only == null) {

@@ -57,6 +57,11 @@ final class Carrier {
     record Told(String words, String account, Collector.Moved moved, long until) {}
 
     static volatile Told told;
+
+    /** What was typed into a form or the search when Android took the screen away to build it anew. */
+    record Typed(String screen, String account, java.util.Map<String, String> typed) {}
+
+    static volatile Typed typed;
     static final long TOLD_FOR = 60_000;
 
     static void tell(String words, String account, Collector.Moved moved) {
@@ -352,6 +357,7 @@ final class Carrier {
 
     /** For the tests, and before everything is thrown away. */
     static synchronized void close() throws IOException {
+        typed = null;
         settings = null; // the tests keep theirs elsewhere
         written = null;
         told = null;

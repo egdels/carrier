@@ -22,7 +22,6 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import de.schliweb.carrier.core.Account;
@@ -193,8 +192,53 @@ public final class MainActivity extends Activity implements Carrier.Listener {
 
     @Override
     protected void onDestroy() {
+        if (isChangingConfigurations() && (showing == Showing.FORM || showing == Showing.SENDER || showing == Showing.LIST)) {
+            // Built anew at once, for a dark screen or larger type: what was typed is typed there again. It stays
+            // in this process and is not handed to the system, since a password may be among it.
+            java.util.Map<String, String> typed = new java.util.HashMap<>();
+            gather(root, typed);
+            Carrier.typed = new Carrier.Typed(showing.name(), formOf, typed);
+        }
         Carrier.screenLeft(); // a letter being written stays with the process, see Writing
         super.onDestroy();
+    }
+
+    private static void gather(View view, java.util.Map<String, String> typed) {
+        if (view instanceof EditText field && field.getTag() instanceof String tag) {
+            typed.put(tag, field.getText().toString());
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                gather(group.getChildAt(i), typed);
+            }
+        }
+    }
+
+    /** Which account the form shown is about, null for a new one. */
+    private String formOf;
+
+    /** After the screen was built anew: the form that was open, with what was typed into it, or the search. */
+    private void typeAgain() {
+        Carrier.Typed kept = Carrier.typed;
+        Carrier.typed = null;
+        if (kept == null || desk == null) {
+            return;
+        }
+        Collector about = kept.account() == null ? null : desk.collector(kept.account());
+        if (kept.screen().equals(Showing.FORM.name()) && (about != null || kept.account() == null)) {
+            if (showing != Showing.FORM || about != null) {
+                showForm(about == null ? null : about.account(), null);
+            }
+        } else if (kept.screen().equals(Showing.SENDER.name()) && about != null) {
+            showSender(about.account(), null);
+        } else if (!kept.screen().equals(Showing.LIST.name()) || showing != Showing.LIST) {
+            return;
+        }
+        kept.typed().forEach((tag, words) -> {
+            if (root.findViewWithTag(tag) instanceof EditText field && !words.equals(field.getText().toString())) {
+                field.setText(words);
+            }
+        });
     }
 
     /** Turned: only the list is laid out differently then; everything else fits as it is. */
@@ -297,6 +341,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                     Writing begun = Carrier.written;
                     if (desk.collectors().isEmpty()) {
                         showForm(null, null);
+                        typeAgain();
                     } else if (begun != null) {
                         // Begun on a screen that Android has taken away since: it goes on here, as it stood.
                         writing = begun;
@@ -305,6 +350,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                     } else {
                         showList();
                         reopen();
+                        typeAgain();
                     }
                 });
             } catch (Secrets.Lost e) {
@@ -377,13 +423,14 @@ public final class MainActivity extends Activity implements Carrier.Listener {
      * @param words said above the form, or null
      */
     private void showForm(Account known, String words) {
+        formOf = known == null ? null : known.id();
         ScrollView scroll = new ScrollView(this);
         LinearLayout form = Ui.column(this);
         Ui.pad(form, 20);
         scroll.addView(form);
         boolean isFirst = desk.collectors().isEmpty();
-        form.addView(Ui.bold(Ui.text(this, getString(known != null ? R.string.account_change : isFirst ? R.string.account_welcome
-                : R.string.account_new), false), true), Ui.wide());
+        form.addView(Ui.heading(Ui.bold(Ui.text(this, getString(known != null ? R.string.account_change : isFirst ? R.string.account_welcome
+                : R.string.account_new), false), true)), Ui.wide());
         if (words != null) {
             form.addView(Ui.text(this, words, true), Ui.wide(this, 8));
         }
@@ -715,7 +762,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                         try {
                             desk.drafts().remove(one.key());
                         } catch (IOException | RuntimeException e) {
-                            runOnUiThread(() -> Toast.makeText(this, Ui.why(e), Toast.LENGTH_LONG).show());
+                            runOnUiThread(() -> fail(Ui.why(e)));
                         }
                         findUnsent();
                     }))
@@ -838,7 +885,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                     desk.put(its.withPin(unknown.fingerprint()), null);
                     runOnUiThread(this::showList);
                 } catch (IOException | RuntimeException e) {
-                    runOnUiThread(() -> Toast.makeText(this, getString(R.string.account_notkept, Ui.why(e)), Toast.LENGTH_LONG).show());
+                    runOnUiThread(() -> fail(getString(R.string.account_notkept, Ui.why(e))));
                 }
             }));
             return;
@@ -941,7 +988,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                         try {
                             desk.remove(its.id());
                         } catch (IOException | RuntimeException e) {
-                            runOnUiThread(() -> Toast.makeText(this, Ui.why(e), Toast.LENGTH_LONG).show());
+                            runOnUiThread(() -> fail(Ui.why(e)));
                         }
                         runOnUiThread(() -> {
                             if (its.id().equals(account)) {
@@ -1193,7 +1240,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                     runOnUiThread(then);
                 }
             } catch (IOException | RuntimeException e) {
-                runOnUiThread(() -> Toast.makeText(this, getString(failed, problem(e)), Toast.LENGTH_LONG).show());
+                runOnUiThread(() -> fail(getString(failed, problem(e))));
             }
         });
     }
@@ -1232,6 +1279,11 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 runOnUiThread(this::showNotice);
             }
         });
+    }
+
+    /** A problem is said in a window that stays until it is closed: a line that fades after seconds is missed, and not read out. */
+    private void fail(String words) {
+        new Asking(this).setMessage(words).setPositiveButton(R.string.close, null).show();
     }
 
     private void showNotice() {
@@ -1315,7 +1367,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         try {
             startActivityForResult(where, SAVE);
         } catch (ActivityNotFoundException e) {
-            Toast.makeText(this, getString(R.string.save_failed, Ui.why(e)), Toast.LENGTH_LONG).show();
+            fail(getString(R.string.save_failed, Ui.why(e)));
         }
     }
 
@@ -1335,7 +1387,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             return;
         }
         if (what == null) { // the screen was built anew while the place was chosen
-            Toast.makeText(this, getString(R.string.save_failed, getString(R.string.save_again)), Toast.LENGTH_LONG).show();
+            fail(getString(R.string.save_failed, getString(R.string.save_again)));
             return;
         }
         Uri where = data.getData();
@@ -1363,7 +1415,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 said = getString(R.string.save_failed, getString(R.string.letter_toolarge));
             }
             String words = said;
-            runOnUiThread(() -> Toast.makeText(this, words, Toast.LENGTH_LONG).show());
+            runOnUiThread(() -> fail(words));
         });
     }
 
@@ -1393,7 +1445,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE));
                     } catch (ActivityNotFoundException | SecurityException e) {
-                        Toast.makeText(this, Ui.why(e), Toast.LENGTH_LONG).show();
+                        fail(Ui.why(e));
                     }
                 })
                 .setNeutralButton(R.string.link_copy, (dialog, which) -> Ui.copy(this, link))
@@ -1491,7 +1543,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                         Carrier.set(this, "screen.open", String.valueOf(pictures.isChecked()));
                         Carrier.set(this, "lock", String.valueOf(lock.isChecked()));
                     } catch (IOException | RuntimeException e) {
-                        Toast.makeText(this, Ui.why(e), Toast.LENGTH_LONG).show();
+                        fail(Ui.why(e));
                     }
                     setNotices(watch.isChecked(), more.isChecked());
                     if (isOther) {
@@ -1508,7 +1560,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         try {
             Carrier.set(this, watch, more);
         } catch (IOException | RuntimeException e) {
-            Toast.makeText(this, Ui.why(e), Toast.LENGTH_LONG).show();
+            fail(Ui.why(e));
             return;
         }
         Watch.plan(this, watch);
@@ -1578,7 +1630,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                     return;
                 }
                 if (collector == null) {
-                    Toast.makeText(this, why != null ? why : getString(R.string.write_noaccount), Toast.LENGTH_LONG).show();
+                    fail(why != null ? why : getString(R.string.write_noaccount));
                     findUnsent();
                     return;
                 }
@@ -1769,7 +1821,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         try {
             startActivityForResult(which, ATTACH);
         } catch (ActivityNotFoundException e) {
-            Toast.makeText(this, Ui.why(e), Toast.LENGTH_LONG).show();
+            fail(Ui.why(e));
         }
     }
 
@@ -1837,12 +1889,13 @@ public final class MainActivity extends Activity implements Carrier.Listener {
 
     /** @param then with the account as it is kept then, or null */
     private void showSender(Account its, Consumer<Account> then) {
+        formOf = its.id();
         Account.Sender known = its.sender();
         ScrollView scroll = new ScrollView(this);
         LinearLayout form = Ui.column(this);
         Ui.pad(form, 20);
         scroll.addView(form);
-        form.addView(Ui.bold(Ui.text(this, getString(R.string.sender_title), false), true), Ui.wide());
+        form.addView(Ui.heading(Ui.bold(Ui.text(this, getString(R.string.sender_title), false), true)), Ui.wide());
         form.addView(Ui.text(this, getString(R.string.sender_words, its.name()), true), Ui.wide(this, 8));
         int plain = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         EditText name = field(form, R.string.sender_name, R.string.sender_name_hint, known == null ? "" : known.name(),

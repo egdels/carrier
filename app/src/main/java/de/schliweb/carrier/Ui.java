@@ -50,6 +50,12 @@ final class Ui {
     /** Set once by whatever part of the app comes first; for words that are needed where no screen is at hand. */
     static volatile Context app;
 
+    /** The line a screen begins with: a screen reader can jump to it. */
+    static TextView heading(TextView view) {
+        view.setAccessibilityHeading(true);
+        return view;
+    }
+
     static TextView bold(TextView view, boolean is) {
         view.setTypeface(Typeface.DEFAULT, is ? Typeface.BOLD : Typeface.NORMAL);
         return view;

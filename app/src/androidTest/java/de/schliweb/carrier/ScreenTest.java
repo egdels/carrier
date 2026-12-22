@@ -272,6 +272,36 @@ public class ScreenTest {
         assertEquals(app.getString(R.string.why_nohost), Ui.why(new java.net.UnknownHostException("imap.example.org")));
     }
 
+    /** A form half filled in and a search are still there when the screen goes dark or the type gets larger. */
+    @Test
+    public void whatWasTypedIsThereAfterTheScreenIsBuiltAnew() throws Exception {
+        start();
+        until("form", () -> view0("connect") != null);
+        type("host", "mail.example.org");
+        type("password", "geheim");
+        buildAnew();
+        until("form again", () -> view0("connect") != null && "mail.example.org".equals(text("host")));
+        assertEquals("geheim", text("password"));
+        assertEquals(null, Carrier.typed);
+        by.runOnMainSync(screen::finish);
+        Carrier.desk(app).put(withSender(), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        type("search", "Rundbrief Nummer 47");
+        until("found", () -> rows() == 1);
+        buildAnew();
+        until("found again", () -> "Rundbrief Nummer 47".equals(text("search")) && rows() == 1);
+        click("menu");
+        until("asked", () -> Asking.last() != null);
+        by.runOnMainSync(() -> Asking.last().getListView().performItemClick(null, 0, 0));
+        until("the account", () -> Asking.last() != null && Asking.last().getListView().getCount() == 4);
+        by.runOnMainSync(() -> Asking.last().getListView().performItemClick(null, 1, 1));
+        until("sender", () -> view0("address") != null);
+        type("signature", "Viele Grüße\nErika");
+        buildAnew();
+        until("sender again", () -> view0("address") != null && "Viele Grüße\nErika".equals(text("signature")));
+    }
+
     /** A letter of ten thousand paragraphs is shown as one text, not as ten thousand pieces the screen would choke on. */
     @Test
     public void aLetterOfVeryManyPiecesIsShownAsText() throws Exception {
