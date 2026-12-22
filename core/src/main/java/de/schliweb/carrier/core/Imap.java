@@ -80,6 +80,7 @@ final class Imap implements Closeable {
     private boolean changesAreNews;
     /** Said beside an answer to something else, so that {@link #idle} would never hear of it. */
     private boolean hasNews;
+    private boolean asksFlags;
 
     Imap(String host, int port, String pin, String user, String password) throws IOException {
         socket = Tls.connect(host, port, pin, 20_000);
@@ -189,6 +190,17 @@ final class Imap implements Closeable {
         });
         hasNews = false;
         return new Opened((int) Math.min(found[0], Integer.MAX_VALUE), found[1], found[2], Math.max(0, found[3]));
+    }
+
+    /** The first bytes of letters; more than that is not taken. */
+    void fetchPieces(String uids, int size, Heard heard) throws IOException {
+        long before = literalLimit;
+        literalLimit = size + 1024;
+        try {
+            fetch(uids, "(UID BODY.PEEK[]<0." + size + ">)", heard);
+        } finally {
+            literalLimit = before;
+        }
     }
 
     /** @param uids as "1:*" or "4,7:9" */
@@ -403,6 +415,19 @@ final class Imap implements Closeable {
         return out.toString();
     }
 
+    void rename(String folder, String to) throws IOException {
+        command("RENAME " + quoted(folder) + " " + quoted(to), null);
+    }
+
+    /** With everything in it: see {@link Collector#deleteFolder} for what has to come before. */
+    void deleteFolder(String folder) throws IOException {
+        command("DELETE " + quoted(folder), null);
+    }
+
+    void unsubscribe(String folder) throws IOException {
+        command("UNSUBSCRIBE " + quoted(folder), null);
+    }
+
     /** So that other programs show it as well; some look only at folders one has subscribed to. */
     void subscribe(String folder) throws IOException {
         command("SUBSCRIBE " + quoted(folder), null);
@@ -456,6 +481,7 @@ final class Imap implements Closeable {
 
     private String begin(String text) throws IOException {
         String tag = "a" + ++number;
+        asksFlags = text.contains("FLAGS") || text.startsWith("EXAMINE") || text.startsWith("SELECT");
         send(tag + " " + text);
         return tag;
     }
@@ -524,6 +550,8 @@ final class Imap implements Closeable {
 
     private int room;
     private int values;
+    /** For all literals of one answer. */
+    private long literalRoom;
 
     private int next() throws IOException {
         int c = in.read();
@@ -539,6 +567,7 @@ final class Imap implements Closeable {
     private Reply read() throws IOException {
         room = LONGEST_LINE;
         values = MOST_VALUES;
+        literalRoom = literalLimit;
         Reply reply = new Reply();
         reply.tag = word();
         if (reply.tag.equals("+")) {
@@ -563,7 +592,9 @@ final class Imap implements Closeable {
             return reply;
         }
         reply.values = list(-1, 0);
-        hasNews |= kind.equals("EXISTS") || kind.equals("EXPUNGE") || kind.equals("VANISHED");
+        hasNews |= kind.equals("EXISTS") || kind.equals("EXPUNGE") || kind.equals("VANISHED")
+                || kind.equals("FETCH") && !asksFlags && !reply.values.isEmpty() && reply.values.get(0) instanceof List<?> all
+                        && all.stream().anyMatch(one -> string(one).equalsIgnoreCase("FLAGS"));
         if (kind.equals("CAPABILITY")) {
             Set<String> all = new HashSet<>();
             reply.values.forEach(value -> all.add(string(value).toUpperCase(Locale.ROOT)));
@@ -672,9 +703,10 @@ final class Imap implements Closeable {
             c = next();
         }
         long size = number(digits.toString());
-        if (c != '\n' || size < 0 || size > literalLimit) {
+        if (c != '\n' || size < 0 || size > literalRoom) {
             throw new IOException("the server's answer is too large: " + size);
         }
+        literalRoom -= size;
         // Not all at once: the server may only claim to have that much.
         ByteArrayOutputStream bytes = new ByteArrayOutputStream((int) Math.min(size, 1 << 20));
         byte[] buffer = new byte[1 << 16];

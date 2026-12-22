@@ -65,6 +65,8 @@ public final class Clean {
                 || c == 0xAD
                 || c == 0x061C
                 || c == 0x180E
+                || c == 0x115F || c == 0x1160 || c == 0x3164 || c == 0xFFA0 // nothing, as wide as a sign
+                || c == 0x2800
                 || c == 0x200B
                 || c == 0x200E
                 || c == 0x200F

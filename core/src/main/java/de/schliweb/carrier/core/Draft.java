@@ -48,6 +48,11 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
         return Address.list(Clean.line(written.replace('\n', ',')));
     }
 
+    /** See {@link Address#unclear}: what in there cannot be read for sure, or empty. */
+    public static String unclear(String written) {
+        return Address.unclear(Clean.line(written.replace('\n', ',')));
+    }
+
     /** As it has to stand in a field, so that {@link #addresses} finds the same again. */
     public static String written(List<Address> all) {
         return String.join(", ", all.stream().map(one -> one.address().isEmpty() ? one.name() : one.name().isEmpty() || one.name().equalsIgnoreCase(one.address())
@@ -65,7 +70,7 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
             return "";
         }
         try {
-            String domain = IDN.toASCII(address.substring(at + 1), IDN.USE_STD3_ASCII_RULES);
+            String domain = Hosts.ascii(address.substring(at + 1), IDN.USE_STD3_ASCII_RULES);
             return DOMAIN.matcher(domain).matches() ? address.substring(0, at) + '@' + domain : "";
         } catch (IllegalArgumentException e) {
             return "";
@@ -140,7 +145,8 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
     /** To go on with one that is on the server. */
     public static Draft resumed(Letter letter, Address me) {
         String answered = letter.references().isEmpty() ? "" : letter.references().get(letter.references().size() - 1);
-        return new Draft(me, letter.to(), letter.cc(), letter.bcc(), letter.subject(), Block.text(letter.blocks()).stripTrailing(),
+        String text = (letter.plain().isEmpty() ? Block.text(letter.blocks(), true) : letter.plain()).stripTrailing();
+        return new Draft(me, letter.to(), letter.cc(), letter.bcc(), letter.subject(), text,
                 answered, letter.references(), List.of());
     }
 
@@ -151,7 +157,7 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
     }
 
     private static String quotable(Letter letter) {
-        String text = Block.text(letter.blocks()).stripTrailing();
+        String text = Block.text(letter.blocks(), true).stripTrailing();
         return text.length() > LONGEST_QUOTE ? text.substring(0, LONGEST_QUOTE) + "\n…" : text;
     }
 
@@ -178,6 +184,9 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
         StringBuilder head = new StringBuilder();
         head.append("Date: ").append(DATE.format(when)).append("\r\n");
         people(head, "From", List.of(from));
+        if (to.isEmpty() && cc.isEmpty() && !bcc.isEmpty()) {
+            head.append("To: undisclosed-recipients:;\r\n"); // without any, it looks like spam
+        }
         people(head, "To", to);
         people(head, "Cc", cc);
         if (withBcc) {
@@ -211,12 +220,24 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
             String type = file.type() != null && file.type().matches("[a-zA-Z0-9.+-]{1,60}/[a-zA-Z0-9.+-]{1,100}")
                     && !file.type().toLowerCase(Locale.ROOT).startsWith("multipart/")
                     && !file.type().toLowerCase(Locale.ROOT).startsWith("message/") ? file.type() : "application/octet-stream";
+            if (type.toLowerCase(Locale.ROOT).startsWith("text/")) { // the reader would take it for ASCII
+                type = isUtf8(file.content()) ? type + "; charset=utf-8" : "application/octet-stream";
+            }
             out.writeBytes(ascii("\r\n--" + boundary + "\r\nContent-Type: " + type + "\r\nContent-Disposition: attachment"
                     + fileName(Clean.fileName(file.name())) + "\r\nContent-Transfer-Encoding: base64\r\n\r\n"));
             out.writeBytes(Base64.getMimeEncoder().encode(file.content()));
         }
         out.writeBytes(ascii("\r\n--" + boundary + "--\r\n"));
         return out.toByteArray();
+    }
+
+    private static boolean isUtf8(byte[] content) {
+        try {
+            StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(content));
+            return true;
+        } catch (java.nio.charset.CharacterCodingException e) {
+            return false;
+        }
     }
 
     private static byte[] ascii(String text) {

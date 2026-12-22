@@ -113,6 +113,7 @@ public final class Wire {
         });
         out.writeInt(letter.remoteImages());
         out.writeBoolean(letter.isCut());
+        text(out, letter.plain());
     }
 
     private static void runs(DataOutputStream out, List<Block.Run> runs) throws IOException {
@@ -153,6 +154,6 @@ public final class Wire {
         List<Letter.Attachment> attachments = all(in, () -> new Letter.Attachment(in.readInt(),
                 Clean.fileName(text(in)), Clean.line(text(in)), Math.max(0, in.readInt()), in.readBoolean()));
         return new Letter(subject, people.get(0), people.get(1), people.get(2), people.get(3), people.get(4), id, references, date, blocks,
-                attachments, in.readInt(), in.readBoolean());
+                attachments, in.readInt(), in.readBoolean(), text(in));
     }
 }

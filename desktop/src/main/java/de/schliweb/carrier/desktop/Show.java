@@ -48,6 +48,7 @@ final class Show {
             case CONNECTING -> text("state.connecting");
             case FETCHING -> state.total() == 0 ? text("state.looking")
                     : text("state.fetching", state.folder(), state.done(), state.total());
+            case READING_ANEW -> text("state.anew", state.done(), state.total());
             case WAITING -> text("state.waiting");
             case OFFLINE -> text("state.offline", problem(state.reason()));
             case LOGIN_REFUSED -> text("state.refused");
@@ -67,6 +68,15 @@ final class Show {
         }
         if (e instanceof Collector.CannotDo) {
             return text("problem.cannot");
+        }
+        if (e instanceof Collector.HasSpecial) {
+            return text("problem.hasspecial");
+        }
+        if (e instanceof Collector.HasFolders) {
+            return text("problem.hasfolders");
+        }
+        if (e instanceof Collector.NotEmpty) {
+            return text("problem.notempty");
         }
         if (e instanceof Collector.BadName) {
             return text("problem.badname");

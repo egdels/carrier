@@ -66,6 +66,8 @@ final class Paper extends BorderPane {
     private final BiConsumer<String, String> openLink;
     private final Consumer<Letter.Attachment> save;
     private final Map<Integer, List<ImageView>> pictures = new HashMap<>();
+    private static final long MOST_PIXELS = 40_000_000;
+    private volatile long pixels;
     private List<String> terms = List.of();
     private Node firstHit;
     private Letter letter;
@@ -80,10 +82,10 @@ final class Paper extends BorderPane {
         subject.setMinHeight(Region.USE_PREF_SIZE);
         subject.setMaxHeight(110);
         from.getStyleClass().add("from");
-        for (Label one : List.of(from, people)) {
-            one.setWrapText(true);
-            one.setMaxHeight(76);
-        }
+        from.setWrapText(true);
+        from.setMinHeight(Region.USE_PREF_SIZE); // the address stands at its end, and has to be seen
+        people.setWrapText(true);
+        people.setMaxHeight(76);
         people.getStyleClass().add("quiet");
         date.getStyleClass().add("quiet");
         date.setMinWidth(Region.USE_PREF_SIZE);
@@ -150,6 +152,7 @@ final class Paper extends BorderPane {
         notes.getChildren().clear();
         attachments.getChildren().clear();
         pictures.clear();
+        pixels = 0;
         firstHit = null;
         nodes = 0;
         asText.setSelected(false);
@@ -162,7 +165,7 @@ final class Paper extends BorderPane {
         empty();
         setTop(head);
         subject.setText(itsSubject.isBlank() ? text("letter.nosubject") : itsSubject);
-        from.setText(itsFrom);
+        from.setText(itsFrom.length() > 300 ? itsFrom.substring(0, 100) + " … " + itsFrom.substring(itsFrom.length() - 150) : itsFrom);
         people.setText(itsTo.isBlank() ? "" : text("paper.to", itsTo));
         date.setText(itsDate);
         show(new StackPane(waiting));
@@ -205,7 +208,7 @@ final class Paper extends BorderPane {
         terms = hits;
         canAnswer(letter);
         subject.setText(letter.subject().isBlank() ? text("letter.nosubject") : letter.subject());
-        from.setText(names(letter.from()));
+        from.setText(senders(letter.from()));
         String to = letter.to().isEmpty() ? "" : text("paper.to", names(letter.to()));
         String cc = letter.cc().isEmpty() ? "" : text("paper.cc", names(letter.cc()));
         String bcc = letter.bcc().isEmpty() ? "" : text("paper.bcc", names(letter.bcc()));
@@ -214,8 +217,8 @@ final class Paper extends BorderPane {
             note(text("note.manysenders"), true);
         }
         if (!letter.replyTo().isEmpty() && !letter.from().isEmpty() && letter.replyTo().stream()
-                .noneMatch(a -> a.address().equalsIgnoreCase(letter.from().get(0).address()))) {
-            note(text("note.replyto", names(letter.replyTo())), false);
+                .anyMatch(a -> letter.from().stream().noneMatch(b -> a.address().equalsIgnoreCase(b.address())))) {
+            note(text("note.replyto", senders(letter.replyTo())), false);
         }
         if (letter.remoteImages() > 0) {
             note(letter.remoteImages() == 1 ? text("note.remote.one") : text("note.remote", letter.remoteImages()), false);
@@ -285,6 +288,22 @@ final class Paper extends BorderPane {
         if (room > 0 && y > 2 * third) {
             scroll.setVvalue(Math.min(1, (y - third) / room));
         }
+    }
+
+    /** Whom a letter is from: whatever the names are, the addresses are to be seen. */
+    static String senders(List<Address> all) {
+        String some = String.join(", ", all.stream().limit(5).map(one -> {
+            String address = cut(one.address(), 200);
+            // A name that looks like an address only serves to deceive.
+            boolean isOdd = !address.isEmpty() && (one.name().contains("@") || one.name().contains("<"));
+            return new Address(isOdd ? "" : cut(one.name(), 80), address).toString();
+        }).toList());
+        return all.size() > 5 ? some + " … (" + all.size() + ")" : some;
+    }
+
+    /** The end of an address says whose it is. */
+    private static String cut(String text, int most) {
+        return text.length() <= most ? text : text.substring(0, most / 2) + "…" + text.substring(text.length() - most / 2);
     }
 
     private static String names(List<Address> all) {
@@ -401,6 +420,11 @@ final class Paper extends BorderPane {
         return pictures.keySet().stream().sorted().toList();
     }
 
+    /** Many small files can be very large pictures, and all of them are in the memory. */
+    boolean hasRoom() {
+        return pixels < MOST_PIXELS;
+    }
+
     /** {@code picture} is null if there is none. */
     void picture(int number, Workshop.Picture picture) {
         List<ImageView> views = pictures.getOrDefault(number, List.of());
@@ -410,6 +434,7 @@ final class Paper extends BorderPane {
             }
             return;
         }
+        pixels += (long) picture.width() * picture.height();
         WritableImage image = new WritableImage(picture.width(), picture.height());
         image.getPixelWriter().setPixels(0, 0, picture.width(), picture.height(), PixelFormat.getIntArgbInstance(),
                 picture.pixels(), 0, picture.width());

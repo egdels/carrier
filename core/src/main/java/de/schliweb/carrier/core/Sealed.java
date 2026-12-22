@@ -28,7 +28,9 @@ final class Sealed implements Closeable {
     /** One that would have to be read into memory at once. */
     static final int LARGEST = 256 << 20;
 
-    private static final byte[] HEAD = {'O', 'A', 'L', 1};
+    private static final byte[] HEAD = {'O', 'A', 'L', 2};
+    /** Before 1.4.0 a file was not bound to its name. */
+    private static final byte[] OLD = {'O', 'A', 'L', 1};
     private static final int ID = 16;
     private static final int NONCE = 12;
     private static final int TAG = 16;
@@ -47,11 +49,22 @@ final class Sealed implements Closeable {
     private final List<Long> places = new ArrayList<>();
     private long end;
 
-    /** Opens it or makes it. What a crash left half written at the end is taken off. */
+    /** Named as its file and the folder that is in. */
     Sealed(Path path, byte[] master) throws IOException {
+        this(path, master, path.toAbsolutePath().getParent().getFileName() + "/" + path.getFileName(), true);
+    }
+
+    /**
+     * Opens it or makes it. What a crash left half written at the end is taken off.
+     *
+     * @param name what it is for: under another one it cannot be read, so that none can be put in the place of another
+     * @param takesOld whether one made before there were names is good as well
+     */
+    Sealed(Path path, byte[] master, String name, boolean takesOld) throws IOException {
         file = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
         try {
             long size = file.size();
+            boolean isOld = false;
             if (size < HEAD.length + ID) {
                 file.truncate(0);
                 RANDOM.nextBytes(id);
@@ -59,17 +72,21 @@ final class Sealed implements Closeable {
                 size = HEAD.length + ID;
             } else {
                 byte[] head = read(0, HEAD.length + ID);
-                if (!java.util.Arrays.equals(head, 0, HEAD.length, HEAD, 0, HEAD.length)) {
+                isOld = takesOld && java.util.Arrays.equals(head, 0, OLD.length, OLD, 0, OLD.length);
+                if (!isOld && !java.util.Arrays.equals(head, 0, HEAD.length, HEAD, 0, HEAD.length)) {
                     throw new IOException("not a file of this version");
                 }
                 System.arraycopy(head, HEAD.length, id, 0, ID);
             }
-            key = keyFor(master, id);
+            key = keyFor(master, id, isOld ? "" : name);
             end = HEAD.length + ID;
             while (end + 4 <= size) {
                 int length = ByteBuffer.wrap(read(end, 4)).getInt();
                 if (length < NONCE + TAG || length > LARGEST + NONCE + TAG) {
-                    throw new IOException("damaged at " + end);
+                    if (places.isEmpty()) {
+                        throw new IOException("damaged at " + end);
+                    }
+                    break; // the rest of a write that failed
                 }
                 if (end + 4 + length > size) {
                     break;
@@ -86,12 +103,13 @@ final class Sealed implements Closeable {
         }
     }
 
-    private static SecretKeySpec keyFor(byte[] master, byte[] id) {
+    private static SecretKeySpec keyFor(byte[] master, byte[] id, String name) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(master, "HmacSHA256"));
             mac.update("Carrier file".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-            return new SecretKeySpec(mac.doFinal(id), "AES");
+            mac.update(id);
+            return new SecretKeySpec(mac.doFinal(name.getBytes(java.nio.charset.StandardCharsets.UTF_8)), "AES");
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }
@@ -99,6 +117,11 @@ final class Sealed implements Closeable {
 
     synchronized int count() {
         return places.size();
+    }
+
+    /** Which file it is, however it is named. */
+    String id() {
+        return java.util.HexFormat.of().formatHex(id);
     }
 
     synchronized long size() {
@@ -124,7 +147,16 @@ final class Sealed implements Closeable {
                 throw new IOException(e);
             }
             out.position(0);
-            write(out, end);
+            try {
+                write(out, end);
+            } catch (IOException e) {
+                try {
+                    file.truncate(end); // the disk is full, for example
+                } catch (IOException x) {
+                    e.addSuppressed(x);
+                }
+                throw e;
+            }
             places.add(end);
             end += out.capacity();
             return places.size() - 1;

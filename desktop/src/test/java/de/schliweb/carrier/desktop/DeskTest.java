@@ -98,10 +98,22 @@ public class DeskTest {
             s.put(id, "erstes");
             s.put(id, " Pässwört mit € und 🔑 ");
             assertEquals(" Pässwört mit € und 🔑 ", s.get(id));
+            String long_ = "\u0001carrier-2\nx=\n" + "draft.1=2\n".repeat(500);
+            s.put(id, long_);
+            assertEquals(long_, s.get(id));
         } finally {
             s.remove(id);
         }
         assertNull(s.get(id));
         assertTrue(s.lasting());
+    }
+
+    /** On Linux: with another key all letters kept here would be thrown away. */
+    @Test
+    public void aKeyringOutOfReachIsNotReplaced() throws Exception {
+        Path mark = temporary.getRoot().toPath().resolve("keyring");
+        assertTrue(Secrets.instead(mark, null) instanceof Secrets.Memory);
+        java.nio.file.Files.createFile(mark);
+        assertThrows(IOException.class, () -> Secrets.instead(mark, new IOException("locked")));
     }
 }

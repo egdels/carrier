@@ -24,7 +24,7 @@ public class CollectorTest {
     private Post post;
     private Collector collector;
     private final List<Entry> news = new java.util.concurrent.CopyOnWriteArrayList<>();
-    private final Digest.Maker maker = letters -> letters.stream().map(Digest::of).toList();
+    private Digest.Maker maker = letters -> letters.stream().map(Digest::of).toList();
 
     @Before
     public void open() throws Exception {
@@ -33,6 +33,7 @@ public class CollectorTest {
 
     @After
     public void close() throws IOException {
+        Collector.again = 9 * 60_000;
         if (collector != null) {
             collector.close();
         }
@@ -260,7 +261,8 @@ public class CollectorTest {
             Tls.Unknown wrong = assertThrows(Tls.Unknown.class, () -> Collector.check(none, Post.PASSWORD));
             assertEquals(List.of("mail.example.org"), wrong.names());
             assertEquals("mail.example.org", wrong.likely("example.org"));
-            assertEquals("mail.example.org", wrong.likely("pop.example.org"));
+            assertEquals("a neighbour may be somebody else", "", wrong.likely("pop.example.org"));
+            assertEquals("mail.example.org", wrong.likely("imap.mail.example.org"));
             assertEquals("", wrong.likely("localhost"));
             assertEquals("", wrong.likely("other.org"));
             assertEquals("", wrong.likely("bank.org"));
@@ -562,5 +564,279 @@ public class CollectorTest {
         }
         assertThrows("there is one", IOException.class, () -> collector.makeFolder("Ärger & Freude"));
         assertEquals(2, post.boxes.size());
+    }
+
+    @Test
+    public void aRenamedFolderKeepsItsLetters() throws Exception {
+        put("INBOX", 1, 1);
+        put("Alt/Garten", 1, 5);
+        put("Alt/Garten/Rosen", 1, 2);
+        put("Alt/Gartenzaun", 1, 1);
+        start(Post.PASSWORD);
+        waiting();
+        int garden = number("Alt/Garten");
+        int roses = number("Alt/Garten/Rosen");
+        post.commands.clear();
+        collector.renameFolder(garden, "Büro");
+        assertEquals("Alt / Büro", collector.shelf().folder(garden).shown());
+        assertEquals("Alt / Büro / Rosen", collector.shelf().folder(roses).shown());
+        assertEquals(5, collector.shelf().count(garden));
+        collector.refresh();
+        until("looked", () -> post.commands.stream().filter(c -> c.startsWith("EXAMINE")).count() >= 4);
+        waiting();
+        settled();
+        assertTrue("not fetched again", post.commands.stream().noneMatch(c -> c.contains("BODY.PEEK")));
+        assertThrows(Collector.BadName.class, () -> collector.renameFolder(garden, "a/b"));
+        assertThrows("there is one", IOException.class, () -> collector.renameFolder(garden, "Gartenzaun"));
+        assertThrows(IllegalArgumentException.class, () -> collector.renameFolder(number("INBOX"), "x"));
+        settled();
+    }
+
+    @Test
+    public void aFolderGoesWithoutItsLetters() throws Exception {
+        put("INBOX", 1, 1);
+        put("Alt", 1, 700);
+        put("Alt/Darin", 1, 1);
+        post.box("Sent", "\\Sent");
+        start(Post.PASSWORD);
+        waiting();
+        int old = number("Alt");
+        assertThrows(Collector.HasFolders.class, () -> collector.deleteFolder(old));
+        assertThrows(IllegalArgumentException.class, () -> collector.deleteFolder(number("Sent")));
+        assertThrows(IllegalArgumentException.class, () -> collector.deleteFolder(number("INBOX")));
+        assertEquals(700, uids("Alt").size());
+        collector.deleteFolder(number("Alt/Darin"));
+        put("Alt", 701, 702); // nobody here has seen them yet
+        post.comingIn = 1;
+        collector.deleteFolder(old);
+        assertFalse(post.boxes.containsKey("Alt"));
+        assertEquals("nothing went with it", 0, post.lost);
+        assertEquals(704, uids("Trash").size());
+        settled();
+    }
+
+    @Test
+    public void aFolderThatDoesNotGetEmptyStays() throws Exception {
+        put("INBOX", 1, 1);
+        put("Alt", 1, 3);
+        start(Post.PASSWORD);
+        waiting();
+        int old = number("Alt");
+        post.comingIn = 100;
+        assertThrows(Collector.NotEmpty.class, () -> collector.deleteFolder(old));
+        post.comingIn = 0;
+        post.hangsUpAfter = "UID MOVE";
+        assertThrows(IOException.class, () -> collector.deleteFolder(old));
+        post.hangsUpAfter = null;
+        post.renumber("Alt"); // or another one by that name
+        assertThrows(Collector.NotToBeHad.class, () -> collector.deleteFolder(old));
+        assertTrue(post.boxes.containsKey("Alt"));
+        assertEquals(0, post.lost);
+        post.abilities = "IMAP4rev1 AUTH=PLAIN IDLE";
+        settled();
+    }
+
+    // ---- Found by the review of December 2026
+
+    /** Dovecot does not say NO to a letter it cannot read: it hangs up. */
+    @Test
+    public void aLetterAtWhichTheServerHangsUpKeepsNoOtherAway() throws Exception {
+        put("INBOX", 1, 250);
+        put("Sent", 1, 3);
+        post.deadly.add(120L);
+        post.deadly.add(121L);
+        start(Post.PASSWORD);
+        waiting();
+        isThere(250);
+        assertTrue("logins " + post.logins, post.logins <= 7);
+        assertTrue(collector.shelf().entry(number("INBOX"), 120).is(Entry.UNREADABLE));
+        assertFalse(collector.shelf().entry(number("INBOX"), 119).is(Entry.UNREADABLE));
+        assertEquals(3, collector.shelf().count(number("Sent")));
+        settled();
+    }
+
+    private void isThere(int count) {
+        assertEquals(count, collector.shelf().count(number("INBOX")));
+    }
+
+    @Test
+    public void lettersNotHandedOutForAWhileComeLater() throws Exception {
+        put("INBOX", 1, 20);
+        post.isInTrouble = true;
+        start(Post.PASSWORD);
+        waiting();
+        assertTrue(collector.shelf().list(number("INBOX")).stream().allMatch(e -> e.is(Entry.UNREADABLE)));
+        post.isInTrouble = false;
+        collector.close();
+        start(Post.PASSWORD);
+        waiting();
+        isTheSame();
+        assertTrue(collector.shelf().list(number("INBOX")).stream().noneMatch(e -> e.is(Entry.UNREADABLE)));
+        // And without a new start, one at which it had hung up as well.
+        post.isInTrouble = true;
+        put("INBOX", 21, 22);
+        collector.refresh();
+        until("came", () -> collector.shelf().count(number("INBOX")) == 22);
+        waiting();
+        post.isInTrouble = false;
+        Collector.again = 0;
+        collector.close();
+        start(Post.PASSWORD);
+        waiting();
+        isTheSame();
+        assertTrue(collector.shelf().list(number("INBOX")).stream().noneMatch(e -> e.is(Entry.UNREADABLE)));
+    }
+
+    /** What is undone or deleted must be the letters that were meant, whatever their numbers mean by now. */
+    @Test
+    public void undoAfterNewNumbersTouchesNothing() throws Exception {
+        put("INBOX", 1, 3);
+        put("Trash", 11, 13);
+        start(Post.PASSWORD);
+        waiting();
+        int trash = number("Trash");
+        Collector.Moved moved = collector.move(number("INBOX"), List.of(1L), trash);
+        waiting();
+        post.renumber("Trash");
+        collector.refresh();
+        until("noticed", () -> collector.shelf().folder(trash) == null);
+        waiting();
+        assertThrows(Collector.NotToBeHad.class, () -> collector.move(moved.to(), moved.uids(), moved.from()));
+        assertThrows(Collector.NotToBeHad.class, () -> collector.delete(trash, List.of(1L)));
+        assertEquals(4, uids("Trash").size());
+        assertEquals(2, uids("INBOX").size());
+        isTheSame();
+    }
+
+    /** The folder goes while its letters are being read: neither the fetching ends nor is anything thrown away. */
+    @Test
+    public void aFolderGoesWhileItsLettersCome() throws Exception {
+        put("INBOX", 1, 5);
+        put("Alt", 1, 150);
+        var isIn = new java.util.concurrent.CountDownLatch(1);
+        var goesOn = new java.util.concurrent.CountDownLatch(1);
+        Digest.Maker usual = maker;
+        maker = all -> {
+            if (all.size() > 5) {
+                isIn.countDown();
+                try {
+                    goesOn.await();
+                } catch (InterruptedException e) {
+                    throw new IOException(e);
+                }
+            }
+            return usual.digest(all);
+        };
+        start(Post.PASSWORD);
+        isIn.await();
+        collector.deleteFolder(number("Alt"));
+        goesOn.countDown();
+        until("goes on", () -> collector.state().doing() == Doing.WAITING);
+        assertEquals(150, uids("Trash").size());
+        collector.refresh();
+        until("all", () -> collector.shelf().count(number("Trash")) == 150);
+        waiting();
+        maker = usual;
+        collector.close();
+        post.commands.clear();
+        start(Post.PASSWORD);
+        waiting();
+        isTheSame();
+        assertTrue("nothing was thrown away", post.commands.stream().noneMatch(c -> c.contains("BODY.PEEK")));
+    }
+
+    @Test
+    public void renamedAndThenTheLineIsGone() throws Exception {
+        put("INBOX", 1, 1);
+        put("Alt", 1, 5);
+        put("Alles/Trash", 1, 1);
+        post.box("Alles/Trash", "\\Trash");
+        put("Alles/x", 1, 1);
+        post.box("Alles");
+        start(Post.PASSWORD);
+        waiting();
+        assertThrows(Collector.HasSpecial.class, () -> collector.renameFolder(number("Alles"), "Neu"));
+        int old = number("Alt");
+        post.commands.clear();
+        post.hangsUpAfter = "SUBSCRIBE";
+        assertThrows(IOException.class, () -> collector.renameFolder(old, "Neu"));
+        post.hangsUpAfter = null;
+        assertEquals("Neu", collector.shelf().folder(old).name());
+        until("shown", () -> collector.shelf().folder(old).shown().equals("Neu"));
+        waiting();
+        assertTrue(post.commands.stream().noneMatch(c -> c.contains("BODY.PEEK")));
+        isTheSame();
+    }
+
+    /** Whoever deletes a letter does not want a copy of it to stay here. */
+    @Test
+    public void openedCopiesGoWithTheLetter() throws Exception {
+        put("INBOX", 1, 3);
+        put("Alt", 1, 1);
+        start(Post.PASSWORD);
+        waiting();
+        collector.letter(collector.shelf().entry(number("INBOX"), 1));
+        collector.letter(collector.shelf().entry(number("INBOX"), 2));
+        collector.letter(collector.shelf().entry(number("Alt"), 1));
+        assertEquals(3, opened());
+        collector.move(number("INBOX"), List.of(1L), collector.make("trash").number());
+        assertEquals(2, opened());
+        post.take("INBOX", 2);
+        until("noticed", () -> collector.shelf().count(number("INBOX")) == 1);
+        assertEquals(1, opened());
+        collector.deleteFolder(number("Alt"));
+        assertEquals(0, opened());
+    }
+
+    private int opened() {
+        return java.util.Objects.requireNonNull(folder.getRoot().toPath().resolve("opened").toFile().list()).length;
+    }
+
+    @Test
+    public void aFolderDeletedElsewhereIsMadeAgain() throws Exception {
+        post.abilities = "IMAP4rev1 AUTH=PLAIN MOVE UIDPLUS";
+        put("INBOX", 1, 1);
+        put("Drafts", 1, 1);
+        start(Post.PASSWORD);
+        waiting();
+        post.boxes.remove("Drafts");
+        Address me = new Address("", "erika@example.org");
+        collector.saveDraft(new Draft(me, List.of(), List.of(), List.of(), "x", "eins", "", List.of(), List.of()), "<1@x>", Drafts.Spot.NONE);
+        assertEquals(1, uids("Drafts").size());
+        settled();
+    }
+
+    /** Versions before 1.4.0 have seen nothing of some letters: they are to be found as well. */
+    @Test
+    public void lettersOfAnOlderVersionAreReadAnew() throws Exception {
+        post.abilities = "IMAP4rev1 AUTH=PLAIN IDLE UIDPLUS";
+        put("INBOX", 1, 700);
+        put("Gesendet", 1, 5);
+        start(Post.PASSWORD);
+        waiting();
+        collector.close();
+        try (Shelf shelf = Shelf.open(folder.getRoot().toPath(), key)) {
+            for (Shelf.Folder one : shelf.folders()) {
+                shelf.add(shelf.list(one.number()).stream().map(e -> new Shelf.Fresh(new Entry(e.folder(), e.uid(), e.arrived(), e.size(),
+                        e.flags() & Entry.OF_SERVER, e.from(), e.to(), e.subject(), "", null), "")).toList());
+            }
+            assertEquals(0, shelf.find(Folded.terms("Nummer 77"), () -> false).size());
+        }
+        collector = null;
+        news.clear();
+        start(Post.PASSWORD);
+        until("read", () -> collector.shelf().folders().stream().allMatch(f -> collector.shelf().list(f.number()).stream().allMatch(e -> e.is(Entry.READ_WELL))));
+        waiting();
+        isTheSame();
+        for (Shelf.Folder one : collector.shelf().folders()) {
+            assertTrue(collector.shelf().list(one.number()).stream().noneMatch(e -> e.preview().isEmpty()));
+        }
+        assertEquals(1, collector.shelf().find(Folded.terms("Nummer 77"), () -> false).stream().filter(e -> e.uid() == 77).count());
+        assertEquals("none of them is new", 0, news.size());
+        post.commands.clear();
+        start(Post.PASSWORD);
+        waiting();
+        assertTrue("once only: " + post.commands, post.commands.stream().noneMatch(c -> c.contains("BODY")));
+        settled();
     }
 }

@@ -25,6 +25,10 @@ public record Address(String name, String address) {
                         comment.append(c);
                     }
                 }
+            } else if (c == '=' && header.startsWith("=?", i) && word(header, i) > 0) {
+                int end = word(header, i); // as one: some forget that no "," may stand in there
+                text.append(header, i, end);
+                i = end - 1;
             } else if (c == '(') {
                 depth++;
             } else if (c == '"') {
@@ -52,6 +56,70 @@ public record Address(String name, String address) {
             }
         }
         return all;
+    }
+
+    private static final java.util.regex.Pattern WORD = java.util.regex.Pattern.compile("=\\?[^?\\s]{1,80}\\?[BbQq]\\?[^?\\s]{0,1000}\\?=");
+
+    /** Where the encoded word that begins there ends, or -1. */
+    private static int word(String header, int at) {
+        java.util.regex.Matcher found = WORD.matcher(header).region(at, header.length());
+        return found.lookingAt() ? found.end() : -1;
+    }
+
+    /**
+     * What a person has written into a field is not to be guessed at as a header is: whoever is left out does not
+     * get the letter, and nobody notices.
+     *
+     * @return the piece in which a comma or something else is missing, or empty if all is well
+     */
+    static String unclear(String written) {
+        int start = 0;
+        boolean isQuoted = false;
+        int depth = 0;
+        int count = 0;
+        boolean isInside = false;
+        boolean isOver = false;
+        boolean hasAt = false;
+        for (int i = 0; i <= written.length(); i++) {
+            char c = i < written.length() ? written.charAt(i) : ',';
+            boolean isEnd = i == written.length();
+            boolean isBad = false;
+            if (isEnd && (isQuoted || depth > 0 || isInside)) {
+                isBad = true;
+            } else if (isQuoted) {
+                i += c == '\\' ? 1 : 0;
+                isQuoted = c != '"';
+            } else if (depth > 0) {
+                depth += c == '(' ? 1 : c == ')' ? -1 : 0;
+                isBad = c == '@'; // rather an address than a remark
+            } else if (isInside) {
+                isInside = c != '>';
+                isOver = c == '>';
+                isBad = c == ',' || c == ';' || c == '<';
+            } else if (c == ',' || c == ';') {
+                isBad = ++count > MOST && !written.substring(start, i).isBlank();
+                start = i + 1;
+                isOver = false;
+                hasAt = false;
+            } else if (c == '(') {
+                depth++;
+            } else if (c == '<') {
+                isBad = isOver || hasAt;
+                isInside = true;
+            } else if (c == '"') {
+                isBad = isOver;
+                isQuoted = true;
+            } else {
+                isBad = isOver && c != ' ' || c == '>';
+                hasAt |= c == '@';
+            }
+            if (isBad) {
+                int end = written.indexOf(',', i);
+                end = end < 0 ? written.length() : end;
+                return written.substring(Math.min(start, end), end).strip() + (count > MOST ? " …" : "");
+            }
+        }
+        return "";
     }
 
     private static void add(List<Address> all, String text, String comment, String inside) {

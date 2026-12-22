@@ -159,10 +159,15 @@ public class SendTest {
             assertEquals("only added", 1, post.box("INBOX").letters.size());
             assertEquals(1, post.commands.stream().filter(c -> c.startsWith("APPEND")).count());
 
-            post.boxes.remove("Sent Items");
+            post.hangsUpAfter = "CAPABILITY"; // nobody gets in there any more
             Collector.NoCopy noCopy = assertThrows(Collector.NoCopy.class, () -> collector.send(draft, id));
             assertFalse(noCopy.hasNoFolder());
             assertEquals("sent all the same, once", 2, office.taken.size());
+            post.hangsUpAfter = null;
+            post.boxes.remove("Sent Items"); // deleted elsewhere: then another one is made
+            collector.copy(draft, id);
+            assertEquals(1, post.box("Sent").letters.size());
+            assertEquals("only the copy", 2, office.taken.size());
         }
     }
 

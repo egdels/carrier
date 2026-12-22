@@ -18,7 +18,8 @@ looked at for a second is marked as read, one you have answered as answered.
   written to first. A signature for each account.
 - New mail is told by the system while the window is not in front, and the number of unread letters stands at the
   symbol in the Dock (macOS; on Linux with `notify-send`, without the number).
-- Stars, new folders, and dragging letters to a folder.
+- Stars, dragging letters to a folder, and making, renaming and deleting folders. The letters of a deleted folder go to
+  the trash.
 - Deleting moves to the trash, moving to any folder of the account; one letter or many, with *Undo*. For good is only
   deleted from the trash, after a question.
 - A link asks before it opens, and says where it really leads.
@@ -29,9 +30,10 @@ See [SECURITY-CONCEPT.md](SECURITY-CONCEPT.md) for what protects you, and what d
 ## Limits
 
 - Sending needs a server that takes TLS from the first byte (port 465), with the login of the IMAP server.
-- Writing is plain text only. Going on with a formatted draft of another program makes plain text of it; the one before
+- Writing is plain text only; links in a letter that is quoted or passed on stand behind their words. All attachments
+  together may have 45 MB. Going on with a formatted draft of another program makes plain text of it; the one before
   is then in the trash.
-- Folders can be made, but not renamed or deleted. On Windows new mail is not told.
+- On Windows new mail is not told.
 - Moving, deleting and marking need the connection: nothing is kept for later. The server has to know `UIDPLUS`,
   or `MOVE` for moving (Dovecot and Cyrus do); without them nothing is moved or deleted. Not from one account to another.
 - Login with user name and password only, no OAuth: Gmail and Microsoft 365 do not work.

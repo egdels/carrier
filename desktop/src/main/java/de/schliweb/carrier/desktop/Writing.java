@@ -37,9 +37,12 @@ import javafx.stage.Stage;
  * when sending fails.
  */
 final class Writing {
-    /** Where the letter goes. Only {@link #like} and {@link #ended} are called on JavaFX's thread. */
+    /** Where the letter goes. Only {@link #like}, {@link #stays} and {@link #ended} are called on JavaFX's thread. */
     interface Office {
         void send(Draft draft, String id) throws IOException;
+
+        /** Once more, after {@link Collector.NoCopy}. */
+        void copy(Draft draft, String id) throws IOException;
 
         /** Keeps it on this computer, in place of what was kept before. */
         void keep(Draft draft, String id, boolean wasSending) throws IOException;
@@ -52,6 +55,9 @@ final class Writing {
 
         List<Address> like(String typed);
 
+        /** It could not be sent or saved, and stays open. */
+        void stays();
+
         /** @param isKept on this computer, to go on with */
         void ended(boolean isKept);
     }
@@ -59,17 +65,19 @@ final class Writing {
     /** That long after a change it is kept, and with it what was typed since. */
     private static final double KEEP_AFTER = 3;
 
-    /** All files together; they are kept in memory, and servers rarely take more. */
-    private static final long MOST_BYTES = 100L << 20;
+    /** All files together. With more a draft could not be opened again: see {@link Collector#LARGEST}. */
+    private static final long MOST_BYTES = 45L << 20;
 
     final Stage stage = new Stage();
-    final TextField to = new TextField();
-    final TextField cc = new TextField();
-    final TextField bcc = new TextField();
+    final People to = new People();
+    final People cc = new People();
+    final People bcc = new People();
     final TextField subject = new TextField();
     final TextArea text = new TextArea();
     final FlowPane attached = new FlowPane(8, 6);
     final Label status = new Label();
+    /** What could not be attached: stays in sight until the letter is sent, or somebody would miss it. */
+    final Label lost = new Label();
     final Button send = new Button(text("write.send"));
     final Button attach = new Button(text("write.attach"));
     private final BorderPane root = new BorderPane();
@@ -93,9 +101,10 @@ final class Writing {
     private final String id;
     private boolean isSending;
     private int loading;
-    /** What could not be attached: stays in sight until the letter is sent, or somebody would miss it. */
     private final List<String> missing = new ArrayList<>();
     private boolean isChanged;
+    private long stayed;
+    private boolean isEnded;
 
     /**
      * @param before its {@code Message-ID} if it was begun earlier, or null
@@ -153,7 +162,12 @@ final class Writing {
         HBox bottom = new HBox(10, status, attach, send);
         bottom.setAlignment(Pos.CENTER_RIGHT);
         bottom.setPadding(new Insets(8, 12, 8, 12));
-        root.setTop(new VBox(head, attached));
+        lost.setWrapText(true);
+        lost.setMinHeight(Region.USE_PREF_SIZE);
+        lost.setPadding(new Insets(0, 12, 8, 12));
+        lost.getStyleClass().add("warning");
+        lost.managedProperty().bind(lost.textProperty().isNotEmpty());
+        root.setTop(new VBox(head, attached, lost));
         root.setCenter(text);
         root.setBottom(bottom);
         if (isDark) {
@@ -181,7 +195,7 @@ final class Writing {
                 () -> subject.getText().isBlank() ? text("write.new") : subject.getText(), subject.textProperty()));
         stage.setOnCloseRequest(e -> { // also when the whole app is to end
             e.consume();
-            close();
+            askToClose();
         });
         Platform.runLater(() -> {
             if (begun.to().isEmpty()) {
@@ -211,18 +225,21 @@ final class Writing {
 
     /** As it stands there now, finished or not. */
     private Draft draft() {
-        return new Draft(begun.from(), Draft.addresses(to.getText()), Draft.addresses(cc.getText()), Draft.addresses(bcc.getText()),
+        return new Draft(begun.from(), to.read(), cc.read(), bcc.read(),
                 subject.getText(), text.getText(), begun.answered(), begun.references(), List.copyOf(files));
     }
 
-    java.util.concurrent.Future<?> keep(boolean wasSending) {
+    /** Gives what went wrong, or null if it is kept. */
+    java.util.concurrent.Future<Exception> keep(boolean wasSending) {
         keepSoon.stop();
         Draft draft = draft();
         return keeping.submit(() -> {
             try {
                 office.keep(draft, id, wasSending);
+                return null;
             } catch (IOException | RuntimeException e) {
                 Platform.runLater(() -> tell(text("write.notkept", Show.problem(e)), true));
+                return e;
             }
         });
     }
@@ -245,10 +262,25 @@ final class Writing {
     }
 
     private void end(boolean isKept) {
+        isEnded = true;
         keepSoon.stop();
         keeping.shutdown();
         stage.close();
         office.ended(isKept);
+    }
+
+    /** Also when the whole app is to end; then it may be asked twice in a row. False if it stays. */
+    boolean askToClose() {
+        if (System.nanoTime() - stayed < 500_000_000 && stayed != 0) {
+            return false;
+        }
+        close();
+        return isEnded;
+    }
+
+    /** It is being sent or saved. */
+    boolean isBusy() {
+        return isSending;
     }
 
     void close() {
@@ -257,6 +289,7 @@ final class Writing {
             return;
         }
         Dialogs.Leave what = !isChanged && files.isEmpty() && loading == 0 ? Dialogs.Leave.DISCARD : dialogs.leave();
+        stayed = what == Dialogs.Leave.STAY ? System.nanoTime() : 0;
         if (what == Dialogs.Leave.DISCARD) {
             keepSoon.stop();
             drop();
@@ -276,16 +309,24 @@ final class Writing {
         var kept = keep(isUnsure);
         new Thread(() -> {
             Exception problem = null;
+            Exception notHere = null;
             try {
-                kept.get();
+                notHere = kept.get();
                 office.toServer(draft, id);
                 drop();
-            } catch (Exception e) {
-                problem = e;
+            } catch (Throwable e) {
+                problem = known(e);
             }
             Exception e = problem;
+            Exception here = notHere;
             Platform.runLater(() -> {
                 isSending = false;
+                if (e != null && here != null) { // neither there nor here: only the window has it
+                    enable(true);
+                    office.stays();
+                    tell(text("write.savednowhere", Show.problem(e), Show.problem(here)), true);
+                    return;
+                }
                 if (e != null) {
                     dialogs.message(text("write.leave.title"), text("write.savedhere", Show.problem(e)));
                 }
@@ -311,17 +352,22 @@ final class Writing {
     private void arrived(String name, String type, byte[] content, String problem) {
         loading--;
         if (content == null) {
-            missing.add(text("write.notattached", name, problem));
+            miss(text("write.notattached", name, problem));
         } else {
             add(new Draft.File(name, type, content));
         }
-        tell(String.join("\n", missing), !missing.isEmpty());
+        tell("", false);
         send.setDisable(loading > 0);
+    }
+
+    private void miss(String words) {
+        missing.add(words);
+        lost.setText(String.join("\n", missing));
     }
 
     private void add(Draft.File file) {
         if (files.stream().mapToLong(one -> one.content().length).sum() + file.content().length > MOST_BYTES) {
-            missing.add(text("write.notattached", file.name(), text("write.toomuch")));
+            miss(text("write.notattached", file.name(), text("write.toomuch")));
             return;
         }
         files.add(file);
@@ -378,6 +424,12 @@ final class Writing {
         }
         List<Address> all = new ArrayList<>();
         for (TextField field : List.of(to, cc, bcc)) {
+            String unclear = Draft.unclear(field.getText());
+            if (!unclear.isEmpty()) {
+                tell(text("write.unclear", unclear), true);
+                field.requestFocus();
+                return;
+            }
             all.addAll(Draft.addresses(field.getText()));
         }
         if (all.isEmpty()) {
@@ -388,6 +440,9 @@ final class Writing {
         List<Address> bad = all.stream().filter(one -> !Draft.isGood(one)).toList();
         if (!bad.isEmpty()) {
             tell(text("write.badaddress", bad.get(0).toString()), true);
+            return;
+        }
+        if (!missing.isEmpty() && !dialogs.withoutFiles(String.join("\n", missing))) {
             return;
         }
         if (subject.getText().isBlank() && !dialogs.withoutSubject()) {
@@ -406,29 +461,50 @@ final class Writing {
                 kept.get();
                 office.send(draft, id);
                 drop();
-            } catch (Collector.NoCopy e) {
-                drop();
-                problem = e;
-            } catch (Exception e) {
-                problem = e;
+            } catch (Throwable e) {
+                problem = known(e);
             }
             Exception e = problem;
-            Platform.runLater(() -> sent(e));
+            Platform.runLater(() -> sent(draft, e));
         }, "send").start();
     }
 
-    private void sent(Exception problem) {
+    /** What is thrown when the memory is full is no {@link Exception}. */
+    private static Exception known(Throwable e) {
+        return e instanceof Exception known ? known : new IOException(e);
+    }
+
+    private void copy(Draft draft) {
+        new Thread(() -> {
+            Exception problem = null;
+            try {
+                office.copy(draft, id);
+                drop();
+            } catch (Throwable e) {
+                problem = new Collector.NoCopy(e instanceof IOException known ? known : new IOException(e));
+            }
+            Exception e = problem;
+            Platform.runLater(() -> sent(draft, e));
+        }, "copy").start();
+    }
+
+    private void sent(Draft draft, Exception problem) {
+        if (problem instanceof Collector.NoCopy copy) {
+            // The text is only here now: it goes when somebody says so.
+            if (dialogs.copy(copy.hasNoFolder() ? text("write.nofolder") : text("write.nocopy", Show.problem((Exception) copy.getCause())))) {
+                copy(draft);
+                return;
+            }
+            drop();
+        }
         isSending = false;
         if (problem == null || problem instanceof Collector.NoCopy) {
             tell(text("write.sent"), false);
-            if (problem instanceof Collector.NoCopy copy) { // before closing: with its last window the app ends
-                dialogs.message(text("write.sent"), copy.hasNoFolder() ? text("write.nofolder")
-                        : text("write.nocopy", Show.problem((Exception) copy.getCause())));
-            }
             end(false);
             return;
         }
         enable(true);
+        office.stays();
         isUnsure |= problem instanceof Smtp.Unsure;
         keep(isUnsure);
         if (problem instanceof Smtp.Unsure) {
@@ -455,6 +531,27 @@ final class Writing {
         status.getStyleClass().remove("warning");
         if (isBad) {
             status.getStyleClass().add("warning");
+        }
+    }
+
+    /** A field for addresses. */
+    static final class People extends TextField {
+        /** What is copied from a list has one in each line; without a comma between them, some would be left out. */
+        @Override
+        public void paste() {
+            String copied = javafx.scene.input.Clipboard.getSystemClipboard().getString();
+            if (copied != null) {
+                paste(copied);
+            }
+        }
+
+        void paste(String copied) {
+            replaceSelection(copied.strip().replaceAll("\\s*[,;]?\\s*[\\r\\n]+\\s*", ", "));
+        }
+
+        /** What cannot be read for sure stays as it stands there. */
+        List<Address> read() {
+            return Draft.unclear(getText()).isEmpty() ? Draft.addresses(getText()) : List.of(new Address("", getText().strip()));
         }
     }
 }

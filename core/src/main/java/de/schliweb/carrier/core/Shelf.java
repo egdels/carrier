@@ -72,11 +72,24 @@ public final class Shelf implements Closeable {
     private int keptPiece = -1;
     private byte[] kept;
 
-    /** Opens it; what cannot be read is thrown away, since the server has it all. */
     public static Shelf open(Path directory, byte[] key) throws IOException {
+        return open(directory, key, null);
+    }
+
+    /**
+     * Opens it; what cannot be read is thrown away, since the server has it all.
+     *
+     * @param mark the last {@link #mark} somebody has kept elsewhere, or null: files from before that are not taken
+     */
+    static Shelf open(Path directory, byte[] key, String mark) throws IOException {
         Files.createDirectories(directory);
         try {
-            return new Shelf(directory, key);
+            Shelf shelf = new Shelf(directory, key);
+            if (mark != null && shelf.isBefore(mark)) {
+                shelf.close();
+                throw new IOException("an older state was put back");
+            }
+            return shelf;
         } catch (IOException | RuntimeException e) {
             deleteAll(directory, -1);
             return new Shelf(directory, key);
@@ -95,7 +108,9 @@ public final class Shelf implements Closeable {
             }
             check();
             int alive = entries.values().stream().mapToInt(Map::size).sum();
-            if (events > 2 * alive + WASTE_ALLOWED) {
+            long used = entries.values().stream().flatMap(all -> all.values().stream())
+                    .mapToLong(e -> (long) e.place().foldedSize() + e.place().textSize()).sum();
+            if (events > 2 * alive + WASTE_ALLOWED || texts.size() > 1.6 * used + (4 << 20)) {
                 compact();
             } else {
                 deleteAll(directory, generation);
@@ -104,6 +119,18 @@ public final class Shelf implements Closeable {
             close();
             throw e;
         }
+    }
+
+    /** How far it has come. It only grows, but for being written anew under a higher number. */
+    synchronized String mark() throws IOException {
+        sync();
+        return generation + " " + letters.id() + " " + letters.count();
+    }
+
+    private boolean isBefore(String mark) {
+        String[] parts = mark.split(" ");
+        int its = Integer.parseInt(parts[0]);
+        return generation < its || generation == its && (!letters.id().equals(parts[1]) || letters.count() < Integer.parseInt(parts[2]));
     }
 
     private Path file(String name, int number) {
@@ -193,7 +220,7 @@ public final class Shelf implements Closeable {
     private void put(Entry entry) throws IOException {
         TreeMap<Long, Entry> folder = entries.get(entry.folder());
         if (folder == null) {
-            throw new IOException("no folder " + entry.folder());
+            return; // it went while its letters were on their way
         }
         Entry before = folder.put(entry.uid(), entry);
         count(entry.folder(), (entry.is(Entry.SEEN) ? 0 : 1) - (before == null || before.is(Entry.SEEN) ? 0 : 1));
@@ -300,11 +327,37 @@ public final class Shelf implements Closeable {
         });
     }
 
-    /** Notes up to which change the folder was read. Another uidValidity: its letters are others now. */
-    synchronized void setState(int folder, long uidValidity, long modSeq) throws IOException {
+    /** They keep their letters. */
+    synchronized void rename(Map<String, String> names) throws IOException {
+        happen(out -> {
+            for (Folder one : folders.values()) {
+                String now = names.get(one.name());
+                if (now != null) {
+                    write(out, new Folder(one.number(), now, one.shown(), one.role(), one.uidValidity(), one.modSeq()));
+                }
+            }
+        });
+    }
+
+    /**
+     * Notes up to which change the folder was read. Another uidValidity: its letters are others now. Then the folder
+     * gets another number, so that whoever still speaks of the old ones means none of the new.
+     *
+     * @return its number
+     */
+    synchronized int setState(int folder, long uidValidity, long modSeq) throws IOException {
         Folder before = folders.get(folder);
         if (before == null || before.uidValidity() == uidValidity && before.modSeq() == modSeq) {
-            return;
+            return folder;
+        }
+        if (before.uidValidity() != uidValidity && before.uidValidity() != 0) {
+            int fresh = nextFolder;
+            happen(out -> {
+                out.writeByte(FOLDER_GONE);
+                out.writeInt(folder);
+                write(out, new Folder(fresh, before.name(), before.shown(), before.role(), uidValidity, modSeq));
+            });
+            return fresh;
         }
         happen(out -> {
             if (before.uidValidity() != uidValidity && !entries.get(folder).isEmpty()) {
@@ -313,6 +366,7 @@ public final class Shelf implements Closeable {
             }
             write(out, before.with(uidValidity, modSeq));
         });
+        return folder;
     }
 
     public synchronized Folder folder(int number) {
@@ -349,7 +403,20 @@ public final class Shelf implements Closeable {
         return all;
     }
 
-    synchronized void add(List<Fresh> fresh) throws IOException {
+    synchronized void add(List<Fresh> all) throws IOException {
+        add(all, false);
+    }
+
+    /** @param isAgain they were here before; one that has gone meanwhile does not come back by this */
+    synchronized void add(List<Fresh> all, boolean isAgain) throws IOException {
+        List<Fresh> fresh = new ArrayList<>();
+        for (Fresh one : all) {
+            Entry before = entry(one.entry().folder(), one.entry().uid());
+            if (folders.containsKey(one.entry().folder()) && (before != null || !isAgain)) {
+                // its marks may have changed while it was on its way
+                fresh.add(before == null ? one : new Fresh(one.entry().withFlags(before.flags()), one.text()));
+            }
+        }
         int at = 0;
         while (at < fresh.size()) {
             ByteArrayOutputStream folded = new ByteArrayOutputStream();
@@ -385,6 +452,18 @@ public final class Shelf implements Closeable {
                     out.writeInt(folder);
                     out.writeLong(one.getKey());
                     out.writeInt(one.getValue());
+                }
+            }
+        });
+    }
+
+    /** For flags that are known here only. */
+    synchronized void mark(int folder, Collection<Long> uids, int flag) throws IOException {
+        happen(out -> {
+            for (long uid : uids) {
+                Entry e = entry(folder, uid);
+                if (e != null && !e.is(flag)) {
+                    write(out, new Entry(folder, uid, e.arrived(), e.size(), e.flags() | flag, e.from(), e.to(), e.subject(), e.preview(), e.place()));
                 }
             }
         });

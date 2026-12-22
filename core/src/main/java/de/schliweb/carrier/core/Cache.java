@@ -47,7 +47,7 @@ final class Cache {
         if (!Files.exists(file)) {
             return null;
         }
-        try (Sealed sealed = new Sealed(file, key)) {
+        try (Sealed sealed = new Sealed(file, key, "opened/" + file.getFileName(), false)) {
             byte[] letter = sealed.get(0);
             Files.setLastModifiedTime(file, FileTime.fromMillis(System.currentTimeMillis()));
             return letter;
@@ -67,10 +67,11 @@ final class Cache {
     synchronized void put(String name, byte[] letter) throws IOException {
         Path fresh = Files.createTempFile(directory, "new", ".tmp");
         try {
-            try (Sealed sealed = new Sealed(fresh, key)) {
+            Path file = file(name);
+            try (Sealed sealed = new Sealed(fresh, key, "opened/" + file.getFileName(), false)) {
                 sealed.add(letter);
             }
-            Files.move(fresh, file(name), StandardCopyOption.REPLACE_EXISTING);
+            Files.move(fresh, file, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(fresh);
         }

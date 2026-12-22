@@ -327,7 +327,7 @@ class Workshop implements AutoCloseable, Digest.Maker {
                 .map(a -> new Letter.Attachment(a.number(), a.name(), a.type(), a.size(), false)).toList();
         return new Letter(all.subject(), all.from(), all.to(), all.cc(), all.bcc(), all.replyTo(), all.messageId(),
                 all.references(), all.date(), List.of(one),
-                attachments, all.remoteImages(), all.isCut());
+                attachments, all.remoteImages(), all.isCut(), "");
     }
 
     private boolean isYes() throws IOException {

@@ -15,10 +15,11 @@ import java.util.Map;
  * @param date as the sender says, or empty
  * @param remoteImages pictures that were not fetched
  * @param isCut there was more than is shown
+ * @param plain the text as it was written, if there is nothing else and it did not come by mail: a draft
  */
 public record Letter(String subject, List<Address> from, List<Address> to, List<Address> cc, List<Address> bcc, List<Address> replyTo,
         String messageId, List<String> references, String date, List<Block> blocks, List<Attachment> attachments,
-        int remoteImages, boolean isCut) {
+        int remoteImages, boolean isCut, String plain) {
 
     /**
      * @param number its place in the letter, for asking for it
@@ -69,11 +70,16 @@ public record Letter(String subject, List<Address> from, List<Address> to, List<
             if (body.type.equals("text/html")) {
                 Html.Result html = Html.read(text, reading::byContentId);
                 blocks.addAll(html.blocks);
+                if (html.blocks.isEmpty() && html.hasHidden) { // better too much than an empty letter
+                    isCut = reading.plain == null;
+                    if (reading.plain != null) {
+                        blocks.addAll(plain(reading.plain, reading.plain.text()));
+                    }
+                }
                 remote += html.remoteImages;
                 isCut |= html.isCut;
             } else {
-                blocks.addAll(PlainText.blocks(text, "flowed".equalsIgnoreCase(body.parameters.get("format")),
-                        "yes".equalsIgnoreCase(body.parameters.get("delsp"))));
+                blocks.addAll(plain(body, text));
             }
         }
         List<Integer> shown = blocks.stream().filter(b -> b.kind() == Block.Kind.IMAGE).map(Block::image).toList();
@@ -85,8 +91,18 @@ public record Letter(String subject, List<Address> from, List<Address> to, List<
         Letter letter = new Letter(Clean.line(Codes.words(root.header("subject"))),
                 Address.list(root.header("from")), Address.list(root.header("to")), Address.list(root.header("cc")),
                 Address.list(root.header("bcc")), Address.list(root.header("reply-to")),
-                Draft.ids(root.header("message-id")).stream().findFirst().orElse(""), references(root), Clean.line(root.header("date")), blocks, attachments, remote, isCut);
+                Draft.ids(root.header("message-id")).stream().findFirst().orElse(""), references(root), Clean.line(root.header("date")), blocks, attachments, remote, isCut,
+                reading.bodies.size() == 1 && reading.bodies.get(0).type.equals("text/plain") && !isFlowed(reading.bodies.get(0))
+                        && root.header("received").isEmpty() ? Clean.text(Digest.cut(reading.bodies.get(0).text(), MOST_TEXT)) : "");
         return new Opened(letter, reading.others);
+    }
+
+    private static boolean isFlowed(Part body) {
+        return "flowed".equalsIgnoreCase(body.parameters.get("format"));
+    }
+
+    private static List<Block> plain(Part body, String text) {
+        return PlainText.blocks(Digest.cut(text, MOST_TEXT), isFlowed(body), "yes".equalsIgnoreCase(body.parameters.get("delsp")));
     }
 
     private static List<String> references(Part root) {
@@ -113,6 +129,8 @@ public record Letter(String subject, List<Address> from, List<Address> to, List<
         final List<Part> bodies = new ArrayList<>();
         final List<Part> others = new ArrayList<>();
         final Map<String, Integer> byId = new HashMap<>();
+        /** The same without HTML, or null. */
+        Part plain;
 
         int byContentId(String id) {
             return byId.getOrDefault(id.strip().toLowerCase(Locale.ROOT), -1);
@@ -131,8 +149,9 @@ public record Letter(String subject, List<Address> from, List<Address> to, List<
                 for (Part one : part.parts) {
                     if (one == best) {
                         look(one, true, depth + 1);
-                    } else if (!canShow(one)) {
-                        attach(one); // an invitation, for example
+                    } else {
+                        plain = plain == null && one.type.equals("text/plain") && !one.isAttachment() ? one : plain;
+                        attachRest(one); // an invitation, for example
                     }
                 }
             } else if (!part.parts.isEmpty()) {
@@ -142,6 +161,15 @@ public record Letter(String subject, List<Address> from, List<Address> to, List<
             } else if (part.type.startsWith("multipart/")) {
                 bodies.add(part); // without its parts: better as it is than not at all
             } else {
+                attach(part);
+            }
+        }
+
+        /** All but the text, which is shown in another form. */
+        private void attachRest(Part part) {
+            if (!part.parts.isEmpty()) {
+                part.parts.forEach(this::attachRest);
+            } else if (!canShow(part)) {
                 attach(part);
             }
         }
@@ -159,12 +187,12 @@ public record Letter(String subject, List<Address> from, List<Address> to, List<
         }
 
         private static boolean canShow(Part part) {
-            return part.type.equals("text/html") || part.type.equals("text/plain")
+            return (part.type.equals("text/html") || part.type.equals("text/plain")) && !part.isAttachment()
                     || part.parts.stream().anyMatch(Reading::canShow);
         }
 
         private static boolean hasHtml(Part part) {
-            return part.type.equals("text/html") || part.parts.stream().anyMatch(Reading::hasHtml);
+            return part.type.equals("text/html") && !part.isAttachment() || part.parts.stream().anyMatch(Reading::hasHtml);
         }
     }
 }

@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.ToIntFunction;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -37,8 +38,9 @@ final class Html {
     // Compiled once: a letter easily has thousands of elements with a style.
     private static final Pattern SPACE = Pattern.compile("\\s+");
     private static final Pattern BOLD = Pattern.compile("font-weight:(?:bold|[6-9]00)");
-    private static final Pattern TOO_SMALL = Pattern.compile("(?:^|;)(?:font-size:0(?:px|pt|em|%)?"
-            + "|max-(?:height|width):0(?:px)?|opacity:0(?:\\.0+)?)(?:!important)?(?:;|$)");
+    private static final Pattern TOO_SMALL = Pattern.compile("(?:^|;)(?:max-height|max-width|opacity):0(?:\\.0+)?(?:px)?(?:!important)?(?:;|$)");
+    private static final Pattern SIZE = Pattern.compile("(?:^|;)font-size:([^;!]*)");
+    private static final Pattern ZERO = Pattern.compile("0*(?:\\.0*)?(?:[a-z]+|%)?");
 
     static final class Node {
         /** Its style without spaces, once it was asked for. */
@@ -65,6 +67,8 @@ final class Html {
         /** Pictures that would have been fetched from somewhere. */
         int remoteImages;
         boolean isCut;
+        /** There was something one is not meant to see. */
+        boolean hasHidden;
     }
 
     private final ToIntFunction<String> imageByContentId;
@@ -74,6 +78,8 @@ final class Html {
     private int quote;
     private int indent;
     private String bullet = "";
+    /** Written in size 0. Unlike {@link #isHidden}, what is inside may have a size of its own again. */
+    private boolean isTiny;
 
     private record Style(boolean bold, boolean italic, boolean mono, boolean struck, boolean pre, int heading,
             String link) {}
@@ -283,15 +289,46 @@ final class Html {
     // ---- From the tree to blocks
 
     private void walk(Node node, Style style) {
+        boolean before = isTiny;
+        isTiny = isTiny(node, before);
+        walkIn(node, style);
+        isTiny = before;
+    }
+
+    /** Many letters have it so around everything, for no gaps between columns and pictures. */
+    private static boolean isTiny(Node node, boolean isAround) {
+        String css = css(node);
+        String size = "";
+        if (css.contains("font-size:")) {
+            Matcher found = SIZE.matcher(css);
+            while (found.find()) {
+                size = found.group(1);
+            }
+        }
+        if (size.isEmpty() || size.equals("inherit") || isAround && (size.endsWith("%") || size.endsWith("em") && !size.endsWith("rem"))) {
+            return isAround;
+        }
+        return Character.isDigit(size.charAt(0)) && ZERO.matcher(size).matches();
+    }
+
+    private void walkIn(Node node, Style style) {
         if (result.blocks.size() > MOST_BLOCKS) {
             result.isCut = true;
             return;
         }
         if (node.text != null) {
-            add(Clean.text(node.text), style);
+            if (isTiny) {
+                result.hasHidden |= !node.text.isBlank();
+            } else {
+                add(Clean.text(node.text), style);
+            }
             return;
         }
-        if (LEFT_OUT.contains(node.name) && !node.name.equals("html") || isHidden(node)) {
+        if (LEFT_OUT.contains(node.name) && !node.name.equals("html")) {
+            return;
+        }
+        if (isHidden(node)) {
+            result.hasHidden = true;
             return;
         }
         switch (node.name) {
@@ -378,7 +415,8 @@ final class Html {
     private static boolean isHidden(Node node) {
         String css = css(node);
         return node.values.containsKey("hidden") || css.contains("display:none") || css.contains("visibility:hidden")
-                || css.contains(":0") && TOO_SMALL.matcher(css).find();
+                || css.contains(":0") && (css.contains("overflow:hidden") || css.contains("opacity:"))
+                        && TOO_SMALL.matcher(css).find();
     }
 
     private void add(String text, Style style) {
@@ -460,6 +498,7 @@ final class Html {
                     return false;
                 }
                 Html inner = new Html(imageByContentId);
+                inner.isTiny = isTiny(row, isTiny);
                 inner.walk(cell, new Style(false, false, false, false, false, 0, ""));
                 inner.close(false, 0);
                 List<Block.Run> all = new ArrayList<>();

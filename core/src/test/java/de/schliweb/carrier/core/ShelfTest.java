@@ -286,4 +286,94 @@ public class ShelfTest {
         Sealed.warmUp();
         System.out.printf("MEASURE warming up once more: %d ms%n", (System.nanoTime() - start) / 1_000_000);
     }
+
+    /** A copy of one file in the place of another: with the same key it could be read. */
+    @Test
+    public void noFileCanBePutInThePlaceOfAnother() throws Exception {
+        Path at = folder.newFolder().toPath();
+        Cache cache = new Cache(at, key, 1 << 20);
+        cache.put("a", new byte[] {1});
+        Path one = at.resolve(java.util.Objects.requireNonNull(at.toFile().list())[0]);
+        cache.put("b", new byte[] {2});
+        for (String name : java.util.Objects.requireNonNull(at.toFile().list())) {
+            Files.copy(one, at.resolve(name), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        assertEquals(1, cache.get("a")[0]);
+        assertEquals(null, cache.get("b"));
+    }
+
+    /** The disk was full, and then it was not: what was left behind the end is no harm. */
+    @Test
+    public void restsBehindTheEndAreTakenOff() throws Exception {
+        Path at = folder.getRoot().toPath().resolve("y");
+        try (Sealed sealed = new Sealed(at, key)) {
+            sealed.add(new byte[10]);
+        }
+        byte[] rest = new byte[50];
+        java.util.Arrays.fill(rest, (byte) 0xFF);
+        Files.write(at, rest, java.nio.file.StandardOpenOption.APPEND);
+        try (Sealed sealed = new Sealed(at, key)) {
+            assertEquals(1, sealed.count());
+            sealed.add(new byte[3]);
+        }
+        try (Sealed sealed = new Sealed(at, key)) {
+            assertEquals(3, sealed.get(1).length);
+        }
+    }
+
+    /** What 1.3.0 has written stays readable: 24,000 letters are not fetched again for nothing. */
+    @Test
+    public void filesOfTheVersionBeforeAreRead() throws Exception {
+        Path at = folder.getRoot().toPath().resolve("old");
+        byte[] id = new byte[16];
+        var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(key, "HmacSHA256"));
+        mac.update("Carrier file".getBytes(StandardCharsets.US_ASCII));
+        var cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(mac.doFinal(id), "AES"),
+                new javax.crypto.spec.GCMParameterSpec(128, new byte[12]));
+        cipher.updateAAD(java.nio.ByteBuffer.allocate(24).put(id).putLong(20).array());
+        byte[] sealed = cipher.doFinal("alt".getBytes(StandardCharsets.UTF_8));
+        Files.write(at, java.nio.ByteBuffer.allocate(20 + 4 + 12 + sealed.length).put(new byte[] {'O', 'A', 'L', 1}).put(id)
+                .putInt(12 + sealed.length).put(new byte[12]).put(sealed).array());
+        try (Sealed now = new Sealed(at, key)) {
+            assertEquals("alt", new String(now.get(0), StandardCharsets.UTF_8));
+            now.add(new byte[] {7});
+        }
+        try (Sealed now = new Sealed(at, key)) {
+            assertEquals(7, now.get(1)[0]);
+        }
+    }
+
+    @Test
+    public void olderFilesPutBackAreNotTaken() throws Exception {
+        java.nio.file.Path at = folder.newFolder().toPath();
+        java.nio.file.Path old = folder.newFolder().toPath();
+        byte[] key = new byte[32];
+        String mark;
+        try (Shelf shelf = Shelf.open(at, key)) {
+            shelf.setFolders(List.of(new Shelf.Folder(0, "INBOX", "INBOX", "inbox", 0, 0)));
+        }
+        copy(at, old);
+        try (Shelf shelf = Shelf.open(at, key)) {
+            int inbox = shelf.folders().get(0).number();
+            shelf.add(List.of(new Shelf.Fresh(new Entry(inbox, 1, 1, 9, 0, "a", "", "b", "c", null), "d")));
+            mark = shelf.mark();
+        }
+        try (Shelf shelf = Shelf.open(at, key, mark)) {
+            assertEquals(1, shelf.count(shelf.folders().get(0).number()));
+        }
+        copy(old, at);
+        try (Shelf shelf = Shelf.open(at, key, mark)) {
+            assertEquals("everything comes anew", List.of(), shelf.folders());
+        }
+    }
+
+    private static void copy(java.nio.file.Path from, java.nio.file.Path to) throws Exception {
+        try (var all = java.nio.file.Files.list(from)) {
+            for (java.nio.file.Path one : all.toList()) {
+                java.nio.file.Files.copy(one, to.resolve(one.getFileName()), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+    }
 }

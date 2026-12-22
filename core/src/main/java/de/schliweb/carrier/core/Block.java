@@ -42,9 +42,42 @@ public record Block(Kind kind, int quote, int indent, String bullet, List<Run> r
 
     /** All of them as one text. */
     public static String text(List<Block> blocks) {
+        return text(blocks, false);
+    }
+
+    /** As {@link #text()}, with the addresses behind the words that lead there. */
+    private String textWithLinks() {
+        Block with = new Block(kind, quote, indent, bullet, withLinks(runs), image,
+                rows.stream().map(row -> row.stream().map(Block::withLinks).toList()).toList());
+        return with.text();
+    }
+
+    private static List<Run> withLinks(List<Run> runs) {
+        List<Run> all = new java.util.ArrayList<>();
+        StringBuilder words = new StringBuilder();
+        for (int i = 0; i < runs.size(); i++) {
+            Run run = runs.get(i);
+            all.add(run);
+            words.append(run.text());
+            boolean isLast = i + 1 == runs.size() || !runs.get(i + 1).link().equals(run.link());
+            if (isLast) {
+                if (!run.link().isEmpty() && !bare(words.toString()).equals(bare(run.link()))) {
+                    all.add(Run.plain(" <" + run.link() + ">"));
+                }
+                words.setLength(0);
+            }
+        }
+        return all;
+    }
+
+    private static String bare(String link) {
+        return link.strip().toLowerCase(java.util.Locale.ROOT).replaceFirst("^(?:https?://|mailto:)", "").replaceFirst("/$", "");
+    }
+
+    static String text(List<Block> blocks, boolean withLinks) {
         StringBuilder out = new StringBuilder();
         for (Block block : blocks) {
-            String text = block.text();
+            String text = withLinks ? block.textWithLinks() : block.text();
             if (block.quote() > 0) {
                 String mark = "> ".repeat(block.quote());
                 text = mark + text.replace("\n", "\n" + mark);

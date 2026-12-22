@@ -116,8 +116,16 @@ final class Window {
     private final List<Item> news = new ArrayList<>();
     /** Letters begun and neither sent nor thrown away, that are not open. */
     private List<Drafts.Kept> unsent = List.of();
-    private final Map<Spot, Writing> resumed = new HashMap<>();
+    private record Open(String account, Spot replaced, Writing writing) {}
+
+    /** By their names here. */
+    private final Map<String, Open> open = new java.util.LinkedHashMap<>();
+    boolean isLeaving;
+    /** The number of the letter the {@link Workshop} has open; of the thread for letters only. */
+    private int inWorkshop;
     private volatile Contacts contacts;
+    /** Where {@link #reading} was when it was opened: folders may get other numbers. */
+    private Spot readingSpot = Spot.NONE;
     private static final javafx.scene.input.DataFormat LETTERS = new javafx.scene.input.DataFormat("application/x-carrier-letters");
 
     private final Opener opener;
@@ -288,6 +296,11 @@ final class Window {
         }));
         day.setCycleCount(javafx.animation.Animation.INDEFINITE);
         day.play();
+        stage.setOnCloseRequest(e -> {
+            if (!mayLeave()) {
+                e.consume();
+            }
+        });
         stage.setScene(scene);
         stage.setTitle("Carrier");
         stage.setMinWidth(700);
@@ -330,6 +343,8 @@ final class Window {
                 result = task.run();
             } catch (Exception e) {
                 problem = e;
+            } catch (Error e) { // out of memory, for example
+                problem = new IOException(e);
             }
             T its = result;
             Exception e = problem;
@@ -392,6 +407,19 @@ final class Window {
                 Platform.runLater(() -> newAccount(true));
             }
         });
+    }
+
+    /** Letters being written are asked about first; one that stays keeps the app open. */
+    boolean mayLeave() {
+        isLeaving = true;
+        for (Open one : List.copyOf(open.values())) {
+            one.writing().stage.toFront();
+            if (!one.writing().askToClose() && !one.writing().isBusy()) {
+                isLeaving = false;
+                return false;
+            }
+        }
+        return open.isEmpty(); // else it ends once the last one is saved
     }
 
     void close() {
@@ -457,10 +485,13 @@ final class Window {
             Account account = one.account();
             words.add((all.size() > 1 ? account.name() + ": " : "") + Show.state(state));
             switch (state.doing()) {
-                case LOGIN_REFUSED, NO_PASSWORD -> bar(account.name() + ": " + Show.state(state), text("password.enter"),
+                case LOGIN_REFUSED, NO_PASSWORD -> bar(desk.isChangedElsewhere(account.id())
+                        ? text("account.changedelsewhere", account.name(), account.host(), account.sender() == null ? "–" : account.sender().host())
+                        : account.name() + ": " + Show.state(state), text("password.enter"),
                         () -> dialogs.password(account).ifPresent(password -> put(account, password)));
                 case UNKNOWN_CERTIFICATE -> bar(account.name() + ": " + Show.state(state), text("certificate.look"), () -> {
-                    if (state.reason() instanceof Tls.Unknown unknown && dialogs.certificate(account.host(), unknown)) {
+                    if (state.reason() instanceof Tls.Unknown unknown && dialogs.certificate(account.host(), unknown,
+                            !one.shelf().folders().isEmpty())) { // it was there before, without having been asked about
                         put(account.withPin(unknown.fingerprint()), null);
                     }
                 });
@@ -471,7 +502,7 @@ final class Window {
             Collector its = desk.collector(one.account());
             if (its != null) {
                 String name = one.draft().subject().isBlank() ? text("letter.nosubject") : one.draft().subject();
-                bar(text(one.wasSending() ? "unsent.maybe" : "unsent", name, Show.full(one.time())),
+                bar(text(desk.isOld(one) ? "unsent.old" : one.wasSending() ? "unsent.maybe" : "unsent", name, Show.full(one.time())),
                         List.of(new Act(text("paper.resume"), () -> goOn(its, one)), new Act(text("write.discard.yes"), () -> discard(one))));
             }
         }
@@ -562,6 +593,10 @@ final class Window {
     }
 
     private void removeAccount(Account account) {
+        if (open.values().stream().anyMatch(one -> one.account().equals(account.id()))) {
+            dialogs.message(text("account.remove"), text("account.writing", account.name()));
+            return;
+        }
         if (!dialogs.remove(account)) {
             return;
         }
@@ -699,6 +734,12 @@ final class Window {
                 MenuItem empty = new MenuItem(text("trash.empty"));
                 empty.setOnAction(e -> emptyTrash(place));
                 setContextMenu(new ContextMenu(empty));
+            } else if (Collector.isOwn(place.folder())) {
+                MenuItem rename = new MenuItem(text("folder.rename.menu"));
+                rename.setOnAction(e -> renameFolder(place));
+                MenuItem gone = new MenuItem(text("folder.delete.menu"));
+                gone.setOnAction(e -> deleteFolder(place));
+                setContextMenu(new ContextMenu(rename, gone));
             }
             unread.setText(place.unread() == 0 ? "" : String.valueOf(place.unread()));
             unread.setVisible(place.unread() > 0);
@@ -902,7 +943,9 @@ final class Window {
     /** "Erika <erika@example.org>" without the address, for the list only. */
     static String shortly(String address) {
         int at = address.indexOf(" <");
-        return at <= 0 ? address : address.substring(0, at);
+        String name = at <= 0 ? address : address.substring(0, at);
+        // "service@bank.example <x@evil.example>": then the real one, there is no room for both
+        return at > 0 && name.contains("@") && address.endsWith(">") ? address.substring(address.lastIndexOf('<') + 1, address.length() - 1) : name;
     }
 
     // ---- What is changed
@@ -1000,6 +1043,37 @@ final class Window {
             }
         }
         move(rest, collector -> collector.make("trash"), text("folder.trash"));
+    }
+
+    void renameFolder(Place place) {
+        Collector collector = desk.collector(place.account());
+        String before = place.name().substring(place.name().lastIndexOf(" / ") < 0 ? 0 : place.name().lastIndexOf(" / ") + 3);
+        if (collector != null) {
+            dialogs.renamed(before).ifPresent(name -> work(changes, () -> {
+                collector.renameFolder(place.folder().number(), name);
+                return null;
+            }, (nothing, problem) -> changed(List.of(), problem, "folder.rename.failed")));
+        }
+    }
+
+    void deleteFolder(Place place) {
+        Collector collector = desk.collector(place.account());
+        int number = place.folder().number();
+        if (collector == null || !dialogs.deleteFolder(place.name(), collector.shelf().count(number))) {
+            return;
+        }
+        forgetUndo();
+        status.setText(text("folder.deleting", place.name())); // with many letters it takes a while
+        work(changes, () -> {
+            collector.deleteFolder(number);
+            return null;
+        }, (nothing, problem) -> {
+            if (reading != null && reading.collector() == collector && reading.entry().folder() == number) {
+                endReading();
+            }
+            showStates();
+            changed(List.of(), problem, "folder.delete.failed");
+        });
     }
 
     private void emptyTrash(Place place) {
@@ -1175,6 +1249,7 @@ final class Window {
     private void read(Item item) {
         seen.stop();
         reading = item;
+        readingSpot = item.collector().spot(item.entry());
         int number = ++letterNumber;
         Entry entry = item.entry();
         List<String> terms = Folded.terms(search.getText());
@@ -1186,7 +1261,10 @@ final class Window {
             Exception problem = null;
             try {
                 Workshop workshop = desk.reading();
-                Letter letter = workshop.open(item.collector().letter(entry));
+                byte[] raw = item.collector().letter(entry);
+                inWorkshop = 0;
+                Letter letter = workshop.open(raw);
+                inWorkshop = letter == null ? 0 : number;
                 if (letter != null) {
                     return new Read(letter, null, null, workshop.isShutIn());
                 }
@@ -1220,7 +1298,7 @@ final class Window {
     }
 
     private void fetchPicture(int number, int picture) {
-        work(letters, () -> number == letterNumber ? desk.reading().picture(picture) : null, (shown, problem) -> {
+        work(letters, () -> number == letterNumber && paper.hasRoom() ? desk.reading().picture(picture) : null, (shown, problem) -> {
             if (number == letterNumber) {
                 paper.picture(picture, shown);
             }
@@ -1288,7 +1366,15 @@ final class Window {
                 sent(collector);
             }
 
+            private volatile boolean isDone;
+
+            @Override
+            public void copy(Draft draft, String id) throws IOException {
+                collector().copy(draft, id);
+            }
+
             private void sent(Collector collector) {
+                isDone = true;
                 try {
                     collector.markAnswered(answered);
                 } catch (IOException e) {
@@ -1310,6 +1396,7 @@ final class Window {
             @Override
             public void toServer(Draft draft, String id) throws IOException {
                 collector().saveDraft(draft, id, replaced);
+                isDone = true;
             }
 
             @Override
@@ -1318,16 +1405,26 @@ final class Window {
             }
 
             @Override
+            public void stays() {
+                isLeaving = false;
+            }
+
+            @Override
             public void ended(boolean isKept) {
-                resumed.remove(replaced);
-                if (isKept && !isClosed) {
-                    findUnsent();
+                open.remove(key);
+                if (isClosed) {
+                    return;
+                }
+                if (isDone && reading != null && !replaced.equals(Spot.NONE) && replaced.equals(readingSpot)) {
+                    endReading(); // what is shown there is not the letter any more
+                }
+                findUnsent(); // also if it is not kept: it may have been found just before
+                if (isLeaving && open.isEmpty()) {
+                    stage.close();
                 }
             }
         }, dialogsFor, root.getStyleClass().contains("dark"));
-        if (!replaced.equals(Spot.NONE)) {
-            resumed.put(replaced, writing);
-        }
+        open.put(key, new Open(account.id(), replaced, writing));
         showWriting.accept(writing);
         then.accept(writing);
     }
@@ -1335,7 +1432,7 @@ final class Window {
     /** What a crash or a missing connection has left behind. */
     private void findUnsent() {
         work(lists, () -> desk.drafts().all(), (all, problem) -> {
-            unsent = all == null ? List.of() : new ArrayList<>(all);
+            unsent = all == null ? List.of() : all.stream().filter(one -> !open.containsKey(one.key())).toList();
             showStates();
         });
     }
@@ -1346,6 +1443,11 @@ final class Window {
     }
 
     private void goOn(Collector collector, Drafts.Kept one) {
+        if (open.containsKey(one.key())) {
+            open.get(one.key()).writing().stage.toFront();
+            forget(one);
+            return;
+        }
         write(collector.account(), one.answered(), one.replaced(), one, account -> one.draft(), writing -> forget(one));
     }
 
@@ -1376,11 +1478,17 @@ final class Window {
         long arrived = reading.entry().arrived();
         String from = Draft.written(letter.from());
         int number = letterNumber;
-        Spot spot = reading.collector().spot(reading.entry());
+        Spot spot = readingSpot;
         boolean isResumed = kind == Paper.Answer.RESUME;
         boolean isAnswer = kind == Paper.Answer.SENDER || kind == Paper.Answer.ALL;
-        if (isResumed && resumed.containsKey(spot)) {
-            resumed.get(spot).stage.toFront(); // two would replace each other
+        Writing other = open.values().stream().filter(one -> isResumed && one.replaced().equals(spot)).map(Open::writing).findFirst().orElse(null);
+        if (other != null) {
+            other.stage.toFront(); // two would replace each other
+            return;
+        }
+        Item its = reading;
+        if (now == null || isResumed && now.shelf().list(its.entry().folder()).stream().noneMatch(one -> one.uid() == its.entry().uid())) {
+            endReading(); // gone on with, sent or deleted elsewhere
             return;
         }
         write(now.account(), isAnswer ? spot : Spot.NONE, isResumed ? spot : Spot.NONE, null, account -> isResumed
@@ -1393,7 +1501,7 @@ final class Window {
             }
             for (Letter.Attachment one : letter.attachments()) {
                 writing.await(one.name());
-                work(letters, () -> number == letterNumber ? desk.reading().content(one.number()) : null,
+                work(letters, () -> number == inWorkshop ? desk.reading().content(one.number()) : null,
                         (content, problem) -> writing.arrived(one.name(), one.type(), content));
             }
         });

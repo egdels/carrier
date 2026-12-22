@@ -49,6 +49,13 @@ final class Desk implements AutoCloseable {
     private final Workshop reading = new Workshop();
     private final Drafts drafts;
     private final Properties settings;
+    /** How far everything here had come at the end of the last time, from the system's store. */
+    private final Properties marks;
+    private boolean isOpen;
+    /** The system did not hand them out: then they are not replaced either. */
+    private boolean hasNoMarks;
+    /** Accounts whose settings are not those their password was kept for. */
+    private final java.util.Set<String> changedElsewhere = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     Desk(Path folder, Secrets secrets, Listener listener) throws IOException {
         this.folder = folder;
@@ -68,6 +75,7 @@ final class Desk implements AutoCloseable {
             key = key();
             drafts = new Drafts(folder.resolve("drafts"), key);
             settings = Files.read(folder.resolve("settings.properties"));
+            marks = marks();
             Thread warm = new Thread(Collector::warmUp, "warm up");
             warm.setDaemon(true);
             warm.setPriority(Thread.MIN_PRIORITY);
@@ -75,6 +83,8 @@ final class Desk implements AutoCloseable {
             for (Account account : accounts()) {
                 open(account);
             }
+            isOpen = true;
+            keepMarks();
         } catch (IOException | RuntimeException e) {
             close();
             throw e;
@@ -145,9 +155,98 @@ final class Desk implements AutoCloseable {
         return folder.resolve("accounts").resolve(id);
     }
 
-    private void open(Account account) throws IOException {
-        String id = account.id();
-        Collector collector = new Collector(account, secrets.get("password:" + id), folder(id), key, arriving,
+    // ---- What nobody shall change behind the app's back
+
+    private static final String BOUND = "\u0001carrier-2\n";
+
+    /** What decides who gets the password, and where answers go. */
+    private static String binding(Account a) {
+        Account.Sender s = a.sender();
+        String all = String.join("\0", a.id(), a.host(), String.valueOf(a.port()), a.user(), a.pin(), s == null ? ""
+                : String.join("\0", s.address(), s.host(), String.valueOf(s.port()), s.pin()));
+        try {
+            return Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(all.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void keepPassword(Account account, String password) throws IOException {
+        secrets.put("password:" + account.id(), BOUND + binding(account) + "\n" + password);
+    }
+
+    /** Only for the settings it was kept for; else null, as if there were none. */
+    private String password(Account account) throws IOException {
+        String kept = secrets.get("password:" + account.id());
+        if (kept == null || !kept.startsWith(BOUND)) {
+            return kept; // of 1.3.0 or before
+        }
+        String[] parts = kept.substring(BOUND.length()).split("\n", 2);
+        return parts.length == 2 && parts[0].equals(binding(account)) ? parts[1] : null;
+    }
+
+    /** Somebody has changed where it leads; its certificates are asked about again then as well. */
+    boolean isChangedElsewhere(String id) {
+        return changedElsewhere.contains(id);
+    }
+
+    private Properties marks() {
+        Properties all = new Properties();
+        try {
+            String kept = secrets.get("marks");
+            all.load(new java.io.StringReader(kept == null ? "" : kept));
+        } catch (IOException | IllegalArgumentException e) {
+            hasNoMarks = true;
+            System.getLogger("Desk").log(System.Logger.Level.WARNING, "no marks", e);
+        }
+        return all;
+    }
+
+    private void keepMarks() {
+        if (hasNoMarks) {
+            return;
+        }
+        try {
+            StringBuilder all = new StringBuilder("time=" + System.currentTimeMillis() + "\n");
+            collectors().forEach(one -> all.append("shelf.").append(one.account().id()).append('=').append(one.mark()).append('\n'));
+            drafts.times().forEach((key, time) -> all.append("draft.").append(key).append('=')
+                    .append(!isOld(key, time) ? time : Long.parseLong(marks.getProperty("draft." + key, String.valueOf(time + 1)))).append('\n'));
+            secrets.put("marks", all.toString());
+        } catch (IOException | RuntimeException e) {
+            System.getLogger("Desk").log(System.Logger.Level.WARNING, "marks not kept", e);
+        }
+    }
+
+    /** It is older than the one that was here last time, or had been sent or thrown away by then. */
+    boolean isOld(Drafts.Kept draft) {
+        return isOld(draft.key(), draft.time());
+    }
+
+    private boolean isOld(String key, long time) {
+        String its = marks.getProperty("draft." + key);
+        String last = marks.getProperty("time");
+        return its != null ? time < Long.parseLong(its) : last != null && time <= Long.parseLong(last);
+    }
+
+    private void open(Account wanted) throws IOException {
+        String id = wanted.id();
+        String password = password(wanted);
+        boolean isOdd = password == null && secrets.get("password:" + id) != null;
+        Account account = !isOdd ? wanted : wanted.withPin("").withSender(wanted.sender() == null ? null : wanted.sender().withPin(""));
+        if (isOdd) {
+            changedElsewhere.add(id);
+        } else {
+            changedElsewhere.remove(id);
+            if (password != null && !secrets.get("password:" + id).startsWith(BOUND)) {
+                try {
+                    keepPassword(account, password);
+                } catch (IOException e) {
+                    System.getLogger("Desk").log(System.Logger.Level.WARNING, "a password stays as it was", e);
+                }
+            }
+        }
+        Collector collector = new Collector(account, password, folder(id), key, isOpen ? null : marks.getProperty("shelf." + id), arriving,
                 new Collector.Listener() {
                     @Override
                     public void state(Collector.State state) {
@@ -217,8 +316,9 @@ final class Desk implements AutoCloseable {
         } else {
             all.set(at, account);
         }
-        if (password != null) {
-            secrets.put("password:" + account.id(), password);
+        String its = password != null ? password : before == null ? null : password(before.account());
+        if (its != null) {
+            keepPassword(account, its);
         }
         save(all);
         if (before != null && password == null && before.account().withSender(account.sender()).equals(account)) {
@@ -232,11 +332,13 @@ final class Desk implements AutoCloseable {
             }
         }
         open(account);
+        keepMarks(); // those before may belong to files that are gone
     }
 
     /** Whether letters can be sent with this; nothing is sent. */
     void checkSender(Account account) throws IOException {
-        String password = secrets.get("password:" + account.id());
+        Collector known = collector(account.id()); // what is to be checked is not kept yet
+        String password = known == null ? null : password(known.account());
         if (password == null) {
             throw new IOException(Texts.text("state.nopassword"));
         }
@@ -260,6 +362,7 @@ final class Desk implements AutoCloseable {
             }
         }
         Files.deleteAll(folder(id));
+        keepMarks();
     }
 
     void refresh() {
@@ -272,6 +375,10 @@ final class Desk implements AutoCloseable {
         reading.close();
         for (Collector collector : collectors()) {
             collector.close();
+        }
+        if (isOpen) {
+            isOpen = false;
+            keepMarks();
         }
         lockFile.close();
     }

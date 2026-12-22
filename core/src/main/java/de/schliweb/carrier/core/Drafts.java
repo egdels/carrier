@@ -37,7 +37,8 @@ public final class Drafts {
     public record Kept(String key, String account, String id, Draft draft, Spot answered, Spot replaced, boolean wasSending,
             long time) {}
 
-    private static final int VERSION = 1;
+    /** Since 2 with what is attached named by its SHA-256, so that no older one can be put in its place. */
+    private static final int VERSION = 2;
 
     private final Path directory;
     private final byte[] secret;
@@ -59,7 +60,7 @@ public final class Drafts {
     private void write(Path file, byte[] content) throws IOException {
         Path fresh = Files.createTempFile(directory, "new", ".tmp");
         try {
-            try (Sealed sealed = new Sealed(fresh, secret)) {
+            try (Sealed sealed = new Sealed(fresh, secret, "drafts/" + file.getFileName(), false)) {
                 sealed.add(content);
                 sealed.sync();
             }
@@ -70,7 +71,7 @@ public final class Drafts {
     }
 
     private byte[] read(Path file) throws IOException {
-        try (Sealed sealed = new Sealed(file, secret)) {
+        try (Sealed sealed = new Sealed(file, secret, "drafts/" + file.getFileName(), true)) {
             return sealed.get(0);
         } catch (RuntimeException e) {
             throw new IOException(e);
@@ -117,6 +118,7 @@ public final class Drafts {
             string(out, one.name());
             string(out, one.type() == null ? "" : one.type());
             out.writeInt(known.get(one.content()));
+            out.write(hash(one.content()));
         }
         write(file(kept.key(), -1), bytes.toByteArray());
         // What was detached again goes only now, when nothing speaks of it any more.
@@ -158,8 +160,34 @@ public final class Drafts {
         return found;
     }
 
+    /** Of all that can be read, without what is attached. */
+    public synchronized Map<String, Long> times() throws IOException {
+        Map<String, Long> times = new HashMap<>();
+        if (!Files.isDirectory(directory)) {
+            return times;
+        }
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(directory, "*.bin")) {
+            for (Path file : files) {
+                String key = file.getFileName().toString().replace(".bin", "");
+                if (!key.contains("_")) {
+                    try {
+                        times.put(key, read(key, new DataInputStream(new ByteArrayInputStream(read(file(key, -1)))), false).time());
+                    } catch (IOException | IllegalArgumentException e) {
+                        // nor will it be offered
+                    }
+                }
+            }
+        }
+        return times;
+    }
+
     private Kept read(String key, DataInputStream in) throws IOException {
-        if (in.readByte() != VERSION) {
+        return read(key, in, true);
+    }
+
+    private Kept read(String key, DataInputStream in, boolean withFiles) throws IOException {
+        int version = in.readByte();
+        if (version < 1 || version > VERSION) {
             throw new IOException("of another version");
         }
         String[] texts = new String[7];
@@ -184,17 +212,31 @@ public final class Drafts {
         long time = in.readLong();
         List<Draft.File> files = new ArrayList<>();
         Map<byte[], Integer> known = new IdentityHashMap<>();
-        for (int n = in.readInt(); n > 0; n--) {
+        for (int n = withFiles ? in.readInt() : 0; n > 0; n--) {
             String name = string(in);
             String type = string(in);
             int number = in.readInt();
+            byte[] hash = version == 1 ? null : in.readNBytes(32);
             byte[] content = read(file(key, number));
+            if (hash != null && !java.util.Arrays.equals(hash, hash(content))) {
+                throw new IOException("another file than the one attached");
+            }
             known.put(content, number);
             files.add(new Draft.File(name, type, content));
         }
-        written.put(key, known);
+        if (withFiles) {
+            written.put(key, known);
+        }
         return new Kept(key, texts[0], texts[1], new Draft(new Address(texts[2], texts[3]), people.get(0), people.get(1),
                 people.get(2), texts[4], texts[5], texts[6], references, files), answered, replaced, wasSending, time);
+    }
+
+    private static byte[] hash(byte[] content) {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256").digest(content);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void string(DataOutputStream out, String text) throws IOException {

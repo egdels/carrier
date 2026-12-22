@@ -99,7 +99,7 @@ final class Codes {
         if (!wanted.isEmpty() && !wanted.equals("us-ascii") && !wanted.equals("ascii")) {
             set = set(wanted);
         }
-        if (set == null || set.equals(StandardCharsets.UTF_8)) {
+        if (set == null || set.equals(StandardCharsets.UTF_8) || set.equals(StandardCharsets.US_ASCII)) {
             return guess(bytes);
         }
         if (set.equals(StandardCharsets.ISO_8859_1)) {
@@ -117,7 +117,15 @@ final class Codes {
         }
         return SETS.computeIfAbsent(name, k -> {
             try {
-                return Optional.of(Charset.forName(k));
+                Charset its = Charset.forName(k);
+                // What is meant has more signs than what is said.
+                String wider = switch (its.name()) {
+                    case "GB2312", "GBK" -> "GB18030";
+                    case "EUC-KR" -> "x-windows-949";
+                    case "Shift_JIS" -> "windows-31j";
+                    default -> its.name();
+                };
+                return Optional.of(Charset.isSupported(wider) ? Charset.forName(wider) : its);
             } catch (IllegalArgumentException e) {
                 return Optional.empty();
             }

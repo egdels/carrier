@@ -8,6 +8,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import de.schliweb.carrier.core.Account;
+import de.schliweb.carrier.core.Draft;
 import de.schliweb.carrier.core.Collector.Doing;
 import de.schliweb.carrier.core.Letter;
 import de.schliweb.carrier.core.Office;
@@ -561,15 +562,22 @@ public class WindowTrial {
         run(() -> bar().fire());
         until("in again", () -> window.bars.getChildren().isEmpty());
         upToDate();
-        assertEquals(Post.PASSWORD, secrets.get("password:" + id));
+        assertTrue(secrets.get("password:" + id).endsWith("\n" + Post.PASSWORD));
 
         run(() -> window.close());
         window = null;
         Path file = data.resolve("accounts.properties");
         String kept = java.nio.file.Files.readString(file);
         java.nio.file.Files.writeString(file, kept.replaceAll("0.pin=..", "0.pin=" + (post.fingerprint().startsWith("AA") ? "BB" : "AA")));
+        post.commands.clear();
         start();
-        until("bar", () -> window.bars.getChildren().size() == 1);
+        until("bar", () -> bars().stream().anyMatch(bar -> bar.contains("außerhalb von Carrier geändert")));
+        picture("changed-elsewhere");
+        idle();
+        assertTrue(post.commands.toString(), post.commands.stream().noneMatch(c -> c.contains("LOGIN") || c.contains("AUTHENTICATE")));
+        next(dialog -> field(dialog, "password").setText(Post.PASSWORD));
+        run(() -> bar().fire());
+        until("asked about again", () -> window.desk.collectors().get(0).state().doing() == Doing.UNKNOWN_CERTIFICATE && !window.bars.getChildren().isEmpty());
         picture("certificate-bar");
         next(dialog -> picture("certificate-changed", dialog));
         run(() -> bar().fire());
@@ -796,6 +804,8 @@ public class WindowTrial {
     public void whatIsMissingIsSaid() throws Exception {
         withSender();
         post.boxes.remove("Sent");
+        run(() -> window.desk.refresh());
+        until("noticed", () -> window.desk.collectors().get(0).folder("sent") == null);
         run(window.write::fire);
         Writing writing = writing();
         File good = temporary.newFile("gut.txt");
@@ -805,15 +815,25 @@ public class WindowTrial {
         });
         until("both looked at", () -> !writing.send.isDisabled());
         assertEquals(1, (int) get(() -> writing.attached.getChildren().size()));
-        assertTrue("not hidden by the one that worked", get(writing.status::getText).contains("wurde nicht angehängt: Das ist ein Ordner"));
+        assertTrue("not hidden by the one that worked", get(writing.lost::getText).contains("wurde nicht angehängt: Das ist ein Ordner"));
         run(() -> {
             writing.to.setText("karl@example.org");
             writing.subject.setText("x");
         });
-        next(dialog -> assertTrue(all(dialog.getDialogPane().getContent()).stream().anyMatch(n -> n instanceof Label l && l.getText().contains("Die Mail ist gesendet"))));
+        nextNo(); // not without the file
         run(writing.send::fire);
-        until("said", () -> fillers.isEmpty());
+        assertEquals(0, office.taken.size());
+        assertTrue("still said", get(writing.lost::getText).contains("wurde nicht angehängt"));
+        next(dialog -> says(dialog, "wurde nicht angehängt"));
+        next(dialog -> {
+            says(dialog, "Die Mail ist gesendet");
+            picture("no-copy", dialog);
+            assertEquals("kept until there is a copy", 1, left());
+        });
+        run(writing.send::fire);
+        until("a folder is made for it", () -> fillers.isEmpty() && post.boxes.containsKey("Sent") && count("Sent") == 1);
         assertEquals(1, office.taken.size());
+        until("nothing left", () -> left() == 0);
     }
 
     // ---- Changing
@@ -1312,5 +1332,349 @@ public class WindowTrial {
         start();
         upToDate();
         assertTrue(window.desk.tellsMore());
+    }
+
+    private Window.Place placed(String name) {
+        return get(() -> window.places.getRoot().getChildren().get(0).getChildren().stream().map(i -> i.getValue())
+                .filter(p -> p.name().equals(name)).findFirst().orElseThrow());
+    }
+
+    @Test
+    public void foldersAreRenamedAndDeleted() throws Exception {
+        letters();
+        post.put("Projekte/Garten", "From: a@example.org\nSubject: Rosen\n\nx\n", "", NOW.minus(3, ChronoUnit.DAYS));
+        withAccount();
+        choose("Projekte / Garten");
+        select(0);
+        next(dialog -> {
+            assertEquals("Garten", field(dialog, "folder").getText());
+            field(dialog, "folder").setText("Büro");
+        });
+        run(() -> window.renameFolder(placed("Projekte / Garten")));
+        idle();
+        assertEquals("still chosen", "Projekte / Büro", get(() -> window.place().name()));
+        assertEquals("Rosen", subject(0));
+        Window.Place place = placed("Projekte / Büro");
+        nextNo();
+        run(() -> window.deleteFolder(place));
+        idle();
+        assertTrue(all(window).contains("Projekte / Büro"));
+        next(dialog -> picture("delete-folder", dialog));
+        run(() -> window.deleteFolder(place));
+        idle();
+        assertFalse(all(window).contains("Projekte / Büro"));
+        assertEquals("Posteingang", get(() -> window.place().name()));
+        assertEquals("Keine Mail ausgewählt", get(() -> all(window.paper).stream().filter(n -> n instanceof Label).map(n -> ((Label) n).getText()).findFirst().orElse("")));
+        assertEquals(1, count("Trash"));
+        assertEquals(0, post.lost);
+        select(0);
+    }
+
+    // ---- Found by the review of December 2026
+
+    private static void says(Dialog<?> dialog, String words) {
+        String all = String.join("\n", all(dialog.getDialogPane().getContent()).stream().filter(n -> n instanceof Label).map(n -> ((Label) n).getText()).toList());
+        assertTrue(all, all.contains(words));
+    }
+
+    @Test
+    public void aMissingCommaIsNoticed() throws Exception {
+        withSender();
+        run(window.write::fire);
+        Writing writing = writing();
+        run(() -> {
+            writing.subject.setText("x");
+            writing.to.setText("Anna <a@example.org>Bert <b@example.org>");
+            writing.send.fire();
+        });
+        assertTrue(get(writing.status::getText).contains("fehlt wohl ein Komma"));
+        picture("comma", writing);
+        kept(writing);
+        assertEquals("nothing is lost of it", "Anna <a@example.org>Bert <b@example.org>",
+                Draft.written(window.desk.drafts().all().get(0).draft().to()));
+        run(() -> {
+            writing.to.clear();
+            writing.to.paste("Anna <a@example.org>\r\n Bert <b@example.org>,\n\nc@example.org\n");
+        });
+        assertEquals("Anna <a@example.org>, Bert <b@example.org>, c@example.org", get(writing.to::getText));
+        run(writing.send::fire);
+        sent(1);
+        assertEquals(List.of("a@example.org", "b@example.org", "c@example.org"), office.taken.get(0).to());
+        until("the copy is there as well", () -> left() == 0);
+    }
+
+    @Test
+    public void anOpenLetterIsNotOfferedAgain() throws Exception {
+        withSender();
+        run(window.write::fire);
+        Writing one = writing();
+        run(() -> one.text.setText("die erste"));
+        kept(one);
+        run(window.write::fire);
+        until("two", () -> writings.size() == 2);
+        run(() -> {
+            writing().text.setText("die zweite");
+            writing().subject.setText("Zwei");
+        });
+        post.close();
+        nextLeave(Dialogs.Leave.SAVE);
+        next(dialog -> says(dialog, "auf diesem Computer"));
+        run(() -> writing().close());
+        until("offered", () -> bars().stream().anyMatch(bar -> bar.contains("„Zwei“")));
+        idle();
+        assertEquals(bars().toString(), 1, bars().stream().filter(bar -> bar.contains("nicht gesendet")).count());
+        assertEquals(2, left());
+        // Nor may the account go while something is written from it.
+        next(dialog -> { });
+        run(() -> ((javafx.scene.control.Menu) window.accounts.getItems().get(0)).getItems().get(3).fire());
+        idle();
+        assertEquals(1, window.desk.collectors().size());
+    }
+
+    /** What the window still shows of a draft that was gone on with is not to be gone on with again. */
+    @Test
+    public void anOldDraftIsNotGoneOnWithAgain() throws Exception {
+        withSender();
+        post.put("Drafts", "From: erika@example.org\nTo: karl@example.org\nSubject: Alt\n\nalter Text\n", "\\Draft \\Seen", Instant.now());
+        run(() -> window.desk.refresh());
+        until("there", () -> all(window).contains("Entwürfe"));
+        upToDate();
+        choose("Entwürfe");
+        select(0);
+        run(window.paper.resume::fire);
+        run(() -> writing().text.setText("neuer Text"));
+        nextLeave(Dialogs.Leave.SAVE);
+        run(() -> writing().close());
+        until("not shown any more", () -> says("Keine Mail ausgewählt"));
+        until("listed", () -> window.list.getItems().size() == 1 && window.list.getItems().get(0).entry().preview().equals("neuer Text"));
+        idle();
+        select(0);
+        run(window.paper.resume::fire);
+        until("another", () -> writings.size() == 2);
+        assertEquals("neuer Text", get(writing().text::getText).strip());
+        run(writing().send::fire);
+        sent(1);
+        until("not shown any more", () -> says("Keine Mail ausgewählt"));
+        assertEquals(0, count("Drafts"));
+    }
+
+    private boolean says(String words) {
+        return all(window.paper).stream().anyMatch(n -> n instanceof Label l && l.getText().equals(words));
+    }
+
+    @Test
+    public void whatIsKeptNowhereStaysOpen() throws Exception {
+        withSender();
+        run(window.write::fire);
+        Writing writing = writing();
+        File drafts = data.resolve("drafts").toFile();
+        assertTrue(drafts.setWritable(false));
+        try {
+            run(() -> writing.text.setText("wichtig"));
+            post.close();
+            nextLeave(Dialogs.Leave.SAVE);
+            assertFalse(get(window::mayLeave));
+            until("said", () -> writing.status.getText().contains("NICHT gesichert"));
+            assertFalse("the app does not end by itself later", get(() -> window.isLeaving));
+            assertTrue(get(writing.text::isEditable));
+            assertEquals("wichtig", get(writing.text::getText));
+        } finally {
+            assertTrue(drafts.setWritable(true));
+        }
+        nextLeave(Dialogs.Leave.SAVE);
+        next(dialog -> says(dialog, "auf diesem Computer"));
+        run(writing::close);
+        until("offered", () -> bars().stream().anyMatch(bar -> bar.contains("nicht gesendet")));
+    }
+
+    @Test
+    public void filesComeAlongThoughAnotherLetterIsLookedAt() throws Exception {
+        withSender();
+        select(0);
+        run(() -> {
+            window.paper.forward.fire();
+            window.list.getSelectionModel().clearAndSelect(1);
+        });
+        Writing writing = writing();
+        until("both files", () -> !writing.send.isDisabled());
+        assertEquals("", get(writing.lost::getText));
+        assertEquals(2, (int) get(() -> writing.attached.getChildren().size()));
+        idle();
+        assertTrue(shown().contains("Rundbrief 40"));
+    }
+
+    @Test
+    public void aSuggestionTakesThePlaceOfTheWholeAddress() throws Exception {
+        withSender();
+        run(window.write::fire);
+        idle();
+        Writing writing = writing();
+        run(() -> {
+            writing.to.setText("karl@example.net, x@example.org");
+            writing.to.positionCaret(3);
+            writing.suggests.get(0).look();
+            writing.suggests.get(0).take();
+        });
+        assertEquals("Karl <karl@example.org>, x@example.org", get(writing.to::getText));
+    }
+
+    @Test
+    public void leavingAsksAboutWhatIsWritten() throws Exception {
+        withSender();
+        assertTrue(get(window::mayLeave));
+        run(window.write::fire);
+        Writing writing = writing();
+        run(() -> writing.text.setText("x"));
+        nextLeave(Dialogs.Leave.STAY);
+        assertFalse(get(window::mayLeave));
+        assertFalse("not asked twice when the system asks every window", get(writing::askToClose));
+        Thread.sleep(600);
+        nextLeave(Dialogs.Leave.DISCARD);
+        assertTrue(get(window::mayLeave));
+        assertEquals(0, left());
+    }
+
+    /** An authority had vouched for it until now: this is no first meeting. */
+    @Test
+    public void aCertificateInThePlaceOfAGoodOneIsAWarning() throws Exception {
+        letters();
+        withAccount();
+        run(() -> {
+            try {
+                window.desk.put(window.desk.collectors().get(0).account().withPin(""), null);
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        until("noticed", () -> window.desk.collectors().get(0).state().doing() == Doing.UNKNOWN_CERTIFICATE && window.bars.getChildren().size() > 0);
+        fillers.add(dialog -> {
+            says(dialog, "liest vielleicht jemand mit");
+            return false;
+        });
+        run(() -> all(window.bars).stream().filter(n -> n instanceof Button).map(n -> (Button) n).reduce((a, c) -> c).orElseThrow().fire());
+        idle();
+    }
+
+    @Test
+    public void theRealSenderIsSeen() {
+        var bank = new de.schliweb.carrier.core.Address("Bank Service <service@bank.example>", "x@evil.example");
+        assertEquals("x@evil.example", Paper.senders(List.of(bank)));
+        assertEquals("x@evil.example", Window.shortly("service@bank.example <x@evil.example>"));
+        assertEquals("Erika", Window.shortly("Erika <erika@example.org>"));
+        String odd = Paper.senders(List.of(new de.schliweb.carrier.core.Address("B ".repeat(700), "bank.example" + "a".repeat(5000) + "@evil.example")));
+        assertTrue(odd, odd.length() < 320 && odd.endsWith("a@evil.example>"));
+    }
+
+    @Test
+    public void anAnswerToAStrangerAsWellIsSaid() throws Exception {
+        letters();
+        post.put("INBOX", "From: chef@example.org\nReply-To: chef@example.org, x@evil.example\nSubject: Eilt\n\nx\n", "", Instant.now());
+        withAccount();
+        select(0);
+        assertTrue(all(window.paper).stream().anyMatch(n -> n instanceof Label l && l.getText().contains("x@evil.example")));
+        picture("reply-to");
+    }
+
+    @Test
+    public void picturesHaveAnEnd() throws Exception {
+        withAccount();
+        run(() -> {
+            Paper paper = window.paper;
+            int[] pixels = new int[8_000_000];
+            for (int i = 0; i < 5; i++) {
+                assertTrue(paper.hasRoom());
+                paper.picture(i, new Workshop.Picture(4000, 2000, pixels));
+            }
+            assertFalse(paper.hasRoom());
+            paper.clear();
+            assertTrue(paper.hasRoom());
+        });
+    }
+
+    @Test
+    public void anotherServerInTheSettingsGetsNoPassword() throws Exception {
+        withSender();
+        run(() -> window.close());
+        window = null;
+        Path file = data.resolve("accounts.properties");
+        String kept = java.nio.file.Files.readString(file);
+        java.nio.file.Files.writeString(file, kept.replace("0.sender.port=" + office.port(), "0.sender.port=1"));
+        post.commands.clear();
+        start();
+        until("said", () -> bars().stream().anyMatch(bar -> bar.contains("außerhalb von Carrier geändert")));
+        assertEquals(Doing.NO_PASSWORD, window.desk.collectors().get(0).state().doing());
+        assertEquals("", window.desk.collectors().get(0).account().sender().pin());
+        org.junit.Assert.assertThrows(java.io.IOException.class, () -> window.desk.checkSender(window.desk.collectors().get(0).account()));
+        // as it was: the password is good again
+        run(() -> window.close());
+        window = null;
+        java.nio.file.Files.writeString(file, kept);
+        start();
+        upToDate();
+        assertTrue(bars().toString(), bars().isEmpty());
+    }
+
+    @Test
+    public void anOldDraftPutBackIsSaid() throws Exception {
+        withSender();
+        run(window.write::fire);
+        Writing writing = writing();
+        run(() -> {
+            writing.subject.setText("Alt");
+            writing.text.setText("überholt");
+        });
+        kept(writing);
+        Path drafts = data.resolve("drafts");
+        Path one;
+        try (var all = java.nio.file.Files.list(drafts)) {
+            one = all.findFirst().orElseThrow();
+        }
+        byte[] old = java.nio.file.Files.readAllBytes(one);
+        nextLeave(Dialogs.Leave.DISCARD);
+        run(writing::close);
+        until("gone", () -> left() == 0);
+        run(() -> window.close());
+        window = null;
+        java.nio.file.Files.write(one, old);
+        for (int i = 0; i < 2; i++) { // not only once
+            start();
+            until("said", () -> bars().stream().anyMatch(bar -> bar.contains("älterer Entwurf")));
+            picture("old-draft");
+            run(() -> window.close());
+            window = null;
+        }
+    }
+
+    @Test
+    public void olderLettersPutBackAreFetchedAnew() throws Exception {
+        letters();
+        withAccount();
+        run(() -> window.close());
+        window = null;
+        Path files = data.resolve("accounts");
+        java.util.Map<Path, byte[]> old = new java.util.HashMap<>();
+        try (var all = java.nio.file.Files.walk(files)) {
+            for (Path one : all.filter(java.nio.file.Files::isRegularFile).toList()) {
+                old.put(one, java.nio.file.Files.readAllBytes(one));
+            }
+        }
+        post.put("INBOX", "From: x@example.org\nSubject: Neu\n\nx\n", "", Instant.now());
+        start();
+        upToDate();
+        run(() -> window.close());
+        window = null;
+        post.commands.clear();
+        start();
+        upToDate();
+        assertTrue(post.commands.stream().noneMatch(c -> c.contains("BODY")));
+        run(() -> window.close());
+        window = null;
+        for (var one : old.entrySet()) {
+            java.nio.file.Files.write(one.getKey(), one.getValue());
+        }
+        start();
+        upToDate();
+        assertTrue(post.commands.stream().filter(c -> c.contains("BODY")).count() > 0);
+        assertEquals(42, (int) get(() -> window.list.getItems().size()));
     }
 }

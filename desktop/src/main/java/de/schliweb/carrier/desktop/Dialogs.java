@@ -123,7 +123,9 @@ class Dialogs {
                 : text("certificate.othername.likely", names, host, likely);
     }
 
-    boolean certificate(String host, Tls.Unknown unknown) {
+    /** @param isKnown one was there before with a certificate that an authority vouched for */
+    boolean certificate(String host, Tls.Unknown unknown, boolean isKnown) {
+        boolean isChanged = isKnown || unknown.isChanged();
         if (!unknown.names().isEmpty()) {
             message(text("certificate.title"), otherName(host, unknown));
             return false;
@@ -131,8 +133,8 @@ class Dialogs {
         String all = unknown.fingerprint();
         String print = all.substring(0, 48) + "\n" + all.substring(48); // 16 bytes in a line
         return ask(text("certificate.title"), text("certificate.accept"),
-                words(unknown.isChanged() ? text("certificate.changed", host) : text("certificate.unknown", host),
-                        unknown.isChanged() ? "warning" : "strong"),
+                words(isChanged ? text("certificate.changed", host) : text("certificate.unknown", host),
+                        isChanged ? "warning" : "strong"),
                 words(text("certificate.compare")), fixed(print, 2),
                 words(text("certificate.details", unknown.subject(), unknown.issuer(), unknown.until()), "quiet"),
                 words(text("certificate.how"), "quiet"));
@@ -220,7 +222,8 @@ class Dialogs {
             grid.setDisable(true);
             connect.setDisable(true);
             tell(said, text("account.trying"), false);
-            attempt(where, wanted.pin(), pin -> Collector.check(wanted.withPin(pin), password.getText()), isGone, new Outcome() {
+            attempt(where, wanted.pin(), before != null && before.pin().isEmpty() && before.host().equalsIgnoreCase(where)
+                    && before.port() == wanted.port(), pin -> Collector.check(wanted.withPin(pin), password.getText()), isGone, new Outcome() {
                 @Override
                 public void good(String pin) {
                     result[0] = new Filled(wanted.withPin(pin), password.getText());
@@ -252,7 +255,7 @@ class Dialogs {
     }
 
     /** Asks about the certificate if need be, and then once more with the one that was accepted. */
-    private void attempt(String host, String pin, Check check, AtomicBoolean isGone, Outcome outcome) {
+    private void attempt(String host, String pin, boolean isKnown, Check check, AtomicBoolean isGone, Outcome outcome) {
         Thread thread = new Thread(() -> {
             Exception problem = null;
             try {
@@ -270,8 +273,8 @@ class Dialogs {
                 } else if (e instanceof Tls.Unknown unknown && !unknown.names().isEmpty()) {
                     outcome.bad(otherName(host, unknown));
                 } else if (e instanceof Tls.Unknown unknown) {
-                    if (certificate(host, unknown)) {
-                        attempt(host, unknown.fingerprint(), check, isGone, outcome);
+                    if (certificate(host, unknown, isKnown)) {
+                        attempt(host, unknown.fingerprint(), false, check, isGone, outcome);
                     } else {
                         outcome.bad(text("certificate.refused"));
                     }
@@ -336,7 +339,7 @@ class Dialogs {
             grid.setDisable(true);
             connect.setDisable(true);
             tell(said, text("account.trying"), false);
-            attempt(where, pin, now -> check.check(account.withSender(wanted.withPin(now))), isGone, new Outcome() {
+            attempt(where, pin, before != null && before.pin().isEmpty() && before.host().equalsIgnoreCase(where) && before.port() == number, now -> check.check(account.withSender(wanted.withPin(now))), isGone, new Outcome() {
                 @Override
                 public void good(String accepted) {
                     result[0] = account.withSender(wanted.withPin(accepted));
@@ -354,6 +357,23 @@ class Dialogs {
         });
         Platform.runLater(name::requestFocus);
         return show(dialog);
+    }
+
+    boolean withoutFiles(String missing) {
+        return ask(text("write.missing.title"), text("write.missing.yes"), words(missing, "warning"), words(text("write.missing")));
+    }
+
+    /** Whether to try once more. */
+    boolean copy(String problem) {
+        Dialog<Boolean> dialog = dialog(text("write.sent"));
+        ButtonType again = new ButtonType(text("write.copy.yes"), ButtonBar.ButtonData.OK_DONE);
+        ButtonType without = new ButtonType(text("write.copy.no"), ButtonBar.ButtonData.CANCEL_CLOSE);
+        dialog.getDialogPane().getButtonTypes().addAll(again, without);
+        VBox box = new VBox(12, words(problem), words(text("write.copy")));
+        box.setPrefWidth(520);
+        dialog.getDialogPane().setContent(box);
+        dialog.setResultConverter(button -> button == again);
+        return show(dialog).orElse(false);
     }
 
     enum Leave { SAVE, DISCARD, STAY }
@@ -376,16 +396,30 @@ class Dialogs {
     }
 
     Optional<String> folder(Account account) {
-        Dialog<String> dialog = dialog(text("folder.new"));
-        ButtonType ok = new ButtonType(text("folder.new.yes"), ButtonBar.ButtonData.OK_DONE);
+        return named(text("folder.new"), text("folder.new.words", account.name()), "", text("folder.new.yes"));
+    }
+
+    Optional<String> renamed(String before) {
+        return named(text("folder.rename"), text("folder.rename.words", before), before, text("folder.rename.yes"));
+    }
+
+    private Optional<String> named(String title, String words, String before, String yes) {
+        Dialog<String> dialog = dialog(title);
+        ButtonType ok = new ButtonType(yes, ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().addAll(ok, CANCEL);
-        TextField name = field("folder", "", "");
-        VBox box = new VBox(10, words(text("folder.new.words", account.name())), name);
+        TextField name = field("folder", before, "");
+        VBox box = new VBox(10, words(words), name);
         box.setPrefWidth(420);
         dialog.getDialogPane().setContent(box);
         dialog.setResultConverter(button -> button == ok && !name.getText().isBlank() ? name.getText().strip() : null);
         Platform.runLater(name::requestFocus);
         return show(dialog);
+    }
+
+    /** @param count of the letters in it, as far as known */
+    boolean deleteFolder(String name, int count) {
+        return ask(text("folder.delete"), text("folder.delete.yes"), words(text("folder.delete.words", name)),
+                words(count == 0 ? text("folder.delete.empty") : count == 1 ? text("folder.delete.one") : text("folder.delete.many", count)));
     }
 
     /** From the trash, for good. */

@@ -80,12 +80,12 @@ public final class Tls {
             return List.copyOf(names);
         }
 
-        /** The one of {@link #names} that is likely meant by {@code host}: of the same domain; else empty. */
+        /** The one of {@link #names} that is likely meant by {@code host}: below it, or right above it; else empty. */
         public String likely(String host) {
             String own = host.toLowerCase(Locale.ROOT);
+            // Not one beside it: with "me.dyndns.example", the neighbour is somebody else.
             return names.stream().filter(name -> !name.startsWith("*") && (name.endsWith("." + own)
-                            || own.chars().filter(sign -> sign == '.').count() > 1 // not all of ".de"
-                                    && name.endsWith(own.substring(own.indexOf('.')))))
+                            || name.contains(".") && own.endsWith("." + name)))
                     .min(Comparator.comparingInt((String name) -> name.startsWith("mail.") ? 0 : name.startsWith("imap.") ? 1 : 2))
                     .orElse("");
         }

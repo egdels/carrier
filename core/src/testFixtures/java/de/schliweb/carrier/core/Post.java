@@ -65,10 +65,18 @@ public final class Post implements Closeable {
     public volatile String abilities = "IMAP4rev1 AUTH=PLAIN IDLE ENABLE CONDSTORE QRESYNC MOVE UIDPLUS";
     /** Letters it says NO to. */
     public final TreeSet<Long> broken = new TreeSet<>();
+    /** Letters at which it hangs up, as Dovecot does. */
+    public final TreeSet<Long> deadly = new TreeSet<>();
+    /** It has trouble with every letter for the moment. */
+    public volatile boolean isInTrouble;
     public volatile int logins;
     /** It does what begins like this, and is gone before it says so. */
     public volatile String hangsUpAfter;
     public volatile String delimiter = "/";
+    /** Letters that went with a folder. */
+    public volatile int lost;
+    /** After every MOVE another letter comes into the box moved from, as often as this says. */
+    public volatile int comingIn;
 
     private static KeyStore store;
     private final SSLServerSocket server;
@@ -360,13 +368,18 @@ public final class Post implements Closeable {
                     }
                     byte[] answer;
                     boolean isRefused = false;
+                    boolean isOver = false;
                     synchronized (this) {
                         java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
                         int number = 0;
                         for (Map.Entry<Long, Kept> one : open.letters.entrySet()) {
                             number++;
                             if (one.getKey() < visible && isIn(one.getKey(), words.get(3), open)) {
-                                if (line.contains("BODY") && broken.contains(one.getKey())) {
+                                if (line.contains("BODY") && deadly.contains(one.getKey())) {
+                                    isOver = true;
+                                    break;
+                                }
+                                if (line.contains("BODY") && (isInTrouble || broken.contains(one.getKey()))) {
                                     isRefused = true;
                                     break;
                                 }
@@ -382,6 +395,10 @@ public final class Post implements Closeable {
                         }
                     }
                     out.write(answer);
+                    if (isOver) {
+                        say(out, "* BYE FETCH failed");
+                        return;
+                    }
                     say(out, tag + (isRefused ? " NO [SERVERBUG] cannot read it" : " OK done"));
                 }
                 case "IDLE" -> {
@@ -412,7 +429,27 @@ public final class Post implements Closeable {
                     }
                     say(out, tag + " OK done");
                 }
-                case "SUBSCRIBE" -> say(out, tag + " OK done");
+                case "RENAME" -> {
+                    synchronized (this) {
+                        String to = words.get(3);
+                        if (boxes.containsKey(to) || !boxes.containsKey(words.get(2))) {
+                            say(out, tag + " NO cannot");
+                            break;
+                        }
+                        for (String name : List.copyOf(boxes.keySet())) {
+                            if (name.equals(words.get(2)) || name.startsWith(words.get(2) + delimiter)) {
+                                boxes.put(to + name.substring(words.get(2).length()), boxes.remove(name));
+                            }
+                        }
+                    }
+                    say(out, tag + " OK done");
+                }
+                case "DELETE" -> {
+                    Box gone = boxes.remove(words.get(2));
+                    lost += gone == null ? 0 : gone.letters.size();
+                    say(out, tag + (gone == null ? " NO there is none" : " OK done"));
+                }
+                case "SUBSCRIBE", "UNSUBSCRIBE" -> say(out, tag + " OK done");
                 case "CREATE" -> {
                     if (boxes.containsKey(words.get(2))) {
                         say(out, tag + " NO [ALREADYEXISTS] there is one");
@@ -491,6 +528,10 @@ public final class Post implements Closeable {
                 open.gone.put(uid, ++modSeq);
                 say(out, isQresync ? "* VANISHED " + uid : "* " + number + " EXPUNGE");
             }
+        }
+        if (what.equals("MOVE") && comingIn > 0) {
+            comingIn--;
+            open.letters.put(open.next++, new Kept("Subject: spaet\r\n\r\nx".getBytes(StandardCharsets.UTF_8), "", ++modSeq, 1));
         }
         notifyAll();
         return what.equals("COPY") && !copied.isEmpty() ? copied + "done" : "OK done";

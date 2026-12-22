@@ -11,6 +11,7 @@ final class PlainText {
         List<Block> blocks = new ArrayList<>();
         StringBuilder open = new StringBuilder();
         int openQuote = 0;
+        boolean hasLine = false;
         boolean goesOn = false;
         for (String line : Clean.text(raw).stripTrailing().split("\n", -1)) {
             int quote = 0;
@@ -29,11 +30,13 @@ final class PlainText {
                 if (quote != openQuote) {
                     close(blocks, open, openQuote);
                     openQuote = quote;
+                    hasLine = false;
                 }
-                if (!open.isEmpty() || text.isBlank() && !blocks.isEmpty()) {
+                if (hasLine) {
                     open.append('\n');
                 }
                 open.append(text);
+                hasLine |= !text.isBlank() || !blocks.isEmpty();
             }
             // A line that ends with a space goes on (RFC 3676), but not the one before a signature.
             goesOn = isFlowed && text.endsWith(" ") && !text.equals("-- ");

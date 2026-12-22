@@ -36,7 +36,7 @@ public interface Secrets {
     boolean lasting();
 
     /** The store of this system; {@code -Dcarrier.passwords=memory} keeps them in memory only. */
-    static Secrets forSystem(Path folder) {
+    static Secrets forSystem(Path folder) throws IOException {
         if (System.getProperty("carrier.passwords", "").equals("memory")) {
             return new Memory();
         }
@@ -48,12 +48,36 @@ public interface Secrets {
             if (os.contains("win")) {
                 return new Dpapi(folder.resolve("secrets.properties"));
             }
-            SecretService service = new SecretService("de.schliweb.carrier.Password");
-            service.get("probe"); // libsecret may be there and nobody behind it
-            return service;
-        } catch (IOException | RuntimeException | LinkageError e) {
+            Path mark = folder.resolve("keyring");
+            try {
+                SecretService service = new SecretService("de.schliweb.carrier.Password");
+                service.get("probe"); // libsecret may be there and nobody behind it
+                if (!java.nio.file.Files.exists(mark)) {
+                    java.nio.file.Files.createFile(mark);
+                }
+                return service;
+            } catch (IOException | RuntimeException | LinkageError e) {
+                return instead(mark, e);
+            }
+        } catch (RuntimeException | LinkageError e) {
             return new Memory();
         }
+    }
+
+    final class Unreachable extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        Unreachable(Throwable cause) {
+            super("the keyring cannot be reached", cause);
+        }
+    }
+
+    /** Not if the key is in a store that is only locked just now: without it, all that is kept here would be thrown away. */
+    static Secrets instead(Path mark, Throwable problem) throws Unreachable {
+        if (java.nio.file.Files.exists(mark)) {
+            throw new Unreachable(problem);
+        }
+        return new Memory();
     }
 
     /** For as long as the app runs. */

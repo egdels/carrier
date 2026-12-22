@@ -80,6 +80,15 @@ final class Suggest {
         return start;
     }
 
+    /** Where it ends: what stands behind the caret belongs to it, and would be an address of its own if it stayed. */
+    private int end(int from) {
+        int end = from;
+        while (end < field.getLength() && field.getText().charAt(end) != ',') {
+            end++;
+        }
+        return end;
+    }
+
     void look() {
         String typed = field.getText().substring(start(), Math.min(field.getCaretPosition(), field.getLength())).strip();
         List<Address> found = typed.length() < 2 || typed.contains(">") ? List.of() : like.apply(typed).stream()
@@ -104,8 +113,9 @@ final class Suggest {
             return;
         }
         int start = start();
-        String its = (start == 0 ? "" : " ") + Draft.written(List.of(one)) + ", ";
-        field.replaceText(start, Math.max(start, Math.min(field.getCaretPosition(), field.getLength())), its);
+        int end = end(Math.max(start, Math.min(field.getCaretPosition(), field.getLength())));
+        String its = (start == 0 ? "" : " ") + Draft.written(List.of(one)) + (end == field.getLength() ? ", " : "");
+        field.replaceText(start, end, its);
         field.positionCaret(start + its.length());
         list.getItems().clear();
     }

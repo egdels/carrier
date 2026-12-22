@@ -122,4 +122,19 @@ public class DraftsTest {
         }
         assertEquals("&AMQ-rger &- x", Imap.coded("Ärger & x"));
     }
+
+    @Test
+    public void anOlderAttachmentIsNotSentInstead() throws Exception {
+        Path at = folder.getRoot().toPath();
+        Drafts drafts = new Drafts(at, secret);
+        drafts.save(kept(KEY, draft("x", new Draft.File("a", "x/y", new byte[] {1})), 1));
+        Path file = files().stream().filter(p -> p.getFileName().toString().contains("_")).findFirst().orElseThrow();
+        byte[] old = Files.readAllBytes(file);
+        drafts.remove(KEY);
+        new Drafts(at, secret).save(kept(KEY, draft("x", new Draft.File("a", "x/y", new byte[] {2})), 2));
+        assertEquals(java.util.Map.of(KEY, 2L), drafts.times());
+        assertEquals(1, new Drafts(at, secret).all().size());
+        Files.write(file, old);
+        assertEquals(0, new Drafts(at, secret).all().size());
+    }
 }

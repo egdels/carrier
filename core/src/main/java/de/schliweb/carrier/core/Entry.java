@@ -23,11 +23,18 @@ public record Entry(int folder, long uid, long arrived, int size, int flags, Str
     /** It could not be read. */
     public static final int UNREADABLE = 1 << 17;
 
+    /** It was not handed out: asked for again later. */
+    static final int NOT_FETCHED = 1 << 18;
+
+    /** Read as it is read since 1.4.0. The ones before may lack text, which nobody would find by searching. */
+    static final int READ_WELL = 1 << 19;
+
     static final int OF_SERVER = 0xFFFF;
 
     /** Piece of the text file with the folded text; the text as it is, is in the piece after it. */
     public record Place(int piece, int folded, int foldedSize, int text, int textSize) {}
 
+    /** Any of them, if there are several. */
     public boolean is(int flag) {
         return (flags & flag) != 0;
     }

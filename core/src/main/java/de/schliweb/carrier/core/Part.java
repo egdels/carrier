@@ -38,7 +38,7 @@ final class Part {
         start = readHeaders(from);
         String value = headers.getOrDefault("content-type", "");
         parameters = parameters(value);
-        String kind = value.split(";", 2)[0].strip().toLowerCase(Locale.ROOT);
+        String kind = first(value);
         type = kind.matches("[!-~]+/[!-~]+") ? kind : usual;
         String boundary = parameters.get("boundary");
         if (type.startsWith("multipart/") && boundary != null && !boundary.isEmpty() && depth < MOST_DEPTH) {
@@ -152,12 +152,17 @@ final class Part {
         return isLast ? 2 : 1;
     }
 
+    /** Some put a ";" behind it where none belongs, or forget the one that does. */
+    private static String first(String value) {
+        return value.strip().split("[\\s;(]", 2)[0].toLowerCase(Locale.ROOT);
+    }
+
     String header(String name) {
         return headers.getOrDefault(name, "");
     }
 
     byte[] content() {
-        return switch (header("content-transfer-encoding").toLowerCase(Locale.ROOT)) {
+        return switch (first(header("content-transfer-encoding"))) {
             case "base64" -> Codes.base64(raw, start, end);
             case "quoted-printable" -> Codes.quotedPrintable(raw, start, end);
             default -> java.util.Arrays.copyOfRange(raw, start, end);
@@ -166,7 +171,7 @@ final class Part {
 
     /** About as many bytes as {@link #content} has. */
     int size() {
-        return header("content-transfer-encoding").equalsIgnoreCase("base64")
+        return first(header("content-transfer-encoding")).equals("base64")
                 ? (int) ((end - start) * 73L / 100) : end - start;
     }
 

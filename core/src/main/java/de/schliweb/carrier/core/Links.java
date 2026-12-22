@@ -47,7 +47,7 @@ public final class Links {
             host = host.substring(0, colon);
         }
         try {
-            return IDN.toASCII(host, IDN.ALLOW_UNASSIGNED).toLowerCase(Locale.ROOT);
+            return Hosts.ascii(host, IDN.ALLOW_UNASSIGNED).toLowerCase(Locale.ROOT);
         } catch (IllegalArgumentException e) {
             return "";
         }
@@ -68,8 +68,27 @@ public final class Links {
         return host.startsWith("www.") ? host.substring(4) : host;
     }
 
-    private static long count(String text, char what) {
-        return text.chars().filter(c -> c == what).count();
+    /** Without what belongs to the sentence around it. Counts only once: a hostile one has 100,000 brackets. */
+    private static String trimmed(String address) {
+        int round = 0;
+        int square = 0;
+        for (int i = 0; i < address.length(); i++) {
+            char c = address.charAt(i);
+            round += c == ')' ? 1 : c == '(' ? -1 : 0;
+            square += c == ']' ? 1 : c == '[' ? -1 : 0;
+        }
+        int end = address.length();
+        for (; end > 0; end--) {
+            char c = address.charAt(end - 1);
+            if (c == ')' && round > 0) {
+                round--;
+            } else if (c == ']' && square > 0) {
+                square--;
+            } else if (".,;:!?'*_".indexOf(c) < 0) {
+                break;
+            }
+        }
+        return address.substring(0, end);
     }
 
     /** Makes the addresses in a plain text links. */
@@ -78,12 +97,7 @@ public final class Links {
         Matcher found = IN_TEXT.matcher(text);
         int at = 0;
         while (found.find()) {
-            String address = found.group();
-            while (!address.isEmpty() && (".,;:!?'*_".indexOf(address.charAt(address.length() - 1)) >= 0
-                    || address.endsWith(")") && count(address, ')') > count(address, '(')
-                    || address.endsWith("]") && count(address, ']') > count(address, '['))) {
-                address = address.substring(0, address.length() - 1);
-            }
+            String address = trimmed(found.group());
             String link = allowed(address.regionMatches(true, 0, "www.", 0, 4) ? "https://" + address : address);
             if (link.isEmpty()) {
                 continue;
