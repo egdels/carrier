@@ -40,7 +40,7 @@ public final class Office implements Closeable {
         KeyManagerFactory keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         keys.init(Post.store(), "geheim".toCharArray());
         context.init(keys.getKeyManagers(), null, null);
-        server = (SSLServerSocket) context.getServerSocketFactory().createServerSocket(0, 50, InetAddress.getLoopbackAddress());
+        server = (SSLServerSocket) context.getServerSocketFactory().createServerSocket(0, 50, Post.here());
         Thread thread = new Thread(() -> {
             while (!server.isClosed()) {
                 try (SSLSocket line = (SSLSocket) server.accept()) {

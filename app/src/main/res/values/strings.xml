@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Carrier</string>
+    <string name="not_yet">There is nothing to see here yet: so far only the part that fetches and reads letters runs on Android.</string>
+</resources>

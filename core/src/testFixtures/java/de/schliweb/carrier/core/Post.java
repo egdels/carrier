@@ -94,14 +94,25 @@ public final class Post implements Closeable {
         keys.init(store(), "geheim".toCharArray());
         context.init(keys.getKeyManagers(), null, null);
         server = (SSLServerSocket) context.getServerSocketFactory()
-                .createServerSocket(port, 50, InetAddress.getLoopbackAddress());
+                .createServerSocket(port, 50, Post.here());
         box("INBOX");
         start("post", this::listen);
     }
 
-    /** Made with Java's own keytool, once for all tests. */
+    /**
+     * Made with Java's own keytool, once for all tests. Where there is no keytool, on Android, the
+     * build has made it the same way and put it next to the tests.
+     */
     static synchronized KeyStore store() throws Exception {
         if (store == null) {
+            try (InputStream made = Post.class.getResourceAsStream("/post.p12")) {
+                if (made != null) {
+                    KeyStore loaded = KeyStore.getInstance("PKCS12");
+                    loaded.load(made, "geheim".toCharArray());
+                    store = loaded;
+                    return store;
+                }
+            }
             Path folder = Files.createTempDirectory("post");
             Path file = folder.resolve("post.p12");
             String tool = System.getProperty("java.home") + File.separator + "bin" + File.separator + "keytool";
@@ -122,6 +133,14 @@ public final class Post implements Closeable {
             store = loaded;
         }
         return store;
+    }
+
+    /**
+     * Where "localhost" leads, as the tests ask for it. Not the loopback address Java names: on
+     * Android that is ::1, and "localhost" is 127.0.0.1.
+     */
+    static InetAddress here() throws IOException {
+        return InetAddress.getByName("localhost");
     }
 
     public int port() {

@@ -1,6 +1,27 @@
+pluginManagement {
+    repositories {
+        google { content { includeGroupByRegex '(com\\.android|androidx|com\\.google\\.testing)(\\..*)?' } }
+        mavenCentral()
+    }
+}
 dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
-    repositories { mavenCentral() }
+    repositories {
+        google { content { includeGroupByRegex '(com\\.android|androidx|com\\.google\\.testing)(\\..*)?' } }
+        mavenCentral()
+    }
 }
 rootProject.name = 'carrier'
 include ':core', ':desktop'
+
+// The desktop app can be built without Android's tools.
+def local = new Properties()
+def localFile = new File(settingsDir, 'local.properties')
+if (localFile.exists()) {
+    localFile.withInputStream { local.load(it) }
+}
+if (local['sdk.dir'] || System.getenv('ANDROID_HOME') || System.getenv('ANDROID_SDK_ROOT')) {
+    include ':app'
+} else {
+    println 'No Android SDK (ANDROID_HOME or local.properties): building only the desktop app.'
+}

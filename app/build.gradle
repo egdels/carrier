@@ -1,0 +1,120 @@
+plugins { id 'com.android.application' version '9.1.0' }
+
+android {
+    namespace 'de.schliweb.carrier'
+    compileSdk 36
+    buildToolsVersion '36.1.0'
+    defaultConfig {
+        applicationId 'de.schliweb.carrier'
+        // 14: below it the core lacks parts of Java, and no library is to stand in for them.
+        minSdk 34
+        targetSdk 36
+        versionCode providers.gradleProperty('appVersionCode').get().toInteger()
+        versionName providers.gradleProperty('appVersion').get()
+        // Runs the core's tests on a device, see CoreOnAndroid.
+        testInstrumentationRunner 'de.schliweb.carrier.CoreOnAndroid'
+    }
+    lint {
+        abortOnError true
+    }
+    // The core is compiled here once more instead of being a library: only so does lint notice what
+    // the oldest Android does not have.
+    sourceSets.main.java.directories.add('../core/src/main/java')
+    sourceSets.androidTest.java.directories.add('../core/src/test/java')
+    sourceSets.androidTest.java.directories.add('../core/src/testFixtures/java')
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:all', '-Werror']
+}
+
+// The license goes along, as it asks for.
+abstract class CopyLicense extends DefaultTask {
+    @InputFiles
+    abstract ConfigurableFileCollection getTexts()
+
+    @OutputDirectory
+    abstract DirectoryProperty getTarget()
+
+    @Inject
+    abstract FileSystemOperations getFiles()
+
+    @TaskAction
+    void run() {
+        files.sync {
+            it.from(texts)
+            it.into(target)
+        }
+    }
+}
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    def copy = tasks.register("copy${variant.name.capitalize()}License", CopyLicense) {
+        texts.from(rootProject.file('LICENSE'))
+    }
+    variant.sources.assets.addGeneratedSourceDirectory(copy) { it.target }
+}
+
+// The tests' mail server needs a certificate. On the computer it makes one with Java's keytool,
+// which a device does not have: so it is made here, anew with every build, and goes along with
+// the tests. It is in no repository and vouches for nothing but mail.example.org in the tests.
+abstract class MakeCertificate extends DefaultTask {
+    @Input
+    abstract Property<String> getTool()
+
+    @OutputDirectory
+    abstract DirectoryProperty getTarget()
+
+    @Inject
+    abstract ExecOperations getExecute()
+
+    @TaskAction
+    void run() {
+        def file = target.file('post.p12').get().asFile
+        file.delete()
+        execute.exec {
+            it.commandLine tool.get(), '-genkeypair', '-alias', 'post', '-keyalg', 'EC', '-groupname',
+                    'secp256r1', '-dname', 'CN=mail.example.org', '-ext', 'san=dns:mail.example.org',
+                    '-validity', '30', '-storetype', 'PKCS12', '-storepass', 'geheim', '-keystore', file.path
+        }
+    }
+}
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    if (variant.androidTest != null) {
+        def make = tasks.register("make${variant.name.capitalize()}TestCertificate", MakeCertificate) {
+            tool = System.getProperty('java.home') + '/bin/keytool'
+            outputs.upToDateWhen { false }
+        }
+        variant.androidTest.sources.resources.addGeneratedSourceDirectory(make) { it.target }
+    }
+}
+
+// The app has no dependencies, on purpose: nothing that sees letters and passwords comes from
+// outside this project and Android itself. JUnit only runs the tests and is not in the app.
+dependencies { androidTestImplementation 'junit:junit:4.13.2' }
+
+// Keeps it that way: the build fails if anything gets into the app.
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    def runtime = variant.runtimeConfiguration
+    def check = tasks.register("check${variant.name.capitalize()}HasNoDependencies") {
+        // By the files, so that a .jar lying in the project counts as well.
+        def found = runtime.incoming.artifacts.resolvedArtifacts
+                .map { it.collect { artifact -> artifact.id.displayName } }
+        doLast {
+            if (!found.get().isEmpty()) {
+                throw new GradleException("The app must not have dependencies: ${found.get()}")
+            }
+        }
+    }
+    tasks.matching { it.name == "pre${variant.name.capitalize()}Build" }.configureEach { dependsOn check }
+}
+
+// For the checksums: Android's resource compiler differs from system to system.
+def compilers = configurations.detachedConfiguration(*['osx', 'linux', 'windows'].collect {
+    dependencies.create("com.android.tools.build:aapt2:9.1.0-14792394:$it@jar")
+})
+tasks.register('resolveAll') { doLast { println "${compilers.files.size()} files" } }

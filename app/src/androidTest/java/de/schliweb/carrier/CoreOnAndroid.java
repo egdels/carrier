@@ -1,0 +1,91 @@
+package de.schliweb.carrier;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.os.Bundle;
+import android.util.Log;
+import de.schliweb.carrier.core.CollectorTest;
+import de.schliweb.carrier.core.DraftsTest;
+import de.schliweb.carrier.core.LetterTest;
+import de.schliweb.carrier.core.ReviewTest;
+import de.schliweb.carrier.core.SendTest;
+import de.schliweb.carrier.core.ShelfTest;
+import org.junit.runner.Description;
+import org.junit.runner.JUnitCore;
+import org.junit.runner.Request;
+import org.junit.runner.Result;
+import org.junit.runner.notification.Failure;
+import org.junit.runner.notification.RunListener;
+
+/**
+ * Runs the core's tests on Android, whose TLS, ciphers, character sets and regular expressions are
+ * not those of the JDK, and the app's own that need no screen. Written by hand so that JUnit remains the only thing the tests need.
+ */
+public final class CoreOnAndroid extends Instrumentation {
+    /** The app under test, for tests that store something. */
+    static Context app;
+
+    /** "-e only CollectorTest" or "-e only CollectorTest#aNewLetterComesByItself": nothing else runs. */
+    private String only;
+
+    @Override
+    public void onCreate(Bundle arguments) {
+        super.onCreate(arguments);
+        only = arguments == null ? null : arguments.getString("only");
+        start();
+    }
+
+    @Override
+    public void onStart() {
+        app = getTargetContext();
+        // Where the tests may put their files: Android has no folder for all.
+        System.setProperty("java.io.tmpdir", app.getCacheDir().getPath());
+        JUnitCore core = new JUnitCore();
+        core.addListener(new RunListener() {
+            // Said at once: a test that never ends would otherwise keep all the others' answers.
+            @Override
+            public void testStarted(Description test) {
+                Log.i("CoreOnAndroid", "started " + test.getDisplayName());
+            }
+
+            @Override
+            public void testFailure(Failure failure) {
+                Log.e("CoreOnAndroid", "failed " + failure.getTestHeader() + "\n" + failure.getTrace());
+            }
+        });
+        Result result = core.run(chosen());
+        StringBuilder text = new StringBuilder("\n");
+        for (Failure failure : result.getFailures()) {
+            text.append(failure.getTestHeader()).append('\n').append(failure.getTrace());
+        }
+        text.append(result.wasSuccessful() ? "OK" : "FAILED")
+                .append(": ")
+                .append(result.getRunCount())
+                .append(" tests, ")
+                .append(result.getFailureCount())
+                .append(" failed, ")
+                .append(result.getIgnoreCount())
+                .append(" left out\n");
+        Bundle bundle = new Bundle();
+        bundle.putString(REPORT_KEY_STREAMRESULT, text.toString());
+        finish(result.wasSuccessful() ? Activity.RESULT_OK : Activity.RESULT_CANCELED, bundle);
+    }
+
+    private Request chosen() {
+        Class<?>[] all = {
+            LetterTest.class, ReviewTest.class, ShelfTest.class, DraftsTest.class, CollectorTest.class, SendTest.class,
+            WorkshopTest.class
+        };
+        if (only == null) {
+            return Request.classes(all);
+        }
+        String[] parts = only.split("#", 2);
+        for (Class<?> one : all) {
+            if (one.getSimpleName().equals(parts[0])) {
+                return parts.length == 1 ? Request.aClass(one) : Request.method(one, parts[1]);
+            }
+        }
+        throw new IllegalArgumentException(only);
+    }
+}

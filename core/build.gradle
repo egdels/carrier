@@ -7,7 +7,10 @@ group = 'de.schliweb'
 version = providers.gradleProperty('appVersion').get()
 java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
 
-// Java 17, so that an Android app could use the same source.
+// Apart, because the Android app compiles src/main/java once more and knows no modules.
+sourceSets.main.java.srcDir 'src/module/java'
+
+// Java 17: the Android app compiles the same source, see app/build.gradle, and understands no newer one.
 tasks.withType(JavaCompile).configureEach {
     options.release = 17
     options.encoding = 'UTF-8'

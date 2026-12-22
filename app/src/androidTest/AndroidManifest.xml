@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Shut in like the app's Reader, to try what a letter could do that has taken it over.
+             Open to the app under test, which is another package than the tests. -->
+        <service
+            android:name="de.schliweb.carrier.Intruder"
+            android:exported="true"
+            android:isolatedProcess="true"
+            android:process=":intruder" />
+    </application>
+</manifest>

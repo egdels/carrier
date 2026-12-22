@@ -68,7 +68,9 @@ final class Sealed implements Closeable {
             if (size < HEAD.length + ID) {
                 file.truncate(0);
                 RANDOM.nextBytes(id);
-                write(ByteBuffer.allocate(HEAD.length + ID).put(HEAD).put(id).flip(), 0);
+                ByteBuffer head = ByteBuffer.allocate(HEAD.length + ID).put(HEAD).put(id);
+                head.flip(); // by itself: on Android it gives back a Buffer
+                write(head, 0);
                 size = HEAD.length + ID;
             } else {
                 byte[] head = read(0, HEAD.length + ID);

@@ -16,12 +16,20 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 /**
  * Letters being written, encrypted on this computer, so that a crash loses nothing. Each has a file of its own,
  * and one for everything attached, which is written only once.
  */
 public final class Drafts {
+    /**
+     * Told what went wrong without anybody waiting for it. An app may put it where its other notices
+     * go; Android has no System.getLogger.
+     */
+    public static volatile BiConsumer<String, Exception> complaints =
+            (what, why) -> System.err.println("Drafts: " + what + ": " + why);
+
     /** A letter on the server, named so that it cannot be taken for another one later. */
     public record Spot(String folder, long uidValidity, long uid) {
         public static final Spot NONE = new Spot("", 0, 0);
@@ -152,7 +160,7 @@ public final class Drafts {
                 try {
                     found.add(read(key, new DataInputStream(new ByteArrayInputStream(read(file(key, -1))))));
                 } catch (IOException | IllegalArgumentException e) {
-                    System.getLogger("Drafts").log(System.Logger.Level.WARNING, "a draft cannot be read", e);
+                    complaints.accept("a draft cannot be read", e);
                 }
             }
         }

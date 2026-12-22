@@ -246,17 +246,12 @@ public class CollectorTest {
     /** An authority vouches for it, but for mail.example.org, and "localhost" was asked for. */
     @Test
     public void aWrongNameIsToldFromAnUnknownCertificate() throws Exception {
-        java.nio.file.Path trusted = folder.getRoot().toPath().resolve("trusted.p12");
-        java.security.KeyStore store = java.security.KeyStore.getInstance("PKCS12");
+        java.security.KeyStore store = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType());
         store.load(null, null);
         store.setCertificateEntry("ca", post.certificate());
-        try (var out = java.nio.file.Files.newOutputStream(trusted)) {
-            store.store(out, "geheim".toCharArray());
-        }
         Account none = post.account().withPin("");
         assertEquals(List.of(), assertThrows(Tls.Unknown.class, () -> Collector.check(none, Post.PASSWORD)).names());
-        System.setProperty("javax.net.ssl.trustStore", trusted.toString());
-        System.setProperty("javax.net.ssl.trustStorePassword", "geheim");
+        Tls.authorities = store;
         try {
             Tls.Unknown wrong = assertThrows(Tls.Unknown.class, () -> Collector.check(none, Post.PASSWORD));
             assertEquals(List.of("mail.example.org"), wrong.names());
@@ -268,8 +263,7 @@ public class CollectorTest {
             assertEquals("", wrong.likely("bank.org"));
             assertEquals(0, post.logins);
         } finally {
-            System.clearProperty("javax.net.ssl.trustStore");
-            System.clearProperty("javax.net.ssl.trustStorePassword");
+            Tls.authorities = null;
         }
     }
 
@@ -705,6 +699,8 @@ public class CollectorTest {
         assertThrows(Collector.NotToBeHad.class, () -> collector.delete(trash, List.of(1L)));
         assertEquals(4, uids("Trash").size());
         assertEquals(2, uids("INBOX").size());
+        // The folder is a new one for the shelf, and a slow device is still fetching it.
+        until("fetched anew", () -> collector.shelf().count(number("Trash")) == 4);
         isTheSame();
     }
 

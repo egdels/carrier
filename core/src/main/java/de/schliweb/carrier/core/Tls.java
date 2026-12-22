@@ -28,6 +28,12 @@ import javax.net.ssl.X509ExtendedTrustManager;
  * accepted. Then no other one is, not even one from an authority.
  */
 public final class Tls {
+    /**
+     * Whom to believe; null, as always outside the tests, means those the system believes. A test
+     * cannot say it another way that Android heeds as well.
+     */
+    static volatile KeyStore authorities;
+
     private Tls() {}
 
     /** Nobody Java knows vouches for the server. The user may know it by its fingerprint. */
@@ -146,7 +152,7 @@ public final class Tls {
             this.pin = pin.toUpperCase(Locale.ROOT);
             try {
                 TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-                factory.init((KeyStore) null);
+                factory.init(authorities);
                 system = (X509ExtendedTrustManager) factory.getTrustManagers()[0];
             } catch (GeneralSecurityException e) {
                 throw new IllegalStateException(e);
