@@ -51,3 +51,10 @@
 .tree-cell.target { -fx-background-color: derive(-fx-accent, 60%); }
 .suggest { -fx-border-color: -line; -fx-background-color: -fx-control-inner-background; }
 .suggest .list-cell { -fx-padding: 4 8 4 8; }
+
+/* Where the keyboard is: seen in all three parts, light and dark. */
+.list-view:focused, .tree-view:focused, #letter:focused, .text-area:focused { -fx-border-color: -fx-focus-color; -fx-border-width: 2; -fx-border-insets: 0; }
+.list-view, .tree-view, #letter { -fx-border-color: transparent; -fx-border-width: 2; }
+.item:filled:selected { -fx-background-color: derive(-fx-accent, 35%); }
+.list-view:focused .item:filled:selected, .list-view:focused .item:filled:odd:selected { -fx-background-color: -fx-accent; }
+.dark { -fx-focus-color: #7db4e6; -fx-faint-focus-color: #7db4e633; }

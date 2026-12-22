@@ -106,8 +106,11 @@ public final class Tls {
         }
     }
 
-    /** Those of TLS 1.3, and of TLS 1.2 the ones with ECDHE and AES-GCM (BSI TR-02102-2) or ChaCha20. */
-    private static final List<String> SUITES = List.of("TLS_AES_256_GCM_SHA384", "TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256",
+    /**
+     * What BSI TR-02102-2 names: AES-GCM for TLS 1.3, and for TLS 1.2 the same with ECDHE. Every server of
+     * TLS 1.3 has to know the second one, so nobody is shut out by leaving ChaCha20 away.
+     */
+    private static final List<String> SUITES = List.of("TLS_AES_256_GCM_SHA384", "TLS_AES_128_GCM_SHA256",
             "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
             "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256");
 
@@ -134,9 +137,10 @@ public final class Tls {
             // With TLS 1.2 only what keeps earlier letters secret if the server's key gets out later, and no CBC.
             java.util.Set<String> offered = java.util.Set.of(socket.getSupportedCipherSuites());
             String[] good = SUITES.stream().filter(offered::contains).toArray(String[]::new);
-            if (good.length > 0) {
-                parameters.setCipherSuites(good);
+            if (good.length == 0) {
+                throw new IOException("this system knows none of the ways to encrypt that are good enough"); // not: then any
             }
+            parameters.setCipherSuites(good);
             socket.setSSLParameters(parameters);
             try {
                 socket.startHandshake();

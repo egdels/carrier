@@ -130,6 +130,7 @@ final class Window {
 
     private final Opener opener;
     private final BorderPane root = new BorderPane();
+    final javafx.scene.control.MenuBar menus = new javafx.scene.control.MenuBar();
     private final Label nothing = new Label();
     final MenuButton accounts = new MenuButton(text("accounts"));
     private final Map<String, Collector.State> states = new HashMap<>();
@@ -167,6 +168,7 @@ final class Window {
         dialogs = new Dialogs(stage);
         paper = new Paper(this::openLink, this::save, this::answer);
         search.setPromptText(text("search.hint"));
+        search.setAccessibleText(text("search.hint"));
         search.setId("search");
         search.textProperty().addListener((o, was, is) -> typing.playFromStart());
         typing.setOnFinished(e -> fillList(true));
@@ -263,7 +265,7 @@ final class Window {
         status.setPadding(new Insets(4, 10, 4, 10));
         status.setTextOverrun(OverrunStyle.ELLIPSIS);
         status.getStyleClass().add("quiet");
-        root.setTop(new VBox(top, bars));
+        root.setTop(new VBox(menus(asRead, asUnread), top, bars));
         root.setCenter(split);
         done.setAlignment(Pos.CENTER_LEFT);
         done.getStyleClass().add("bar");
@@ -272,12 +274,7 @@ final class Window {
         root.setBottom(new VBox(done, status));
         Scene scene = new Scene(root, 1180, 760);
         scene.getStylesheets().add(Window.class.getResource("style.css").toExternalForm());
-        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.F, KeyCombination.SHORTCUT_DOWN), () -> {
-            search.requestFocus();
-            search.selectAll();
-        });
-        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.R, KeyCombination.SHORTCUT_DOWN), this::refresh);
-        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.N, KeyCombination.SHORTCUT_DOWN), write::fire);
+        // Cmd/Ctrl+F, R, N and the others stand in the menus, where they can be read.
         // in a text field it is the field that takes it
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.Z, KeyCombination.SHORTCUT_DOWN), this::undo);
         Platform.Preferences system = Platform.getPreferences();
@@ -668,6 +665,63 @@ final class Window {
         }
     }
 
+    /**
+     * Everything that can be done, in the menus of the window (on a Mac at the top of the screen): what is
+     * otherwise only behind the right mouse button can be reached with the keyboard here, and the keys are named.
+     */
+    private javafx.scene.control.MenuBar menus(MenuItem asRead, MenuItem asUnread) {
+        MenuItem fresh = item("write.new", KeyCode.N, false, write::fire);
+        MenuItem look = item("refresh", KeyCode.R, false, this::refresh);
+        MenuItem find = item("menu.search", KeyCode.F, false, () -> {
+            search.requestFocus();
+            search.selectAll();
+        });
+        MenuItem toLetter = item("menu.toletter", KeyCode.L, false, paper::focus);
+        MenuItem read = item("mark.read", KeyCode.R, true, asRead::fire);
+        MenuItem unread = item("mark.unread", KeyCode.U, true, asUnread::fire);
+        MenuItem star = item("menu.star", KeyCode.M, true, this::star);
+        MenuItem gone = item("remove", null, false, this::remove);
+        MenuItem back = item("menu.undo", null, false, this::undo);
+        Menu mail = new Menu(text("menu.mail"), null, fresh, look, find, toLetter, new javafx.scene.control.SeparatorMenuItem(),
+                read, unread, star, gone, back);
+        MenuItem rename = item("folder.rename.menu", null, false, () -> {
+            if (place() != null && place().folder() != null && Collector.isOwn(place().folder())) {
+                renameFolder(place());
+            }
+        });
+        MenuItem delete = item("folder.delete.menu", null, false, () -> {
+            if (place() != null && place().folder() != null && Collector.isOwn(place().folder())) {
+                deleteFolder(place());
+            }
+        });
+        MenuItem empty = item("trash.empty", null, false, () -> {
+            if (place() != null && place().folder() != null && place().folder().role().equals("trash")) {
+                emptyTrash(place());
+            }
+        });
+        Menu folder = new Menu(text("menu.folder"), null, rename, delete, empty);
+        folder.setOnShowing(e -> {
+            Shelf.Folder in = place() == null ? null : place().folder();
+            rename.setDisable(in == null || !Collector.isOwn(in));
+            delete.setDisable(in == null || !Collector.isOwn(in));
+            empty.setDisable(in == null || !in.role().equals("trash"));
+        });
+        Menu help = new Menu(text("menu.help"), null, item("menu.about", null, false, () -> dialogs.about()));
+        menus.getMenus().setAll(mail, folder, help);
+        menus.setUseSystemMenuBar(true);
+        return menus;
+    }
+
+    private static MenuItem item(String name, KeyCode key, boolean withShift, Runnable does) {
+        MenuItem item = new MenuItem(text(name));
+        item.setOnAction(e -> does.run());
+        if (key != null) {
+            item.setAccelerator(withShift ? new KeyCodeCombination(key, KeyCombination.SHORTCUT_DOWN, KeyCombination.SHIFT_DOWN)
+                    : new KeyCodeCombination(key, KeyCombination.SHORTCUT_DOWN));
+        }
+        return item;
+    }
+
     Place place() {
         TreeItem<Place> item = places.getSelectionModel().getSelectedItem();
         return item == null ? null : item.getValue();
@@ -741,6 +795,7 @@ final class Window {
                 gone.setOnAction(e -> deleteFolder(place));
                 setContextMenu(new ContextMenu(rename, gone));
             }
+            setAccessibleText(place.unread() == 0 ? name.getText() : text("said.folder", name.getText(), place.unread()));
             unread.setText(place.unread() == 0 ? "" : String.valueOf(place.unread()));
             unread.setVisible(place.unread() > 0);
             setGraphic(box);
@@ -936,6 +991,24 @@ final class Window {
             if (!entry.is(Entry.SEEN)) {
                 box.getStyleClass().add("new");
             }
+            // In words for who listens instead of looking: bold type and signs say nothing there.
+            List<String> said = new ArrayList<>();
+            if (!entry.is(Entry.SEEN)) {
+                said.add(text("said.unread"));
+            }
+            said.add(from.getText());
+            said.add(subject.getText());
+            said.add(date.getText());
+            if (entry.is(Entry.FLAGGED)) {
+                said.add(text("said.star"));
+            }
+            if (entry.is(Entry.ANSWERED)) {
+                said.add(text("said.answered"));
+            }
+            if (entry.is(Entry.HAS_ATTACHMENTS)) {
+                said.add(text("said.attachment"));
+            }
+            setAccessibleText(String.join(", ", said));
             setGraphic(box);
         }
     }
@@ -1375,12 +1448,17 @@ final class Window {
 
             private void sent(Collector collector) {
                 isDone = true;
+                // The letter is sent, and that counts: nothing that fails from here on may look like "not sent".
                 try {
                     collector.markAnswered(answered);
-                } catch (IOException e) {
-                    // the answer is sent: that counts
+                } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                    System.getLogger("Window").log(System.Logger.Level.WARNING, "not marked as answered: " + e.getClass().getName());
                 }
-                collector.dropDraft(replaced);
+                try {
+                    collector.dropDraft(replaced);
+                } catch (RuntimeException | OutOfMemoryError e) {
+                    System.getLogger("Window").log(System.Logger.Level.WARNING, "the draft stays: " + e.getClass().getName());
+                }
             }
 
             @Override
@@ -1516,7 +1594,8 @@ final class Window {
                 subject = unescaped(one.substring(8));
             }
         }
-        writeTo(Draft.addresses(unescaped(parts[0])).stream().filter(Draft::isGood).toList(), Clean.line(subject));
+        // One: a second address in such a link would get the letter without anybody having typed it.
+        writeTo(Draft.addresses(unescaped(parts[0])).stream().filter(Draft::isGood).limit(1).toList(), Clean.line(subject));
     }
 
     private static String unescaped(String text) {

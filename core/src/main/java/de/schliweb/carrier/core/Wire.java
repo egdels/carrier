@@ -16,7 +16,21 @@ public final class Wire {
     private static final int MOST_ITEMS = 300_000;
     private static final int LONGEST = 50_000_000;
 
+    /** All of one letter together: each part has its limit, but there may be very many parts. */
+    static final long MOST_BYTES = 200_000_000;
+    /** What a part costs besides its bytes, so that a great many empty ones are not for free. */
+    private static final int EACH = 64;
+    /** What is left for the letter this thread reads just now, or null outside of one. */
+    private static final ThreadLocal<long[]> LEFT = new ThreadLocal<>();
+
     private Wire() {}
+
+    private static void spend(long bytes) throws IOException {
+        long[] left = LEFT.get();
+        if (left != null && (left[0] -= bytes + EACH) < 0) {
+            throw new IOException("the answer is too large");
+        }
+    }
 
     private interface Get<T> {
         T get() throws IOException;
@@ -36,6 +50,7 @@ public final class Wire {
         if (size < 0 || size > most) {
             throw new IOException("bad size " + size);
         }
+        spend(size);
         // The size is checked, and comes from a process that is cut off if it claims too much: not collected in pieces, which takes twice the room.
         byte[] bytes = new byte[size];
         in.readFully(bytes);
@@ -64,6 +79,7 @@ public final class Wire {
         }
         List<T> all = new ArrayList<>(Math.min(size, 1000));
         for (int i = 0; i < size; i++) {
+            spend(0);
             all.add(get.get());
         }
         return all;
@@ -133,6 +149,15 @@ public final class Wire {
     }
 
     public static Letter letter(DataInputStream in) throws IOException {
+        LEFT.set(new long[] {MOST_BYTES});
+        try {
+            return letterWithin(in);
+        } finally {
+            LEFT.remove();
+        }
+    }
+
+    private static Letter letterWithin(DataInputStream in) throws IOException {
         String subject = Clean.line(text(in));
         List<List<Address>> people = new ArrayList<>();
         for (int i = 0; i < 5; i++) {

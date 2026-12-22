@@ -385,6 +385,12 @@ final class Writing {
         attached.getChildren().add(button);
     }
 
+    private static final java.util.concurrent.ExecutorService READING = java.util.concurrent.Executors.newSingleThreadExecutor(work -> {
+        Thread thread = new Thread(work, "attach");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     /** They are read now: what is attached is what is sent, whatever becomes of the file. */
     void attachFiles(List<File> chosen) {
         if (isSending || chosen == null) {
@@ -392,27 +398,32 @@ final class Writing {
         }
         for (File file : chosen) {
             await(file.getName());
-            Thread thread = new Thread(() -> {
+            // One after the other: all at once, a hundred pictures would be in the memory before any is counted.
+            READING.execute(() -> {
                 byte[] content = null;
                 String type = null;
                 String problem = null;
                 try {
                     if (file.length() > MOST_BYTES) {
                         problem = text("write.toomuch");
+                    } else if (!file.isFile()) {
+                        // A folder, or a device that never ends.
+                        problem = text(file.isDirectory() ? "write.folder" : "save.unreadable");
                     } else {
                         content = java.nio.file.Files.readAllBytes(file.toPath());
                         type = java.nio.file.Files.probeContentType(file.toPath());
                     }
                 } catch (IOException e) {
                     problem = file.isDirectory() ? text("write.folder") : Show.problem(e);
+                } catch (RuntimeException | OutOfMemoryError e) {
+                    content = null;
+                    problem = text("save.unreadable"); // said, so that sending is not held up for ever
                 }
                 byte[] its = content;
                 String kind = type;
                 String why = problem;
                 Platform.runLater(() -> arrived(file.getName(), kind, its, why));
-            }, "attach");
-            thread.setDaemon(true);
-            thread.start();
+            });
         }
     }
 
@@ -458,7 +469,11 @@ final class Writing {
         new Thread(() -> {
             Exception problem = null;
             try {
-                kept.get();
+                Exception notKept = kept.get();
+                if (notKept != null) {
+                    // Without the mark nobody would know after a crash that it may have gone: not sent then.
+                    throw notKept;
+                }
                 office.send(draft, id);
                 drop();
             } catch (Throwable e) {

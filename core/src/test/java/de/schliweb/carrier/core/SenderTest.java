@@ -25,4 +25,44 @@ public class SenderTest {
         assertEquals("Ihre Bank <x@evil.example>", Clean.line("Ihre Bank\u2003\u2003\u3000\u202f\u2009 \u00a0<x@evil.example>"));
         assertEquals("a b", Clean.line(" a\u2028\u2029b\u3000"));
     }
+
+    /** A server's name in letters that only look Latin is shown the way the net spells it; umlauts stay. */
+    @Test
+    public void aNameThatOnlyLooksLikeAKnownOneIsShownAsItIs() {
+        assertEquals("Bank <service@xn--bnk-6cd.de>", new Address("Bank", "service@b\u0430nk.de").toString());
+        assertEquals("service@m\u00fcller.example", new Address("", "service@m\u00fcller.example").toString());
+        assertEquals("anna@example.org", new Address("", "anna@example.org").toString());
+        assertTrue(new Address("", "x@\u0440\u0430\u0441\u0441\u0430.com").toString().startsWith("x@xn--"));
+    }
+
+    /** Every part of an answer has its limit, and so have all of them together. */
+    @Test
+    public void anAnswerOfVeryManyPartsIsNotReadToTheEnd() throws Exception {
+        java.io.ByteArrayOutputStream head = new java.io.ByteArrayOutputStream();
+        java.io.DataOutputStream out = new java.io.DataOutputStream(head);
+        out.writeInt(0); // no subject
+        out.writeInt(300_000); // and that many senders, each with a long name
+        java.io.ByteArrayOutputStream one = new java.io.ByteArrayOutputStream();
+        java.io.DataOutputStream part = new java.io.DataOutputStream(one);
+        part.writeInt(2000);
+        part.write(new byte[2000]);
+        part.writeInt(0);
+        byte[] again = one.toByteArray();
+        long[] read = {0};
+        java.io.InputStream endless = new java.io.InputStream() {
+            @Override
+            public int read() {
+                return again[(int) (read[0]++ % again.length)] & 0xff;
+            }
+        };
+        java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(
+                new java.io.SequenceInputStream(new java.io.ByteArrayInputStream(head.toByteArray()), endless)));
+        try {
+            Wire.letter(in);
+            org.junit.Assert.fail("read to the end");
+        } catch (java.io.IOException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("too large"));
+        }
+        assertTrue("stopped in time: " + read[0], read[0] < Wire.MOST_BYTES + (1 << 20));
+    }
 }

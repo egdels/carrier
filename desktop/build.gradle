@@ -86,3 +86,8 @@ test {
 }
 
 apply from: 'packaging/packaging.gradle'
+
+// The licence can be read in the app itself.
+tasks.named('processResources') {
+    from(rootProject.file('LICENSE')) { into 'de/schliweb/carrier/desktop' }
+}

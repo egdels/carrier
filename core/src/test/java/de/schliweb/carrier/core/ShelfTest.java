@@ -235,6 +235,39 @@ public class ShelfTest {
         assertTrue("tidied once there is room", size(at) < before / 20);
     }
 
+    /** Tidying that fails half way, at the start, costs nothing: what was there before is whole and is used. */
+    @Test
+    public void tidyingThatFailsLeavesWhatWasThere() throws Exception {
+        Path at = folder.getRoot().toPath();
+        try (Shelf shelf = filled(at)) {
+            List<Shelf.Fresh> many = new ArrayList<>();
+            for (int k = 0; k < 30_000; k++) {
+                many.add(fresh(1, 100 + k, "Werbung", "unnütz " + k));
+            }
+            shelf.add(many);
+            shelf.remove(1, many.stream().map(f -> f.entry().uid()).toList());
+        }
+        // Something is in the way of the next file, as a disk is that fills up while it is written.
+        Path inTheWay;
+        try (Stream<Path> all = Files.list(at)) {
+            String now = all.map(one -> one.getFileName().toString()).filter(name -> name.startsWith("text-")).findFirst().orElseThrow();
+            int next = Integer.parseInt(now.substring(5, now.length() - 4)) + 1;
+            inTheWay = at.resolve("text-" + next + ".bin");
+        }
+        Files.createDirectory(inTheWay);
+        Files.createFile(inTheWay.resolve("x"));
+        try (Shelf shelf = Shelf.open(at, key)) {
+            assertEquals(2, shelf.count(1));
+            assertEquals("Betrag 40 €", shelf.text(shelf.entry(1, 1)));
+            assertEquals("Straße", shelf.text(shelf.entry(2, 1)));
+        }
+        Files.delete(inTheWay.resolve("x"));
+        Files.delete(inTheWay);
+        try (Shelf shelf = Shelf.open(at, key)) {
+            assertEquals("Betrag 40 €", shelf.text(shelf.entry(1, 1)));
+        }
+    }
+
     private static long size(Path at) throws IOException {
         long sum = 0;
         try (Stream<Path> all = Files.list(at)) {

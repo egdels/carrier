@@ -94,7 +94,7 @@ there as well. What differs:
 - **The accounts** (servers, user names, your name, address, signature, accepted certificates) are encrypted the same
   way on Android (`accounts.bin`). Only the three settings of the app itself are an open file.
 - **Nothing goes into a backup** or onto another device; unencrypted traffic is switched off for the whole app.
-- **TLS** 1.3 or 1.2, and with 1.2 only ECDHE with AES-GCM or ChaCha20 (BSI TR-02102-2). This holds on the computer too.
+- **TLS** 1.3 or 1.2, and with 1.2 only ECDHE with AES-GCM (BSI TR-02102-2); with 1.3 AES-GCM as well. This holds on the computer too.
   A server for which an authority vouched and which then shows a certificate nobody vouches for is shown as a warning.
 - **The screen**: letters are in no screenshot, no recording and not in the overview of the apps, unless you allow it.
   No other app can lay a window over the app or its questions. The keyboard is asked not to learn from what is typed,

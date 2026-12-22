@@ -149,7 +149,33 @@ public record Address(String name, String address) {
     /** Always with the address: a name can be anything, also somebody else's address. */
     @Override
     public String toString() {
-        return name.isEmpty() || name.equalsIgnoreCase(address) ? address
-                : address.isEmpty() ? name : name + " <" + address + ">";
+        String shown = plain(address);
+        return name.isEmpty() || name.equalsIgnoreCase(address) ? shown
+                : address.isEmpty() ? name : name + " <" + shown + ">";
+    }
+
+    /**
+     * The address as it is shown. A server's name with letters of another writing than the Latin one, or of
+     * two at once, can look exactly like a known one: it is shown the way the net spells it, with "xn--".
+     * Names with umlauts and the like stay as they are.
+     */
+    static String plain(String address) {
+        int at = address.lastIndexOf('@');
+        String host = address.substring(at + 1);
+        if (at < 0 || host.chars().allMatch(c -> c < 128)) {
+            return address;
+        }
+        boolean isLatin = host.codePoints().allMatch(c -> {
+            Character.UnicodeScript in = Character.UnicodeScript.of(c);
+            return in == Character.UnicodeScript.LATIN || c < 128;
+        });
+        if (isLatin) {
+            return address;
+        }
+        try {
+            return address.substring(0, at + 1) + Hosts.ascii(host, 0);
+        } catch (IllegalArgumentException e) {
+            return address;
+        }
     }
 }

@@ -57,9 +57,16 @@ final class Suggest {
             return;
         }
         switch (e.getCode()) {
-            case DOWN -> list.getSelectionModel().selectNext();
+            case DOWN -> down();
             case UP -> list.getSelectionModel().selectPrevious();
-            case ENTER, TAB -> take();
+            case ENTER, TAB -> {
+                // Only what was chosen with the arrows. What was typed is not replaced by something that begins like it.
+                if (list.getSelectionModel().getSelectedItem() == null) {
+                    popup.hide();
+                    return;
+                }
+                take();
+            }
             case ESCAPE -> popup.hide();
             default -> {
                 return;
@@ -91,19 +98,27 @@ final class Suggest {
 
     void look() {
         String typed = field.getText().substring(start(), Math.min(field.getCaretPosition(), field.getLength())).strip();
-        List<Address> found = typed.length() < 2 || typed.contains(">") ? List.of() : like.apply(typed).stream()
+        // A whole address needs no offer, and the only ones left would be longer ones that begin like it.
+        List<Address> whole = Draft.addresses(typed);
+        boolean isWhole = whole.size() == 1 && Draft.isGood(whole.get(0));
+        List<Address> found = typed.length() < 2 || typed.contains(">") || isWhole ? List.of() : like.apply(typed).stream()
                 .filter(one -> !one.address().equalsIgnoreCase(typed)).limit(MOST).toList();
         list.getItems().setAll(found);
         if (found.isEmpty()) {
             popup.hide();
             return;
         }
-        list.getSelectionModel().clearAndSelect(0);
+        list.getSelectionModel().clearSelection();
         list.setPrefSize(Math.max(320, field.getWidth()), found.size() * ROW + 4);
         if (field.getScene().getWindow().isShowing()) {
             Bounds at = field.localToScreen(field.getBoundsInLocal());
             popup.show(field, at.getMinX(), at.getMaxY() + 1);
         }
+    }
+
+    /** The arrow down: the next of what is offered. Nothing is chosen before it. */
+    void down() {
+        list.getSelectionModel().selectNext();
     }
 
     void take() {

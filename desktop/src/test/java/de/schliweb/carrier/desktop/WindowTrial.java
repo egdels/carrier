@@ -782,6 +782,39 @@ public class WindowTrial {
         until("kept", () -> post.box("Sent").letters.size() == 2);
     }
 
+    /** Without a mouse: everything is in the menus with its keys, links can be pressed, and the list says what it shows. */
+    @Test
+    public void everythingCanBeDoneWithTheKeyboard() throws Exception {
+        letters();
+        withAccount();
+        select(0);
+        javafx.scene.control.MenuBar menus = window.menus;
+        List<javafx.scene.control.MenuItem> items = menus.getMenus().stream().flatMap(menu -> menu.getItems().stream()).toList();
+        for (String name : List.of("mark.read", "mark.unread", "menu.star", "write.new", "refresh", "menu.search")) {
+            assertTrue(name, items.stream().anyMatch(one -> Texts.text(name).equals(one.getText()) && one.getAccelerator() != null));
+        }
+        for (String name : List.of("folder.rename.menu", "folder.delete.menu", "trash.empty", "menu.about")) {
+            assertTrue(name, items.stream().anyMatch(one -> Texts.text(name).equals(one.getText())));
+        }
+        // The links of the letter once more, as something that Tab reaches.
+        assertTrue(get(() -> window.paper.links.isVisible()));
+        assertTrue(get(() -> window.paper.scroll.isFocusTraversable()));
+        fillers.add(dialog -> false);
+        run(() -> window.paper.links.getItems().get(0).fire());
+        assertEquals("asked, as with the mouse", List.of(), browsed);
+        // What the list says to who listens.
+        String said = get(() -> {
+            var cell = window.list.getCellFactory().call(window.list);
+            cell.updateListView(window.list);
+            cell.updateIndex(0);
+            return String.valueOf(cell.getAccessibleText());
+        });
+        assertTrue(said, said.contains(", ") && said.length() > 10);
+        next(dialog -> assertTrue(all(dialog.getDialogPane().getContent()).stream()
+                .anyMatch(n -> n instanceof javafx.scene.control.TextArea area && area.getText().contains("GNU GENERAL PUBLIC LICENSE"))));
+        run(() -> items.stream().filter(one -> Texts.text("menu.about").equals(one.getText())).findFirst().orElseThrow().fire());
+    }
+
     /** Such links are clicked in letters of strangers. */
     @Test
     public void aLinkToAnAddressOnlyBringsAddressAndSubject() throws Exception {
@@ -1245,7 +1278,15 @@ public class WindowTrial {
             writing.suggests.get(0).look();
         });
         assertEquals("[Karl <karl@example.org>]", get(() -> writing.suggests.get(0).list.getItems().toString()));
-        run(() -> writing.suggests.get(0).take());
+        run(() -> {
+            // Without the arrow nothing is taken: what was typed is not replaced by something that begins like it.
+            String typed = writing.to.getText();
+            writing.suggests.get(0).take();
+            assertEquals(typed, writing.to.getText());
+            writing.suggests.get(0).look();
+            writing.suggests.get(0).down();
+            writing.suggests.get(0).take();
+        });
         assertEquals("\"X, Y\" <x@example.org>, Karl <karl@example.org>, ", get(writing.to::getText));
         assertEquals(get(writing.to::getLength), get(writing.to::getCaretPosition));
         run(() -> {
@@ -1513,6 +1554,7 @@ public class WindowTrial {
             writing.to.setText("karl@example.net, x@example.org");
             writing.to.positionCaret(3);
             writing.suggests.get(0).look();
+            writing.suggests.get(0).down();
             writing.suggests.get(0).take();
         });
         assertEquals("Karl <karl@example.org>, x@example.org", get(writing.to::getText));

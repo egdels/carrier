@@ -55,6 +55,7 @@ final class Paper extends BorderPane {
     final ScrollPane scroll = new ScrollPane(body);
     final TextArea plain = new TextArea();
     final ToggleButton asText = new ToggleButton(text("paper.astext"));
+    final javafx.scene.control.MenuButton links = new javafx.scene.control.MenuButton(text("paper.links"));
     final Button answer = new Button(text("paper.answer"));
     final Button answerAll = new Button(text("paper.answerall"));
     final Button forward = new Button(text("paper.forward"));
@@ -107,7 +108,10 @@ final class Paper extends BorderPane {
                 }
             });
         }
-        HBox answers = new HBox(8, resume, answer, answerAll, forward);
+        links.setVisible(false);
+        links.managedProperty().bind(links.visibleProperty());
+        links.setMinWidth(Region.USE_PREF_SIZE);
+        HBox answers = new HBox(8, resume, answer, answerAll, forward, links);
         resume.managedProperty().bind(resume.visibleProperty());
         HBox.setHgrow(from, Priority.ALWAYS);
         from.setMaxWidth(Double.MAX_VALUE);
@@ -119,6 +123,10 @@ final class Paper extends BorderPane {
         body.setMaxWidth(WIDEST);
         scroll.setFitToWidth(true);
         scroll.setId("letter");
+        // Reached with Tab and moved with the arrows, also without a mouse.
+        scroll.setFocusTraversable(true);
+        scroll.setAccessibleText(text("said.letter"));
+        plain.setAccessibleText(text("said.letter"));
         plain.setEditable(false);
         plain.setWrapText(true);
         plain.setId("plain");
@@ -152,6 +160,8 @@ final class Paper extends BorderPane {
         notes.getChildren().clear();
         attachments.getChildren().clear();
         pictures.clear();
+        links.getItems().clear();
+        links.setVisible(false);
         pixels = 0;
         firstHit = null;
         nodes = 0;
@@ -242,6 +252,23 @@ final class Paper extends BorderPane {
             attachments.getChildren().add(button);
         }
         plain.setText(shortened(Block.text(letter.blocks())));
+        // Every link once more as something that can be reached with Tab and pressed: in the text they are for the mouse.
+        links.getItems().clear();
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        for (Block block : letter.blocks()) {
+            List<Block.Run> runs = new java.util.ArrayList<>(block.runs());
+            block.rows().forEach(row -> row.forEach(runs::addAll)); // those in the cells of a table as well
+            for (Block.Run run : runs) {
+                if (!run.link().isEmpty() && seen.add(run.link()) && seen.size() <= 50) {
+                    String shown = run.link().length() > 80 ? run.link().substring(0, 80) + "…" : run.link();
+                    javafx.scene.control.MenuItem one = new javafx.scene.control.MenuItem(shown);
+                    one.setMnemonicParsing(false);
+                    one.setOnAction(e -> openLink.accept(run.text(), run.link()));
+                    links.getItems().add(one);
+                }
+            }
+        }
+        links.setVisible(!links.getItems().isEmpty());
         asText.setDisable(false);
         long count = 0;
         for (Block block : letter.blocks()) {
@@ -258,6 +285,16 @@ final class Paper extends BorderPane {
         for (Block block : letter.blocks()) {
             body.getChildren().add(framed(block, node(block)));
         }
+        if (nodes > 3 * MOST_NODES) {
+            // Words searched for have cut it into more pieces than are shown: as text then, where nothing is left out.
+            body.getChildren().clear();
+            note(text("note.long"), false);
+            asText.setSelected(true);
+            asText.setDisable(true);
+            show(plain);
+            selectHit();
+            return;
+        }
         if (body.getChildren().isEmpty()) {
             body.getChildren().add(Dialogs.words(text("paper.empty"), "quiet"));
         }
@@ -267,6 +304,11 @@ final class Paper extends BorderPane {
             Node hit = firstHit;
             Platform.runLater(() -> scrollTo(hit));
         }
+    }
+
+    /** For the keyboard: into the letter, where the arrows move it. */
+    void focus() {
+        (asText.isSelected() ? plain : scroll).requestFocus();
     }
 
     private void selectHit() {
@@ -280,7 +322,7 @@ final class Paper extends BorderPane {
         if (hit.getScene() == null) {
             return;
         }
-        scroll.applyCss();
+        scroll.applyCss(); // (the letter itself can be reached with the keyboard, see the constructor)
         scroll.layout();
         double y = body.sceneToLocal(hit.localToScene(hit.getBoundsInLocal())).getMinY();
         double room = body.getHeight() - scroll.getViewportBounds().getHeight();

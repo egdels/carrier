@@ -117,7 +117,12 @@ public final class Shelf implements Closeable {
             // a store that cannot be opened is thrown away: a full disk would cost all letters kept here.
             if ((events > 2 * alive + WASTE_ALLOWED || texts.size() > 1.6 * used + (4 << 20))
                     && room.applyAsLong(directory) >= texts.size() + letters.size() + (1 << 20)) {
-                compact();
+                try {
+                    compact();
+                } catch (IOException e) {
+                    // The room went to somebody else meanwhile. What was there is whole: it goes on with that,
+                    // and what was begun is cleared away the next time.
+                }
             } else {
                 deleteAll(directory, generation);
             }

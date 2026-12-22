@@ -68,6 +68,29 @@ class Dialogs {
         return label;
     }
 
+    /** What this is, in which version, what it does with the letters, and under which licence it may be passed on. */
+    void about() {
+        Dialog<ButtonType> dialog = dialog(text("menu.about"));
+        dialog.getDialogPane().getButtonTypes().add(new ButtonType(text("ok"), ButtonBar.ButtonData.OK_DONE));
+        java.lang.module.ModuleDescriptor module = Dialogs.class.getModule().getDescriptor();
+        String version = module == null ? "" : module.rawVersion().orElse("");
+        javafx.scene.control.TextArea licence = new javafx.scene.control.TextArea();
+        licence.setEditable(false);
+        licence.setPrefRowCount(14);
+        licence.setAccessibleText(text("about.licence"));
+        try (java.io.InputStream in = Dialogs.class.getResourceAsStream("LICENSE")) {
+            licence.setText(in == null ? "GNU General Public License, version 3" : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            licence.setText("GNU General Public License, version 3");
+        }
+        Label which = words(("Carrier " + version).strip(), "strong");
+        which.setId("version");
+        VBox box = new VBox(12, which, words(text("about.words")), words(text("about.keys")), words(text("about.licence"), "quiet"), licence);
+        box.setPrefWidth(560);
+        dialog.getDialogPane().setContent(box);
+        show(dialog);
+    }
+
     private boolean ask(String title, String yes, Node... content) {
         Dialog<ButtonType> dialog = dialog(title);
         ButtonType ok = new ButtonType(yes, ButtonBar.ButtonData.OK_DONE);

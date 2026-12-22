@@ -1765,7 +1765,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 subject = unescaped(one.substring(8));
             }
         }
-        writeTo(Draft.addresses(unescaped(parts[0])).stream().filter(Draft::isGood).toList(), Clean.line(subject));
+        // One: a second address in such a link would get the letter without anybody having typed it.
+        writeTo(Draft.addresses(unescaped(parts[0])).stream().filter(Draft::isGood).limit(1).toList(), Clean.line(subject));
     }
 
     private static String unescaped(String text) {
