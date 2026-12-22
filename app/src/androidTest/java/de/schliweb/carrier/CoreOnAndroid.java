@@ -25,22 +25,32 @@ import org.junit.runner.notification.RunListener;
 public final class CoreOnAndroid extends Instrumentation {
     /** The app under test, for tests that store something. */
     static Context app;
+    /** For tests that start a screen. */
+    static Instrumentation instrumentation;
 
     /** "-e only CollectorTest" or "-e only CollectorTest#aNewLetterComesByItself": nothing else runs. */
     private String only;
+    /** "-e demo full" or "-e demo empty": no tests, see {@link Demo}. */
+    private String demo;
 
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         only = arguments == null ? null : arguments.getString("only");
+        demo = arguments == null ? null : arguments.getString("demo");
         start();
     }
 
     @Override
     public void onStart() {
         app = getTargetContext();
+        instrumentation = this;
         // Where the tests may put their files: Android has no folder for all.
         System.setProperty("java.io.tmpdir", app.getCacheDir().getPath());
+        if (demo != null) {
+            Demo.start(this, demo.equals("empty")); // and stays, for somebody to look at the app
+            return;
+        }
         JUnitCore core = new JUnitCore();
         core.addListener(new RunListener() {
             // Said at once: a test that never ends would otherwise keep all the others' answers.
@@ -75,7 +85,7 @@ public final class CoreOnAndroid extends Instrumentation {
     private Request chosen() {
         Class<?>[] all = {
             LetterTest.class, ReviewTest.class, ShelfTest.class, DraftsTest.class, CollectorTest.class, SendTest.class,
-            WorkshopTest.class
+            WorkshopTest.class, DeskTest.class, ScreenTest.class
         };
         if (only == null) {
             return Request.classes(all);

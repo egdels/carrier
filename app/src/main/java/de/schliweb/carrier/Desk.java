@@ -1,0 +1,298 @@
+package de.schliweb.carrier;
+
+import de.schliweb.carrier.core.Account;
+import de.schliweb.carrier.core.Collector;
+import de.schliweb.carrier.core.Digest;
+import de.schliweb.carrier.core.Entry;
+import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * The accounts, their letters and everything that works on them, without a screen. There is one in the
+ * process, see {@link Carrier}: a screen comes and goes, and two of these would open the same files.
+ *
+ * <p>So far it only reads: nothing on the server is changed, and nothing is sent.
+ */
+final class Desk implements AutoCloseable {
+    /** Another one has the files open. */
+    static final class AlreadyRunning extends IOException {
+        private static final long serialVersionUID = 1L;
+    }
+
+    /** Called from any thread. */
+    interface Listener {
+        void changed(String account);
+
+        void state(String account, Collector.State state);
+
+        default void arrived(String account, List<Entry> fresh) {}
+    }
+
+    private static final String KEY = "key";
+    private static final String BOUND = "\u0001carrier-2\n";
+
+    private final Path folder;
+    private final Secrets secrets;
+    private final Digest.Maker arriving;
+    private final Listener listener;
+    private final byte[] key;
+    private final FileChannel lockFile;
+    private final Map<String, Collector> collectors = new LinkedHashMap<>();
+    /** Accounts whose settings are not those their password was kept for. */
+    private final Set<String> changedElsewhere = ConcurrentHashMap.newKeySet();
+
+    /**
+     * @param arriving reads the letters that come in, in a process of its own
+     */
+    Desk(Path folder, Secrets secrets, Digest.Maker arriving, Listener listener) throws IOException {
+        this.folder = folder;
+        this.secrets = secrets;
+        this.arriving = arriving;
+        this.listener = listener;
+        Files.createDirectories(folder);
+        lockFile = FileChannel.open(folder.resolve("lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        try {
+            FileLock lock;
+            try {
+                lock = lockFile.tryLock();
+            } catch (OverlappingFileLockException e) {
+                lock = null;
+            }
+            if (lock == null) {
+                throw new AlreadyRunning();
+            }
+            key = key();
+            for (Account account : accounts()) {
+                open(account);
+            }
+        } catch (IOException | RuntimeException e) {
+            close();
+            throw e;
+        }
+    }
+
+    /** If it is lost, the letters kept here are lost with it, and come from the server again. */
+    private byte[] key() throws IOException {
+        String kept = secrets.get(KEY);
+        if (kept != null) {
+            byte[] bytes = Base64.getDecoder().decode(kept);
+            if (bytes.length == 32) {
+                return bytes;
+            }
+        }
+        byte[] fresh = new byte[32];
+        new SecureRandom().nextBytes(fresh);
+        secrets.put(KEY, Base64.getEncoder().encodeToString(fresh));
+        return fresh;
+    }
+
+    private Path file() {
+        return folder.resolve("accounts.properties");
+    }
+
+    /** In the form the desktop app keeps them in, also what is not used here yet. */
+    private List<Account> accounts() throws IOException {
+        Properties all = Stored.read(file());
+        List<Account> accounts = new ArrayList<>();
+        try {
+            for (int i = 0; all.containsKey(i + ".id"); i++) {
+                String id = all.getProperty(i + ".id");
+                if (!id.matches("[0-9a-f-]{36}")) { // it becomes the name of a folder
+                    throw new IOException("bad id");
+                }
+                accounts.add(new Account(id, all.getProperty(i + ".name", ""), all.getProperty(i + ".host", ""),
+                        Integer.parseInt(all.getProperty(i + ".port", "993")), all.getProperty(i + ".user", ""),
+                        all.getProperty(i + ".pin", ""), !all.containsKey(i + ".sender.address") ? null
+                                : new Account.Sender(all.getProperty(i + ".sender.name", ""), all.getProperty(i + ".sender.address"),
+                                        all.getProperty(i + ".sender.host", ""),
+                                        Integer.parseInt(all.getProperty(i + ".sender.port", "465")),
+                                        all.getProperty(i + ".sender.pin", ""), all.getProperty(i + ".sender.signature", ""))));
+            }
+        } catch (NumberFormatException e) {
+            throw new IOException(e);
+        }
+        return accounts;
+    }
+
+    private void save(List<Account> accounts) throws IOException {
+        Properties all = new Properties();
+        for (int i = 0; i < accounts.size(); i++) {
+            Account one = accounts.get(i);
+            all.setProperty(i + ".id", one.id());
+            all.setProperty(i + ".name", one.name());
+            all.setProperty(i + ".host", one.host());
+            all.setProperty(i + ".port", String.valueOf(one.port()));
+            all.setProperty(i + ".user", one.user());
+            all.setProperty(i + ".pin", one.pin());
+            if (one.sender() != null) {
+                all.setProperty(i + ".sender.name", one.sender().name());
+                all.setProperty(i + ".sender.address", one.sender().address());
+                all.setProperty(i + ".sender.host", one.sender().host());
+                all.setProperty(i + ".sender.port", String.valueOf(one.sender().port()));
+                all.setProperty(i + ".sender.pin", one.sender().pin());
+                all.setProperty(i + ".sender.signature", one.sender().signature());
+            }
+        }
+        Stored.write(file(), all);
+    }
+
+    private Path folder(String id) {
+        return folder.resolve("accounts").resolve(id);
+    }
+
+    // ---- What nobody shall change behind the app's back
+
+    /** What decides who gets the password, and where answers go. */
+    private static String binding(Account a) {
+        Account.Sender s = a.sender();
+        String all = String.join("\0", a.id(), a.host(), String.valueOf(a.port()), a.user(), a.pin(), s == null ? ""
+                : String.join("\0", s.address(), s.host(), String.valueOf(s.port()), s.pin()));
+        try {
+            return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(all.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void keepPassword(Account account, String password) throws IOException {
+        secrets.put("password:" + account.id(), BOUND + binding(account) + "\n" + password);
+    }
+
+    /** Only for the settings it was kept for; else null, as if there were none. */
+    private String password(Account account) {
+        String kept = secrets.get("password:" + account.id());
+        if (kept == null || !kept.startsWith(BOUND)) {
+            return null;
+        }
+        String[] parts = kept.substring(BOUND.length()).split("\n", 2);
+        return parts.length == 2 && parts[0].equals(binding(account)) ? parts[1] : null;
+    }
+
+    /** Somebody has changed where it leads; its certificate is asked about again then as well. */
+    boolean isChangedElsewhere(String id) {
+        return changedElsewhere.contains(id);
+    }
+
+    private void open(Account wanted) throws IOException {
+        String id = wanted.id();
+        String password = password(wanted);
+        boolean isOdd = password == null && secrets.get("password:" + id) != null;
+        Account account = !isOdd ? wanted : wanted.withPin("").withSender(wanted.sender() == null ? null : wanted.sender().withPin(""));
+        if (isOdd) {
+            changedElsewhere.add(id);
+        } else {
+            changedElsewhere.remove(id);
+        }
+        // No mark: other apps do not get at these files to put older ones back.
+        Collector collector = new Collector(account, password, folder(id), key, arriving, new Collector.Listener() {
+            @Override
+            public void state(Collector.State state) {
+                listener.state(id, state);
+            }
+
+            @Override
+            public void changed() {
+                listener.changed(id);
+            }
+
+            @Override
+            public void arrived(List<Entry> fresh) {
+                listener.arrived(id, fresh);
+            }
+        });
+        synchronized (this) {
+            collectors.put(id, collector);
+        }
+        collector.start();
+    }
+
+    synchronized List<Collector> collectors() {
+        return List.copyOf(collectors.values());
+    }
+
+    synchronized Collector collector(String id) {
+        return collectors.get(id);
+    }
+
+    static String newId() {
+        return UUID.randomUUID().toString();
+    }
+
+    /**
+     * Adds the account, or changes the one with its id.
+     *
+     * @param password null: the one kept for it
+     */
+    void put(Account account, String password) throws IOException {
+        Collector before = collector(account.id());
+        List<Account> all = new ArrayList<>(collectors().stream().map(Collector::account).toList());
+        int at = -1;
+        for (int i = 0; i < all.size(); i++) {
+            at = all.get(i).id().equals(account.id()) ? i : at;
+        }
+        if (at < 0) {
+            all.add(account);
+        } else {
+            all.set(at, account);
+        }
+        String its = password != null ? password : before == null ? null : password(before.account());
+        if (its != null) {
+            keepPassword(account, its);
+        }
+        save(all);
+        if (before != null) {
+            before.close();
+            if (!before.account().isSamePlace(account)) {
+                Stored.deleteAll(folder(account.id())); // the letters of another server
+            }
+        }
+        open(account);
+    }
+
+    /** With its password and the letters kept here; the server keeps all of them. */
+    void remove(String id) throws IOException {
+        Collector gone;
+        synchronized (this) {
+            gone = collectors.remove(id);
+        }
+        save(collectors().stream().map(Collector::account).toList());
+        if (gone != null) {
+            gone.close();
+        }
+        secrets.remove("password:" + id);
+        Stored.deleteAll(folder(id));
+    }
+
+    void refresh() {
+        collectors().forEach(Collector::refresh);
+    }
+
+    @Override
+    public void close() throws IOException {
+        for (Collector collector : collectors()) {
+            collector.close();
+        }
+        synchronized (this) {
+            collectors.clear();
+        }
+        lockFile.close();
+    }
+}

@@ -1,0 +1,39 @@
+package de.schliweb.carrier;
+
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Bundle;
+import android.util.Log;
+import de.schliweb.carrier.core.Account;
+import de.schliweb.carrier.core.Post;
+
+/**
+ * For looking at the app without a mail server: starts an invented one on the device with invented letters,
+ * and the app with an account for it, kept apart from the user's own. It runs until the app is stopped:
+ * {@code adb shell am instrument -e demo full de.schliweb.carrier.test/de.schliweb.carrier.CoreOnAndroid};
+ * "-e demo empty" leaves the account out, to try the form. The port is in the log.
+ */
+final class Demo {
+    private Demo() {}
+
+    static void start(Instrumentation by, boolean isEmpty) {
+        try {
+            Context app = by.getTargetContext();
+            Carrier.folder = app.getCacheDir().toPath().resolve("demo");
+            Carrier.alias = "carrier-demo";
+            Carrier.startAnew(app);
+            Post post = new Post();
+            Samples.fill(post);
+            Log.i("Demo", "port " + post.port() + " fingerprint " + post.fingerprint());
+            if (!isEmpty) {
+                Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()),
+                        Post.PASSWORD);
+            }
+            by.startActivitySync(new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            Log.e("Demo", "failed", e);
+            by.finish(0, new Bundle());
+        }
+    }
+}

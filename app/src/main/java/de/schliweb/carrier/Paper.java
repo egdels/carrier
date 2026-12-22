@@ -1,0 +1,257 @@
+package de.schliweb.carrier;
+
+import android.graphics.Bitmap;
+import android.graphics.Typeface;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextPaint;
+import android.text.method.LinkMovementMethod;
+import android.text.style.ClickableSpan;
+import android.text.style.LeadingMarginSpan;
+import android.text.style.QuoteSpan;
+import android.text.style.StrikethroughSpan;
+import android.text.style.StyleSpan;
+import android.text.style.TypefaceSpan;
+import android.view.View;
+import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import de.schliweb.carrier.core.Address;
+import de.schliweb.carrier.core.Block;
+import de.schliweb.carrier.core.Entry;
+import de.schliweb.carrier.core.Letter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Collectors;
+
+/**
+ * A letter as it is shown. It is made of what the process that reads letters has handed out and {@code Wire}
+ * has checked: texts, styles, and addresses of links that only a tap and a question open. Nothing here can
+ * run, and nothing is fetched.
+ */
+final class Paper {
+    /** Points of all pictures of one letter together; a phone has less room than a desk. */
+    private static final long MOST_POINTS = 20_000_000;
+
+    /** A place that waits for its picture. */
+    record Frame(int number, LinearLayout place) {}
+
+    private final MainActivity screen;
+    private final Entry entry;
+    private final Letter letter;
+    private final List<Frame> frames = new ArrayList<>();
+    private long points;
+    private boolean isText;
+    private LinearLayout body;
+    private Button how;
+
+    Paper(MainActivity screen, Entry entry, Letter letter) {
+        this.screen = screen;
+        this.entry = entry;
+        this.letter = letter;
+    }
+
+    List<Frame> frames() {
+        return frames;
+    }
+
+    View view() {
+        LinearLayout all = Ui.column(screen);
+        Ui.pad(all, 16);
+        TextView subject = Ui.bold(Ui.text(screen, letter.subject().isEmpty() ? screen.getString(R.string.letter_nosubject)
+                : letter.subject(), false), true);
+        subject.setTextSize(20);
+        subject.setTag("subject");
+        all.addView(subject, Ui.wide());
+        // Always with the whole address: a name can be anything, also somebody else's address.
+        people(all, R.string.letter_from, letter.from(), R.string.letter_nosender);
+        people(all, R.string.letter_to, letter.to(), 0);
+        people(all, R.string.letter_cc, letter.cc(), 0);
+        if (!letter.replyTo().isEmpty() && !letter.replyTo().equals(letter.from())) {
+            people(all, R.string.letter_replyto, letter.replyTo(), 0);
+        }
+        all.addView(Ui.text(screen, Ui.whenExactly(screen, entry.arrived()), true), Ui.wide(screen, 4));
+        if (letter.remoteImages() > 0) {
+            all.addView(Ui.text(screen, screen.getResources().getQuantityString(R.plurals.letter_remote, letter.remoteImages(), letter.remoteImages()), true), Ui.wide(screen, 8));
+        }
+        if (letter.isCut()) {
+            all.addView(Ui.text(screen, screen.getString(R.string.letter_cut), true), Ui.wide(screen, 8));
+        }
+        how = new Button(screen);
+        how.setText(R.string.letter_astext);
+        how.setOnClickListener(v -> {
+            isText = !isText;
+            fill();
+        });
+        LinearLayout.LayoutParams small = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        small.topMargin = Ui.dp(screen, 8);
+        all.addView(how, small);
+        View line = new View(screen);
+        line.setBackgroundColor(Ui.color(screen, android.R.attr.textColorSecondary));
+        LinearLayout.LayoutParams thin = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(screen, 1));
+        thin.topMargin = Ui.dp(screen, 8);
+        thin.bottomMargin = Ui.dp(screen, 8);
+        all.addView(line, thin);
+        body = Ui.column(screen);
+        body.setTag("body");
+        all.addView(body, Ui.wide());
+        fill();
+        List<Letter.Attachment> attached = letter.attachments().stream().filter(one -> !one.isShown()).toList();
+        if (!attached.isEmpty()) {
+            all.addView(Ui.bold(Ui.text(screen, screen.getString(R.string.letter_attachments), true), true), Ui.wide(screen, 16));
+            for (Letter.Attachment one : attached) {
+                Button save = new Button(screen);
+                save.setAllCaps(false);
+                save.setText(one.name() + " (" + android.text.format.Formatter.formatShortFileSize(screen, one.size()) + ")");
+                save.setOnClickListener(v -> screen.save(one));
+                all.addView(save, Ui.wide());
+            }
+        }
+        return all;
+    }
+
+    private void people(LinearLayout all, int label, List<Address> who, int ifNone) {
+        if (who.isEmpty() && ifNone == 0) {
+            return;
+        }
+        String names = who.isEmpty() ? screen.getString(ifNone)
+                : who.stream().limit(50).map(Address::toString).collect(Collectors.joining(", ")) + (who.size() > 50 ? " …" : "");
+        TextView line = Ui.text(screen, screen.getString(label) + ": " + names, true);
+        line.setTextIsSelectable(true);
+        all.addView(line, Ui.wide(screen, 4));
+    }
+
+    private void fill() {
+        body.removeAllViews();
+        frames.clear();
+        points = 0;
+        how.setText(isText ? R.string.letter_formatted : R.string.letter_astext);
+        if (isText) {
+            // Another type, so that one sees which of the two it is.
+            TextView plain = Ui.text(screen, Block.text(letter.blocks()), false);
+            plain.setTypeface(Typeface.MONOSPACE);
+            plain.setTextIsSelectable(true);
+            body.addView(plain, Ui.wide());
+            return;
+        }
+        for (Block block : letter.blocks()) {
+            switch (block.kind()) {
+                case RULE -> {
+                    View rule = new View(screen);
+                    rule.setBackgroundColor(Ui.color(screen, android.R.attr.textColorSecondary));
+                    LinearLayout.LayoutParams thin = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(screen, 1));
+                    thin.topMargin = Ui.dp(screen, 8);
+                    thin.bottomMargin = Ui.dp(screen, 8);
+                    body.addView(rule, thin);
+                }
+                case IMAGE -> {
+                    LinearLayout place = Ui.column(screen);
+                    body.addView(place, Ui.wide(screen, 6));
+                    frames.add(new Frame(block.image(), place));
+                }
+                case TABLE -> {
+                    for (List<List<Block.Run>> row : block.rows()) {
+                        SpannableStringBuilder cells = new SpannableStringBuilder();
+                        for (List<Block.Run> cell : row) {
+                            if (cells.length() > 0) {
+                                cells.append("  |  ");
+                            }
+                            append(cells, cell);
+                        }
+                        body.addView(paragraph(cells, block), Ui.wide(screen, 2));
+                    }
+                }
+                default -> {
+                    SpannableStringBuilder words = new SpannableStringBuilder(block.bullet().isEmpty() ? "" : block.bullet() + " ");
+                    append(words, block.runs());
+                    TextView paragraph = paragraph(words, block);
+                    if (block.kind() == Block.Kind.HEADING) {
+                        Ui.bold(paragraph, true).setTextSize(18);
+                    } else if (block.kind() == Block.Kind.PRE) {
+                        paragraph.setTypeface(Typeface.MONOSPACE);
+                    }
+                    body.addView(paragraph, Ui.wide(screen, 6));
+                }
+            }
+        }
+        screen.fetchPictures(this);
+    }
+
+    private TextView paragraph(SpannableStringBuilder words, Block block) {
+        if (words.length() > 0) {
+            int margin = Ui.dp(screen, 12) * block.indent();
+            if (margin > 0) {
+                words.setSpan(new LeadingMarginSpan.Standard(margin), 0, words.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+            }
+            for (int i = 0; i < Math.min(block.quote(), 6); i++) {
+                words.setSpan(new QuoteSpan(Ui.color(screen, android.R.attr.textColorSecondary), Ui.dp(screen, 2), Ui.dp(screen, 8)),
+                        0, words.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+            }
+        }
+        TextView paragraph = Ui.text(screen, words, false);
+        if (block.quote() > 0) {
+            paragraph.setTextColor(Ui.color(screen, android.R.attr.textColorSecondary));
+        }
+        paragraph.setMovementMethod(LinkMovementMethod.getInstance());
+        return paragraph;
+    }
+
+    private void append(SpannableStringBuilder words, List<Block.Run> runs) {
+        for (Block.Run run : runs) {
+            int start = words.length();
+            words.append(run.text());
+            int end = words.length();
+            if (start == end) {
+                continue;
+            }
+            if (run.bold() || run.italic()) {
+                words.setSpan(new StyleSpan(run.bold() && run.italic() ? Typeface.BOLD_ITALIC : run.bold() ? Typeface.BOLD : Typeface.ITALIC),
+                        start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (run.mono()) {
+                words.setSpan(new TypefaceSpan("monospace"), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (run.struck()) {
+                words.setSpan(new StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (!run.link().isEmpty()) {
+                words.setSpan(new ClickableSpan() {
+                    @Override
+                    public void onClick(View widget) {
+                        screen.ask(run.text(), run.link()); // never opened by the tap alone
+                    }
+
+                    @Override
+                    public void updateDrawState(TextPaint paint) {
+                        super.updateDrawState(paint);
+                        paint.setUnderlineText(true);
+                    }
+                }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+    }
+
+    /** On the main thread, with what the other process has decoded; null if it is no picture. */
+    void show(Frame frame, Workshop.Picture picture) {
+        frame.place().removeAllViews();
+        if (picture == null) {
+            frame.place().addView(Ui.text(screen, screen.getString(R.string.picture_none), true));
+            return;
+        }
+        long its = (long) picture.width() * picture.height();
+        if (points + its > MOST_POINTS) {
+            frame.place().addView(Ui.text(screen, screen.getString(R.string.picture_many), true));
+            return;
+        }
+        points += its;
+        ImageView view = new ImageView(screen);
+        view.setImageBitmap(Bitmap.createBitmap(picture.pixels(), picture.width(), picture.height(), Bitmap.Config.ARGB_8888));
+        view.setAdjustViewBounds(true);
+        view.setScaleType(ImageView.ScaleType.FIT_START);
+        view.setTag("picture");
+        frame.place().addView(view, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+}
