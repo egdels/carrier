@@ -352,6 +352,16 @@ class Dialogs {
         return ask(text("write.discard.title"), text("write.discard.yes"), words(text("write.discard")));
     }
 
+    /** From the trash, for good. */
+    boolean delete(int count) {
+        return ask(text("delete.title"), text("delete.yes"),
+                words(count == 1 ? text("delete.one") : text("delete.many", count), "warning"), words(text("delete.words")));
+    }
+
+    boolean makeTrash(Account account) {
+        return ask(text("trash.title"), text("trash.yes"), words(text("trash.words", account.name())));
+    }
+
     boolean withoutSubject() {
         return ask(text("write.send"), text("write.nosubject.yes"), words(text("write.nosubject")));
     }

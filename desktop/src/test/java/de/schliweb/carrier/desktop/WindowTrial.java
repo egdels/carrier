@@ -275,7 +275,7 @@ public class WindowTrial {
     }
 
     private void select(int index) {
-        run(() -> window.list.getSelectionModel().select(index));
+        run(() -> window.list.getSelectionModel().clearAndSelect(index));
         idle();
     }
 
@@ -389,7 +389,7 @@ public class WindowTrial {
         run(() -> window.search.clear());
         idle();
         assertEquals("Posteingang – 42", get(window.count::getText));
-        assertTrue("nothing was marked as read", post.box("INBOX").letters.get(41L).flags.equals("\\Flagged"));
+        assertEquals("read here is read there", "\\Flagged \\Seen", post.box("INBOX").letters.get(41L).flags);
     }
 
     private static List<String> all(Window window) {
@@ -689,7 +689,7 @@ public class WindowTrial {
         assertEquals("Zählerstand.txt", got.letter().attachments().get(0).name());
         assertEquals("4711", new String(got.content(0), StandardCharsets.UTF_8));
         until("kept", () -> post.box("Sent").letters.size() == 2);
-        assertEquals("the letter answered is not touched", "\\Flagged", post.box("INBOX").letters.get(41L).flags);
+        until("marked", () -> post.box("INBOX").letters.get(41L).flags.equals("\\Flagged \\Seen \\Answered"));
     }
 
     @Test
@@ -801,5 +801,170 @@ public class WindowTrial {
         run(writing.send::fire);
         until("said", () -> fillers.isEmpty());
         assertEquals(1, office.taken.size());
+    }
+
+    // ---- Changing
+
+    private int count(String box) {
+        return post.box(box).letters.size();
+    }
+
+    private String subject(int index) {
+        return get(() -> window.list.getItems().get(index).entry().subject());
+    }
+
+    private void choose(String folder) {
+        run(() -> window.places.getRoot().getChildren().get(0).getChildren().stream().filter(i -> i.getValue().name().equals(folder))
+                .forEach(i -> window.places.getSelectionModel().select(i)));
+        idle();
+    }
+
+    @Test
+    public void lettersAreDeletedAndBroughtBack() throws Exception {
+        letters();
+        withAccount();
+        assertTrue(get(window.remove::isDisabled));
+        select(1);
+        assertEquals("Rundbrief Nummer 40", get(window.paper.subject::getText));
+        run(window.remove::fire);
+        assertEquals("at once", 40, (int) get(() -> window.list.getItems().size()));
+        idle();
+        assertEquals("the next one", "Rundbrief Nummer 39", get(window.paper.subject::getText));
+        assertEquals(40, count("INBOX"));
+        assertEquals(1, count("Trash"));
+        assertTrue(get(window.done::isVisible));
+        assertEquals("Posteingang – 40", get(window.count::getText));
+        picture("deleted");
+        run(window::undo);
+        idle();
+        assertEquals(41, count("INBOX"));
+        assertEquals(0, count("Trash"));
+        assertEquals("Rundbrief Nummer 40", subject(1));
+        assertEquals("Rundbrief Nummer 39", get(window.paper.subject::getText));
+        assertFalse(get(window.done::isVisible));
+        run(window::undo); // once is enough
+        idle();
+        assertEquals(41, count("INBOX"));
+    }
+
+    @Test
+    public void manyAtOnce() throws Exception {
+        letters();
+        withAccount();
+        run(() -> {
+            window.list.getSelectionModel().clearAndSelect(2);
+            window.list.getSelectionModel().selectRange(2, 7);
+        });
+        idle();
+        assertTrue("none of them was read", post.box("INBOX").letters.get(39L).flags.isEmpty());
+        picture("many");
+        post.put("INBOX", "From: Neu <n@example.org>\nSubject: Eben gekommen\n\nHallo\n", "", Instant.now());
+        until("new", () -> window.list.getItems().size() == 42);
+        idle();
+        assertEquals("still those", List.of("Rundbrief Nummer 39", "Rundbrief Nummer 35"), get(() -> {
+            var chosen = window.list.getSelectionModel().getSelectedItems();
+            return List.of(chosen.get(0).entry().subject(), chosen.get(chosen.size() - 1).entry().subject());
+        }));
+        assertEquals(5, (int) get(() -> window.list.getSelectionModel().getSelectedItems().size()));
+        assertEquals(List.of("Gesendet", "Projekte / Garten", "Papierkorb"), get(() -> window.move.getItems().stream().map(i -> i.getText()).toList()));
+        run(() -> window.move.getItems().get(1).fire());
+        idle();
+        assertEquals(5, count("Projekte/Garten"));
+        assertEquals(37, count("INBOX"));
+        choose("Projekte / Garten");
+        assertEquals("Projekte / Garten – 5", get(window.count::getText));
+        assertEquals("Rundbrief Nummer 39", subject(0));
+
+        // from the trash only after a question, and then for good
+        run(() -> window.list.getSelectionModel().selectAll());
+        run(window.remove::fire);
+        idle();
+        assertEquals(5, count("Trash"));
+        choose("Papierkorb");
+        select(0);
+        nextNo();
+        run(window.remove::fire);
+        idle();
+        assertEquals(5, count("Trash"));
+        next(dialog -> picture("delete", dialog));
+        run(window.remove::fire);
+        idle();
+        assertEquals(4, count("Trash"));
+        assertFalse("there is no way back", get(window.done::isVisible));
+        assertEquals(37, count("INBOX"));
+    }
+
+    @Test
+    public void whatCannotBeDeletedComesBack() throws Exception {
+        post.abilities = "IMAP4rev1 AUTH=PLAIN IDLE";
+        letters();
+        withAccount();
+        select(1);
+        next(dialog -> assertTrue(all(dialog.getDialogPane().getContent()).stream().anyMatch(n -> n instanceof Label l && l.getText().contains("keinen sicheren Weg"))));
+        run(window.remove::fire);
+        until("said", () -> fillers.isEmpty());
+        idle();
+        assertEquals(41, count("INBOX"));
+        assertEquals("Rundbrief Nummer 40", subject(1));
+    }
+
+    @Test
+    public void aTrashIsMadeWhenItIsNeeded() throws Exception {
+        letters();
+        post.boxes.remove("Trash");
+        withAccount();
+        select(1);
+        nextNo();
+        run(window.remove::fire);
+        idle();
+        assertEquals(41, count("INBOX"));
+        next(dialog -> { });
+        run(window.remove::fire);
+        idle();
+        assertEquals(40, count("INBOX"));
+        assertEquals(1, count("Trash"));
+        until("shown", () -> all(window).contains("Papierkorb"));
+    }
+
+    @Test
+    public void whatIsReadIsMarked() throws Exception {
+        letters();
+        withAccount();
+        select(2); // 39 is unread
+        until("read", () -> window.place().unread() == 13);
+        assertEquals("\\Seen", post.box("INBOX").letters.get(39L).flags);
+        run(() -> window.list.getContextMenu().getItems().get(1).fire());
+        idle();
+        assertEquals("", post.box("INBOX").letters.get(39L).flags);
+        until("unread", () -> window.place().unread() == 14);
+        assertEquals("stays so while it is open", "", post.box("INBOX").letters.get(39L).flags);
+        // passed by
+        run(() -> window.list.getSelectionModel().clearAndSelect(5)); // 36
+        run(() -> window.list.getSelectionModel().clearAndSelect(4));
+        idle();
+        assertEquals("", post.box("INBOX").letters.get(36L).flags);
+    }
+
+    @Test
+    public void foundLettersOfSeveralFolders() throws Exception {
+        letters();
+        withAccount();
+        post.put("Trash", "From: a@example.org\nSubject: Rundbrief alt\n\nTerminen\n", "\\Seen", NOW.minus(1, ChronoUnit.DAYS));
+        run(() -> window.desk.refresh());
+        until("there", () -> window.desk.collectors().get(0).folder("trash") != null
+                && window.desk.collectors().get(0).shelf().count(window.desk.collectors().get(0).folder("trash").number()) == 1);
+        run(() -> window.search.setText("rundbrief"));
+        idle();
+        assertEquals("41 Treffer", get(window.count::getText));
+        run(() -> window.list.getSelectionModel().selectAll());
+        idle();
+        run(window.remove::fire); // no question: nothing is deleted for good
+        idle();
+        assertEquals("the one there stays there", 41, count("Trash"));
+        assertEquals(1, count("INBOX"));
+        run(window::undo);
+        idle();
+        assertEquals(41, count("INBOX"));
+        assertEquals(1, count("Trash"));
     }
 }

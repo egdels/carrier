@@ -91,6 +91,11 @@ public final class Collector implements Closeable {
     private int readingFolder = -1;
     private long readingUsed;
 
+    /** And one for what is changed there, so that a large letter being fetched does not hold it up. */
+    private final ReentrantLock changingLock = new ReentrantLock();
+    private Imap changing;
+    private long changingUsed;
+
     /** @param password null if there is none yet */
     public Collector(Account account, String password, Path directory, byte[] key, Digest.Maker maker,
             Listener listener) throws IOException {
@@ -553,13 +558,17 @@ public final class Collector implements Closeable {
         }
     }
 
+    private static String cached(Shelf.Folder folder, long uid) {
+        return folder.name() + "\0" + folder.uidValidity() + "\0" + uid;
+    }
+
     /** The whole letter: from this computer if it was opened before, else from the server. */
     public byte[] letter(Entry entry) throws IOException {
         Shelf.Folder folder = shelf.folder(entry.folder());
         if (folder == null) {
             throw new NotToBeHad(false);
         }
-        String name = folder.name() + "\0" + folder.uidValidity() + "\0" + entry.uid();
+        String name = cached(folder, entry.uid());
         byte[] kept = cache.get(name);
         if (kept != null) {
             return kept;
@@ -608,14 +617,16 @@ public final class Collector implements Closeable {
                 reading = connect();
                 readingFolder = -1;
             }
-            if (readingFolder != folder.number()) {
-                Imap.Opened opened = reading.examine(folder.name(), null, new Imap.Heard() {});
-                if (opened.uidValidity() != folder.uidValidity()) {
-                    throw new NotToBeHad(false);
-                }
-                readingFolder = folder.number();
+            boolean isFresh = readingFolder != folder.number();
+            if (isFresh) {
+                openForReading(folder);
             }
             byte[] letter = reading.letter(uid, LARGEST + (1 << 20));
+            if (letter == null && !isFresh) {
+                // A line sees a folder as it was after its last command: this letter may be newer.
+                openForReading(folder);
+                letter = reading.letter(uid, LARGEST + (1 << 20));
+            }
             readingUsed = System.currentTimeMillis();
             return letter;
         } catch (IOException e) {
@@ -627,7 +638,25 @@ public final class Collector implements Closeable {
         }
     }
 
+    private void openForReading(Shelf.Folder folder) throws IOException {
+        readingFolder = -1;
+        Imap.Opened opened = reading.examine(folder.name(), null, new Imap.Heard() {});
+        if (opened.uidValidity() != folder.uidValidity()) {
+            throw new NotToBeHad(false);
+        }
+        readingFolder = folder.number();
+    }
+
     private void closeReading(long unused) {
+        if (changingLock.tryLock()) {
+            try {
+                if (changing != null && System.currentTimeMillis() - changingUsed > unused) {
+                    dropChanging();
+                }
+            } finally {
+                changingLock.unlock();
+            }
+        }
         if (!readingLock.tryLock()) {
             return; // in use
         }
@@ -663,6 +692,207 @@ public final class Collector implements Closeable {
         shelf.close();
     }
 
+    // ---- Changing: only here, and only what somebody has asked for
+
+    /** The server lacks what is needed to do this without harm to other letters. */
+    public static final class CannotDo extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        CannotDo() {
+            super("the server cannot do that");
+        }
+    }
+
+    /**
+     * Letters that are in another folder now.
+     *
+     * @param uids their numbers there; empty if the server did not tell them
+     * @param problem why not all of them are there, or null
+     */
+    public record Moved(int from, int to, List<Long> uids, IOException problem) {}
+
+    private static final int MOST_AT_ONCE = 500;
+
+    private interface Change {
+        void on(Imap imap, List<Long> uids) throws IOException;
+    }
+
+    /**
+     * In steps, since a line has to end somewhere. Only opening the folder is tried twice, never the change
+     * itself: if the line breaks in the middle, fetching everything anew shows what has become of it.
+     */
+    private void change(Shelf.Folder folder, java.util.Collection<Long> uids, Change what) throws IOException {
+        if (password == null) {
+            throw new IOException("no password");
+        }
+        List<Long> all = uids.stream().distinct().sorted().toList();
+        changingLock.lock();
+        boolean isGood = false;
+        try {
+            if (changing != null && System.currentTimeMillis() - changingUsed > 60_000) {
+                dropChanging(); // it may be dead, and nobody would notice for long
+            }
+            try {
+                openForChanging(folder);
+            } catch (Imap.Refused | NotToBeHad e) {
+                throw e;
+            } catch (IOException e) {
+                if (changing == null) {
+                    throw e;
+                }
+                dropChanging();
+                openForChanging(folder);
+            }
+            for (int at = 0; at < all.size(); at += MOST_AT_ONCE) {
+                what.on(changing, all.subList(at, Math.min(all.size(), at + MOST_AT_ONCE)));
+            }
+            changingUsed = System.currentTimeMillis();
+            isGood = true;
+        } finally {
+            if (!isGood) {
+                dropChanging();
+            }
+            changingLock.unlock();
+            if (!isGood) {
+                refresh();
+            }
+        }
+    }
+
+    private void openForChanging(Shelf.Folder folder) throws IOException {
+        if (changing == null) {
+            Imap fresh = connect();
+            changing = fresh;
+        }
+        if (changing.select(folder.name()) != folder.uidValidity()) {
+            throw new NotToBeHad(false); // the numbers mean other letters now
+        }
+    }
+
+    private void dropChanging() {
+        if (changing != null) {
+            changing.close();
+            changing = null;
+        }
+    }
+
+    private Shelf.Folder known(int number) throws NotToBeHad {
+        Shelf.Folder folder = shelf.folder(number);
+        if (folder == null) {
+            throw new NotToBeHad(false);
+        }
+        return folder;
+    }
+
+    /** It is done there; if it cannot be noted here, it will be with the next look at the server. */
+    private void note(LocalStep step) {
+        try {
+            step.run();
+            listener.changed();
+        } catch (IOException e) {
+            refresh();
+        }
+    }
+
+    /** @param flag {@link Entry#SEEN}, {@link Entry#ANSWERED} or {@link Entry#FLAGGED} */
+    public void flag(int folder, java.util.Collection<Long> uids, int flag, boolean isSet) throws IOException {
+        String name = switch (flag) {
+            case Entry.SEEN -> "\\Seen";
+            case Entry.ANSWERED -> "\\Answered";
+            case Entry.FLAGGED -> "\\Flagged";
+            default -> throw new IllegalArgumentException();
+        };
+        change(known(folder), uids, (imap, some) -> {
+            imap.store(some, name, isSet);
+            note(() -> {
+                Map<Long, Integer> flags = new HashMap<>();
+                for (long uid : some) {
+                    Entry entry = shelf.entry(folder, uid);
+                    if (entry != null) {
+                        int now = entry.flags() & Entry.OF_SERVER;
+                        flags.put(uid, isSet ? now | flag : now & ~flag);
+                    }
+                }
+                shelf.setFlags(folder, flags);
+            });
+        });
+    }
+
+    /** Fails if nothing was moved for sure; else see {@link Moved#problem}. */
+    public Moved move(int from, java.util.Collection<Long> uids, int to) throws IOException {
+        Shelf.Folder target = known(to);
+        if (from == to) {
+            throw new IllegalArgumentException();
+        }
+        List<Long> there = new ArrayList<>();
+        try {
+            change(known(from), uids, (imap, some) -> {
+                if (!imap.canMove()) {
+                    throw new CannotDo();
+                }
+                List<Entry> before = some.stream().map(uid -> shelf.entry(from, uid)).filter(java.util.Objects::nonNull).toList();
+                Imap.Moved moved = imap.move(some, target.name());
+                there.addAll(moved.uids().values());
+                if (moved.uidValidity() == target.uidValidity()) {
+                    note(() -> shelf.move(before, moved.uids(), to));
+                }
+                if (moved.uidValidity() != target.uidValidity() || moved.uids().size() < some.size()) {
+                    refresh(); // some were gone already, or the server does not say
+                }
+            });
+        } catch (IOException e) {
+            if (there.isEmpty()) {
+                throw e;
+            }
+            return new Moved(from, to, there, e);
+        }
+        return new Moved(from, to, there, null);
+    }
+
+    /** For good, and therefore only from the trash. */
+    public void delete(int folder, java.util.Collection<Long> uids) throws IOException {
+        Shelf.Folder trash = known(folder);
+        if (!trash.role().equals("trash")) {
+            throw new IllegalArgumentException("not the trash");
+        }
+        change(trash, uids, (imap, some) -> {
+            if (!imap.can("UIDPLUS")) {
+                throw new CannotDo();
+            }
+            imap.delete(some);
+            some.forEach(uid -> cache.remove(cached(trash, uid)));
+            note(() -> shelf.remove(folder, some));
+        });
+    }
+
+    /** The folder for that ("trash" or "sent" for example), or null. */
+    public Shelf.Folder folder(String role) {
+        return shelf.folders().stream().filter(folder -> folder.role().equals(role)).findFirst().orElse(null);
+    }
+
+    /** Makes one if there is none. */
+    public Shelf.Folder makeTrash() throws IOException {
+        Shelf.Folder trash = folder("trash");
+        if (trash != null) {
+            return trash;
+        }
+        // Some servers have all folders within the inbox: "INBOX.Sent".
+        String prefix = shelf.folders().stream().map(Shelf.Folder::name).filter(name -> name.matches("(?i)INBOX[./].*"))
+                .map(name -> name.substring(0, 6)).findFirst().orElse("");
+        boolean isAllInside = shelf.folders().stream().allMatch(one -> one.role().equals("inbox") || one.name().startsWith(prefix));
+        try (Imap imap = connect()) {
+            imap.create((isAllInside ? prefix : "") + "Trash");
+            setFolders(imap.list());
+            trash = folder("trash");
+            if (trash == null) {
+                throw new CannotDo();
+            }
+            // Its letters can be named only once its uidValidity is known.
+            shelf.setState(trash.number(), imap.examine(trash.name(), null, new Imap.Heard() {}).uidValidity(), 0);
+        }
+        return folder("trash");
+    }
+
     // ---- Sending
 
     /** The letter was sent, but there is no copy of it in the folder for sent ones. */
@@ -692,7 +922,7 @@ public final class Collector implements Closeable {
         }
         java.time.Instant now = java.time.Instant.now();
         Smtp.send(account, new String(secret), draft.recipients(), draft.message(id, now, false));
-        Shelf.Folder sent = shelf.folders().stream().filter(folder -> folder.role().equals("sent")).findFirst().orElse(null);
+        Shelf.Folder sent = folder("sent");
         if (sent == null) {
             throw new NoCopy(null);
         }

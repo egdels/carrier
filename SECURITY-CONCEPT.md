@@ -46,6 +46,18 @@ Anybody can send a letter, so every letter is taken for hostile.
   time in UTC. Your mail server still sees your IP address and may write it into the letter.
 - Files are read when they are attached. What is attached is what is sent.
 
+## Moving and deleting
+
+- **Fetching never changes anything**: it uses `EXAMINE` and `BODY.PEEK` only (`CollectorTest.readingChangesNothingThere`).
+  Changes go over a connection of their own, and only when somebody asks for them.
+- **For good is only deleted from the trash.** The core refuses it for every other folder, whatever the window asks.
+- **Only the letters named**: `UID EXPUNGE` with their numbers, never `EXPUNGE`, which would take all others with it
+  that some program has marked. A letter that came in meanwhile stays. A server that cannot do this is not asked to.
+- **No mix-up**: before every change the folder's `UIDVALIDITY` is compared. If the numbers mean other letters by
+  now, nothing is done.
+- **Nothing is tried again by itself.** If the connection breaks in the middle, the app says so and looks at the
+  server anew for what has become of it. Moving cannot lose a letter: it is copied first, or moved in one step.
+
 ## On this computer
 
 - Letters, their search text and the opened ones are encrypted with AES-256-GCM. Every piece is bound to its place in
@@ -63,7 +75,7 @@ Anybody can send a letter, so every letter is taken for hostile.
 - **A letter that takes over the reading process** cannot get out of it, but could see and falsify the letters the same
   process reads after it. The process is ended a minute after its last work, and a new one starts when needed. Letters that arrive and letters that are opened have a process each.
 - **Pieces cut off the end** of a file of the store are not noticed, since a crash can do the same.
-- **Deleted letters** leave the list at once, but their encrypted text stays in the file until it is written anew.
+- **Deleted letters** leave the list at once, and the opened copy goes with them, but their encrypted text stays in the file until it is written anew.
 - Passwords and letters are in memory while the app runs, and Java cannot erase them reliably.
 - **Holes in Java and JavaFX.** The runtime is part of the package, so a new version of Java needs a new package.
 - **Windows and Linux**: no sandbox yet; see README.

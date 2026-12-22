@@ -65,6 +65,12 @@ final class Show {
         if (Collector.isLoginRefused(e)) {
             return text("state.refused");
         }
+        if (e instanceof Collector.CannotDo) {
+            return text("problem.cannot");
+        }
+        if (e instanceof Collector.NotToBeHad) {
+            return text("problem.gone");
+        }
         for (Throwable one = e; one != null; one = one.getCause()) {
             if (one instanceof java.net.UnknownHostException) {
                 return text("problem.host");

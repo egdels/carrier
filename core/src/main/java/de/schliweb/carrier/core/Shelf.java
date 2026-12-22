@@ -315,7 +315,7 @@ public final class Shelf implements Closeable {
         });
     }
 
-    synchronized Folder folder(int number) {
+    public synchronized Folder folder(int number) {
         return folders.get(number);
     }
 
@@ -397,6 +397,31 @@ public final class Shelf implements Closeable {
                     out.writeByte(GONE);
                     out.writeInt(folder);
                     out.writeLong(uid);
+                }
+            }
+        });
+    }
+
+    /**
+     * Letters that are in another folder now, under other numbers. Their texts stay where they are.
+     *
+     * @param before as they were before that: meanwhile they may have been missed there and removed here
+     */
+    synchronized void move(List<Entry> before, Map<Long, Long> uids, int to) throws IOException {
+        happen(out -> {
+            for (Entry e : before) {
+                Long uid = uids.get(e.uid());
+                if (uid == null || !folders.containsKey(to)) {
+                    continue;
+                }
+                if (entry(to, uid) == null) {
+                    write(out, new Entry(to, uid, e.arrived(), e.size(), e.flags(), e.from(), e.to(), e.subject(),
+                            e.preview(), e.place()));
+                }
+                if (entry(e.folder(), e.uid()) != null) {
+                    out.writeByte(GONE);
+                    out.writeInt(e.folder());
+                    out.writeLong(e.uid());
                 }
             }
         });

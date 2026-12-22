@@ -19,8 +19,12 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -37,6 +41,7 @@ import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
+import javafx.scene.control.Menu;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.OverrunStyle;
@@ -69,6 +74,13 @@ final class Window {
         boolean isSame(Item other) {
             return other != null && collector == other.collector && entry.uid() == other.entry.uid()
                     && entry.folder() == other.entry.folder();
+        }
+    }
+
+    /** Names a letter, whatever else is known of it. */
+    private record Key(Collector collector, int folder, long uid) {
+        static Key of(Item item) {
+            return new Key(item.collector(), item.entry().folder(), item.entry().uid());
         }
     }
 
@@ -113,6 +125,19 @@ final class Window {
     private volatile int listNumber;
     private volatile int letterNumber;
     private Item reading;
+    /** What is changed on the server, one after the other. */
+    private final ExecutorService changes = worker("changes");
+    /** On their way elsewhere: out of the list at once, and back in it if that does not work. */
+    private final Set<Key> hidden = new HashSet<>();
+    /** A letter only passed by was not read. */
+    private final PauseTransition seen = new PauseTransition(Duration.seconds(1));
+    private final PauseTransition undoing = new PauseTransition(Duration.seconds(60));
+    private Runnable undo;
+    final HBox done = new HBox(10);
+    final Button remove = new Button(text("remove"));
+    final MenuButton move = new MenuButton(text("move"));
+    private final Menu moveHere = new Menu(text("move"));
+    private List<?> targets = List.of();
     private boolean isFilling;
     private boolean isClosed;
     private LocalDate today = LocalDate.now();
@@ -131,7 +156,7 @@ final class Window {
                 search.clear();
             } else if (e.getCode() == KeyCode.DOWN && !list.getItems().isEmpty()) {
                 list.requestFocus();
-                list.getSelectionModel().selectFirst();
+                list.getSelectionModel().clearAndSelect(0);
             }
         });
         HBox.setHgrow(search, Priority.ALWAYS);
@@ -165,14 +190,44 @@ final class Window {
         nothing.setWrapText(true);
         nothing.setPadding(new Insets(20));
         list.setPlaceholder(nothing);
-        list.getSelectionModel().selectedItemProperty().addListener((o, was, is) -> {
-            if (!isFilling && is != null && !is.isSame(reading)) {
-                read(is);
+        list.getSelectionModel().setSelectionMode(javafx.scene.control.SelectionMode.MULTIPLE);
+        list.getSelectionModel().getSelectedItems().addListener((javafx.collections.ListChangeListener<Item>) change -> {
+            if (!isFilling) {
+                chosen();
             }
         });
+        list.setOnKeyPressed(e -> {
+            if (e.getCode() == KeyCode.DELETE || e.getCode() == KeyCode.BACK_SPACE) {
+                remove();
+                e.consume();
+            }
+        });
+        MenuItem asRead = new MenuItem(text("mark.read"));
+        asRead.setOnAction(e -> mark(selected(), Entry.SEEN, true, true));
+        MenuItem asUnread = new MenuItem(text("mark.unread"));
+        asUnread.setOnAction(e -> mark(selected(), Entry.SEEN, false, true));
+        MenuItem delete = new MenuItem(text("remove"));
+        delete.setOnAction(e -> remove());
+        list.setContextMenu(new ContextMenu(asRead, asUnread, new javafx.scene.control.SeparatorMenuItem(), moveHere, delete));
+        remove.setOnAction(e -> remove());
+        remove.setTooltip(new Tooltip(text("remove.tip")));
+        seen.setOnFinished(e -> {
+            if (reading != null) {
+                mark(List.of(reading), Entry.SEEN, true, false);
+            }
+        });
+        undoing.setOnFinished(e -> forgetUndo());
         count.getStyleClass().add("quiet");
-        count.setPadding(new Insets(4, 10, 4, 10));
-        VBox middle = new VBox(count, list);
+        count.setMinWidth(0);
+        count.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(count, Priority.ALWAYS);
+        remove.setMinWidth(Region.USE_PREF_SIZE);
+        move.setMinWidth(Region.USE_PREF_SIZE);
+        HBox above = new HBox(6, count, remove, move);
+        above.setAlignment(Pos.CENTER_LEFT);
+        above.setPadding(new Insets(4, 6, 4, 10));
+        fillTargets();
+        VBox middle = new VBox(above, list);
         VBox.setVgrow(list, Priority.ALWAYS);
 
         SplitPane split = new SplitPane(places, middle, paper);
@@ -186,7 +241,11 @@ final class Window {
         status.getStyleClass().add("quiet");
         root.setTop(new VBox(top, bars));
         root.setCenter(split);
-        root.setBottom(status);
+        done.setAlignment(Pos.CENTER_LEFT);
+        done.getStyleClass().add("bar");
+        done.managedProperty().bind(done.visibleProperty());
+        done.setVisible(false);
+        root.setBottom(new VBox(done, status));
         Scene scene = new Scene(root, 1180, 760);
         scene.getStylesheets().add(Window.class.getResource("style.css").toExternalForm());
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.F, KeyCombination.SHORTCUT_DOWN), () -> {
@@ -195,6 +254,8 @@ final class Window {
         });
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.R, KeyCombination.SHORTCUT_DOWN), this::refresh);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.N, KeyCombination.SHORTCUT_DOWN), write::fire);
+        // in a text field it is the field that takes it
+        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.Z, KeyCombination.SHORTCUT_DOWN), this::undo);
         Platform.Preferences system = Platform.getPreferences();
         system.colorSchemeProperty().addListener((o, was, is) -> dark(is == ColorScheme.DARK));
         dark(system.getColorScheme() == ColorScheme.DARK);
@@ -267,7 +328,8 @@ final class Window {
 
     /** For the tests. */
     boolean isBusy() {
-        return waiting.get() > 0 || typing.getStatus() == javafx.animation.Animation.Status.RUNNING
+        return waiting.get() > 0 || seen.getStatus() == javafx.animation.Animation.Status.RUNNING
+                || typing.getStatus() == javafx.animation.Animation.Status.RUNNING
                 || settling.getStatus() == javafx.animation.Animation.Status.RUNNING;
     }
 
@@ -308,9 +370,17 @@ final class Window {
         isClosed = true;
         typing.stop();
         settling.stop();
+        seen.stop();
+        undoing.stop();
         day.stop();
         lists.shutdown();
         letters.shutdown();
+        changes.shutdown();
+        try { // what was just deleted is to be gone, but nobody waits for a dead server
+            changes.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         if (desk != null) {
             try {
                 desk.close();
@@ -528,6 +598,10 @@ final class Window {
                     sender.setOnAction(e -> askSender(collector.account(), null));
                     setContextMenu(new ContextMenu(change, sender, remove));
                 }
+            } else if (place.folder().role().equals("trash")) {
+                MenuItem empty = new MenuItem(text("trash.empty"));
+                empty.setOnAction(e -> emptyTrash(place));
+                setContextMenu(new ContextMenu(empty));
             }
             unread.setText(place.unread() == 0 ? "" : String.valueOf(place.unread()));
             unread.setVisible(place.unread() > 0);
@@ -537,7 +611,11 @@ final class Window {
 
     // ---- The letters of a folder, or those found
 
-    private record Listed(List<Item> items, int total) {}
+    private record Listed(List<Item> items) {}
+
+    private List<Item> withoutHidden(List<Item> items) {
+        return new ArrayList<>(items.stream().filter(item -> !hidden.contains(Key.of(item))).toList());
+    }
 
     /** @param isOther another folder or search, not the same with something new in it */
     private void fillList(boolean isOther) {
@@ -561,9 +639,10 @@ final class Window {
             }
             nothing.setText(!terms.isEmpty() ? text("search.nothing") : place == null || place.folder() == null
                     ? text("list.choose") : text("list.empty"));
-            count.setText(!terms.isEmpty() ? text(listed.total() == 1 ? "search.one" : "search.count", listed.total())
-                    : place != null && place.folder() != null ? place.name() + " – " + listed.total() : "");
-            show(listed.items(), isOther);
+            List<Item> items = hidden.isEmpty() ? listed.items() : withoutHidden(listed.items());
+            count.setText(!terms.isEmpty() ? text(items.size() == 1 ? "search.one" : "search.count", items.size())
+                    : place != null && place.folder() != null ? place.name() + " – " + items.size() : "");
+            show(items, isOther);
         });
     }
 
@@ -587,11 +666,12 @@ final class Window {
                 }
             }
         }
-        return new Listed(items, items.size());
+        return new Listed(items);
     }
 
     private void show(List<Item> items, boolean isOther) {
         ObservableList<Item> all = javafx.collections.FXCollections.observableList(items);
+        List<Item> before = selected();
         int at = -1;
         for (int i = 0; reading != null && i < items.size() && at < 0; i++) {
             at = items.get(i).isSame(reading) ? i : -1;
@@ -600,10 +680,20 @@ final class Window {
         isFilling = true;
         list.setItems(all);
         list.getSelectionModel().clearSelection();
-        if (at >= 0) {
+        if (before.size() > 1 && !isOther) {
+            Set<Key> keys = new HashSet<>(before.stream().map(Key::of).toList());
+            int[] again = java.util.stream.IntStream.range(0, items.size()).filter(i -> keys.contains(Key.of(items.get(i)))).toArray();
+            if (again.length > 0) {
+                list.getSelectionModel().selectIndices(again[0], again);
+            }
+        } else if (at >= 0) {
             list.getSelectionModel().select(at);
         }
         isFilling = false;
+        if (before.size() > 1 && selected().size() != before.size()) {
+            chosen();
+        }
+        fillTargets();
         if (isOther) {
             if (!items.isEmpty()) {
                 list.scrollTo(Math.max(0, at - 2));
@@ -687,11 +777,243 @@ final class Window {
         return at <= 0 ? address : address.substring(0, at);
     }
 
+    // ---- What is changed
+
+    private List<Item> selected() {
+        return list.getSelectionModel().getSelectedItems().stream().filter(Objects::nonNull).toList();
+    }
+
+    private void chosen() {
+        List<Item> all = selected();
+        if (all.size() == 1 && !all.get(0).isSame(reading)) {
+            read(all.get(0));
+        } else if (all.size() > 1) {
+            endReading();
+            paper.say(text("list.chosen", all.size()));
+        } else if (all.isEmpty() && reading == null) {
+            paper.clear();
+        }
+        fillTargets();
+    }
+
+    /** The folders to move to: those of the same account. */
+    private void fillTargets() {
+        List<Item> all = selected();
+        remove.setDisable(all.isEmpty());
+        Collector collector = all.isEmpty() ? null : all.get(0).collector();
+        boolean isOne = collector != null && all.stream().allMatch(item -> item.collector() == collector);
+        int from = isOne && all.stream().allMatch(item -> item.entry().folder() == all.get(0).entry().folder())
+                ? all.get(0).entry().folder() : -1;
+        move.setDisable(!isOne);
+        moveHere.setDisable(!isOne);
+        List<?> wanted = isOne ? List.of(collector, from, collector.shelf().folders()) : List.of();
+        if (wanted.equals(targets) || move.isShowing() || moveHere.isShowing()) {
+            return; // it is called with every key pressed, and nothing may change under the mouse
+        }
+        targets = wanted;
+        for (var menu : List.of(move.getItems(), moveHere.getItems())) {
+            menu.clear();
+            for (Shelf.Folder folder : isOne ? Collector.order(collector.shelf().folders()) : List.<Shelf.Folder>of()) {
+                if (folder.number() != from) {
+                    MenuItem item = new MenuItem(Show.folder(folder));
+                    item.setMnemonicParsing(false);
+                    item.setOnAction(e -> move(selected().stream().filter(one -> one.entry().folder() != folder.number()).toList(),
+                            its -> folder, Show.folder(folder)));
+                    menu.add(item);
+                }
+            }
+        }
+    }
+
+    private static boolean isInTrash(Item item) {
+        Shelf.Folder folder = item.collector().shelf().folder(item.entry().folder());
+        return folder != null && folder.role().equals("trash");
+    }
+
+    /** Into the trash; what is there already, for good. If it is some of both, only the former. */
+    void remove() {
+        List<Item> all = selected();
+        List<Item> rest = all.stream().filter(item -> !isInTrash(item)).toList();
+        if (all.isEmpty()) {
+            return;
+        }
+        if (rest.isEmpty()) {
+            if (dialogs.delete(all.size())) {
+                delete(all);
+            }
+            return;
+        }
+        for (Collector one : rest.stream().map(Item::collector).distinct().toList()) {
+            if (one.folder("trash") == null && !dialogs.makeTrash(one.account())) {
+                return;
+            }
+        }
+        move(rest, Collector::makeTrash, text("folder.trash"));
+    }
+
+    private void emptyTrash(Place place) {
+        Collector collector = desk.collector(place.account());
+        List<Item> all = collector == null ? List.of() : collector.shelf().list(place.folder().number()).stream()
+                .map(entry -> new Item(collector, entry)).toList();
+        if (!all.isEmpty() && dialogs.delete(all.size())) {
+            delete(all);
+        }
+    }
+
+    private static Map<Key, List<Long>> byFolder(List<Item> items) {
+        Map<Key, List<Long>> all = new LinkedHashMap<>();
+        for (Item item : items) {
+            all.computeIfAbsent(new Key(item.collector(), item.entry().folder(), 0), k -> new ArrayList<>()).add(item.entry().uid());
+        }
+        return all;
+    }
+
+    /** Takes them out of the list, and goes on with the next letter. */
+    private void hide(List<Item> items) {
+        Set<Key> keys = new HashSet<>(items.stream().map(Key::of).toList());
+        hidden.addAll(keys);
+        boolean isShown = selected().stream().anyMatch(item -> keys.contains(Key.of(item)));
+        int next = 0;
+        while (next < list.getItems().size() && !keys.contains(Key.of(list.getItems().get(next)))) {
+            next++;
+        }
+        if (isShown) {
+            endReading();
+            isFilling = true;
+            list.getSelectionModel().clearSelection();
+            isFilling = false;
+        }
+        show(withoutHidden(list.getItems()), false);
+        if (isShown && !list.getItems().isEmpty()) {
+            list.getSelectionModel().clearAndSelect(Math.min(next, list.getItems().size() - 1));
+        }
+    }
+
+    private interface Target {
+        Shelf.Folder of(Collector collector) throws IOException;
+    }
+
+    private record Back(Collector collector, Collector.Moved moved) {}
+
+    private record Outcome(List<Back> all, Exception problem) {}
+
+    private void move(List<Item> items, Target target, String name) {
+        if (items.isEmpty()) {
+            return;
+        }
+        forgetUndo();
+        hide(items);
+        work(changes, () -> {
+            List<Back> all = new ArrayList<>();
+            Exception problem = null;
+            for (Map.Entry<Key, List<Long>> some : byFolder(items).entrySet()) {
+                Collector collector = some.getKey().collector();
+                try {
+                    Collector.Moved moved = collector.move(some.getKey().folder(), some.getValue(), target.of(collector).number());
+                    all.add(new Back(collector, moved));
+                    problem = moved.problem() == null ? problem : moved.problem();
+                } catch (IOException e) {
+                    problem = e;
+                }
+            }
+            return new Outcome(all, problem);
+        }, (outcome, problem) -> {
+            changed(items, problem != null ? problem : outcome.problem(), "move.failed");
+            if (problem == null && !outcome.all().isEmpty()) {
+                int count = outcome.all().stream().mapToInt(one -> one.moved().uids().size()).sum();
+                List<Back> back = outcome.all().stream().filter(one -> !one.moved().uids().isEmpty()).toList();
+                offerUndo(count == 1 || count == 0 && items.size() == 1 ? text("move.one", name)
+                        : text("move.many", count == 0 ? items.size() : count, name), back.isEmpty() ? null : () -> moveBack(back));
+            }
+        });
+    }
+
+    private void moveBack(List<Back> all) {
+        work(changes, () -> {
+            for (Back one : all) {
+                Collector.Moved moved = one.moved();
+                Collector.Moved back = one.collector().move(moved.to(), moved.uids(), moved.from());
+                if (back.problem() != null) {
+                    throw back.problem();
+                }
+            }
+            return null;
+        }, (nothing, problem) -> changed(List.of(), problem, "undo.failed"));
+    }
+
+    private void delete(List<Item> items) {
+        forgetUndo();
+        hide(items);
+        work(changes, () -> {
+            for (Map.Entry<Key, List<Long>> some : byFolder(items).entrySet()) {
+                some.getKey().collector().delete(some.getKey().folder(), some.getValue());
+            }
+            return null;
+        }, (nothing, problem) -> changed(items, problem, "delete.failed"));
+    }
+
+    /** @param isAsked by somebody, who wants to know then if it did not work */
+    private void mark(List<Item> items, int flag, boolean isSet, boolean isAsked) {
+        if (isAsked) {
+            seen.stop();
+        }
+        work(changes, () -> {
+            for (Map.Entry<Key, List<Long>> some : byFolder(items).entrySet()) {
+                some.getKey().collector().flag(some.getKey().folder(), some.getValue(), flag, isSet);
+            }
+            return null;
+        }, (nothing, problem) -> {
+            if (isAsked || problem == null) {
+                changed(List.of(), problem, "mark.failed");
+            }
+        });
+    }
+
+    private void changed(List<Item> items, Exception problem, String words) {
+        items.forEach(item -> hidden.remove(Key.of(item)));
+        fillPlaces();
+        fillList(false);
+        if (problem != null) {
+            dialogs.message(text("problem"), text(words, Show.problem(problem)));
+        }
+    }
+
+    private void offerUndo(String words, Runnable how) {
+        Label label = new Label(words);
+        label.setMinWidth(0);
+        done.getChildren().setAll(label);
+        undo = how;
+        if (how != null) {
+            Button button = new Button(text("undo"));
+            button.setTooltip(new Tooltip(text("undo.tip")));
+            button.setMinWidth(Region.USE_PREF_SIZE);
+            button.setOnAction(e -> undo());
+            done.getChildren().add(button);
+        }
+        done.setVisible(true);
+        undoing.playFromStart();
+    }
+
+    private void forgetUndo() {
+        undo = null;
+        undoing.stop();
+        done.setVisible(false);
+    }
+
+    void undo() {
+        Runnable how = undo;
+        if (how != null) {
+            forgetUndo();
+            how.run();
+        }
+    }
+
     // ---- The letter
 
     private record Read(Letter letter, String text, Exception problem, boolean isShutIn) {}
 
     private void read(Item item) {
+        seen.stop();
         reading = item;
         int number = ++letterNumber;
         Entry entry = item.entry();
@@ -722,6 +1044,9 @@ final class Window {
             } else if (read.letter() != null) {
                 paper.letter(read.letter(), terms, read.isShutIn());
                 paper.wanted().forEach(picture -> fetchPicture(number, picture));
+                if (!entry.is(Entry.SEEN)) {
+                    seen.playFromStart();
+                }
             } else {
                 paper.note(read.problem() == null ? text("note.unreadable")
                         : read.problem() instanceof Workshop.NoWorker ? text("note.noworker")
@@ -741,6 +1066,7 @@ final class Window {
     }
 
     private void endReading() {
+        seen.stop();
         letterNumber++;
         reading = null;
         paper.clear();
@@ -761,9 +1087,11 @@ final class Window {
         }));
     }
 
-    private void write(Account account, java.util.function.Function<Account, Draft> begin, java.util.function.Consumer<Writing> then) {
+    /** @param answered the letter that is marked so once the answer is sent, or null */
+    private void write(Account account, Item answered, java.util.function.Function<Account, Draft> begin,
+            java.util.function.Consumer<Writing> then) {
         if (account.sender() == null) {
-            askSender(account, known -> write(known, begin, then));
+            askSender(account, known -> write(known, answered, begin, then));
             return;
         }
         // The account may be opened anew meanwhile, so it is looked up when the letter is sent.
@@ -772,10 +1100,27 @@ final class Window {
             if (collector == null) {
                 throw new IOException(text("write.noaccount"));
             }
-            collector.send(draft, id);
+            try {
+                collector.send(draft, id);
+            } catch (Collector.NoCopy e) {
+                markAnswered(collector, answered);
+                throw e;
+            }
+            markAnswered(collector, answered);
         }, dialogsFor, root.getStyleClass().contains("dark"));
         showWriting.accept(writing);
         then.accept(writing);
+    }
+
+    private static void markAnswered(Collector collector, Item answered) {
+        if (answered == null) {
+            return;
+        }
+        try {
+            collector.flag(answered.entry().folder(), List.of(answered.entry().uid()), Entry.ANSWERED, true);
+        } catch (IOException e) {
+            // the answer is sent: that counts
+        }
     }
 
     /** From the account whose folder is shown. */
@@ -784,7 +1129,7 @@ final class Window {
             return;
         }
         Collector collector = place() == null ? null : desk.collector(place().account());
-        write((collector == null ? desk.collectors().get(0) : collector).account(), account -> new Draft(account.sender().from(), to,
+        write((collector == null ? desk.collectors().get(0) : collector).account(), null, account -> new Draft(account.sender().from(), to,
                 List.of(), List.of(), subject, "", "", List.of(), List.of()), writing -> { });
     }
 
@@ -796,7 +1141,7 @@ final class Window {
         long arrived = reading.entry().arrived();
         String from = Draft.written(letter.from());
         int number = letterNumber;
-        write(now.account(), account -> kind != Paper.Answer.FORWARD
+        write(now.account(), kind == Paper.Answer.FORWARD ? null : reading, account -> kind != Paper.Answer.FORWARD
                 ? Draft.answer(letter, account.sender().from(), kind == Paper.Answer.ALL, text("write.intro", Show.full(arrived), from))
                 : Draft.forward(letter, account.sender().from(), text("write.forwarded", from, Show.full(arrived), letter.subject(),
                         Draft.written(letter.to()))), writing -> {

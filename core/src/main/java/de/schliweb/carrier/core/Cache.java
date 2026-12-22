@@ -56,6 +56,14 @@ final class Cache {
         }
     }
 
+    synchronized void remove(String name) {
+        try {
+            Files.deleteIfExists(file(name));
+        } catch (IOException e) {
+            // it goes when the room is needed
+        }
+    }
+
     synchronized void put(String name, byte[] letter) throws IOException {
         Path fresh = Files.createTempFile(directory, "new", ".tmp");
         try {

@@ -2,8 +2,8 @@
 
 Named after the carrier pigeon: an e-mail client for your own IMAP server: fast, encrypted on disk, and careful with what strangers send.
 
-**It reads and sends.** Reading changes nothing on the server: folders are opened read-only, and letters are not even
-marked as read. The only thing ever added there is a copy of what you send. Moving and deleting are not there yet.
+**On the server only that changes which you do here.** Fetching and searching change nothing there. A letter you have
+looked at for a second is marked as read, one you have answered as answered.
 
 - All folders of any number of accounts are kept on this computer, encrypted, and can be read offline.
 - Search over everything while typing: parts of words, with or without umlauts and accents (`koln` finds *Köln*),
@@ -13,6 +13,8 @@ marked as read. The only thing ever added there is a copy of what you send. Movi
   no forms, nothing is loaded from the internet. *As text* shows it for selecting and copying.
 - Writing, answering (to one or all) and passing on with the attachments, as plain text with files. A letter goes to
   everybody it is for or to nobody, and it is never sent again by itself. The window stays until the server has said yes.
+- Deleting moves to the trash, moving to any folder of the account; one letter or many, with *Undo*. For good is only
+  deleted from the trash, after a question.
 - A link asks before it opens, and says where it really leads.
 - TLS 1.3 or 1.2 only, never without. A certificate of your own is accepted once, by its fingerprint.
 
@@ -21,8 +23,9 @@ See [SECURITY-CONCEPT.md](SECURITY-CONCEPT.md) for what protects you, and what d
 ## Limits
 
 - Sending needs a server that takes TLS from the first byte (port 465), with the login of the IMAP server.
-- What is being written is not saved as a draft: it is lost if the app crashes. Addresses are not completed,
-  and a letter that was answered is not marked as such.
+- What is being written is not saved as a draft: it is lost if the app crashes. Addresses are not completed.
+- Moving, deleting and marking need the connection: nothing is kept for later. The server has to know `UIDPLUS`,
+  or `MOVE` for moving (Dovecot and Cyrus do); without them nothing is moved or deleted. Not from one account to another.
 - Login with user name and password only, no OAuth: Gmail and Microsoft 365 do not work.
 - Tried on macOS 12 (Intel) and against the mail servers of its own tests. Windows and Linux are prepared, not tried.
   There the process that reads letters cannot be shut in yet; letters are shown as text only, without pictures.

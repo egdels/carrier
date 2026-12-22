@@ -165,9 +165,9 @@ public class CollectorTest {
         assertEquals(1, post.commands.stream().filter(c -> c.contains("BODY.PEEK")).count());
     }
 
-    /** The promise of the first version. */
+    /** Collecting and opening letters: whatever changes something has to be asked for. */
     @Test
-    public void nothingIsEverChangedThere() throws Exception {
+    public void readingChangesNothingThere() throws Exception {
         put("INBOX", 1, 5);
         start(Post.PASSWORD);
         waiting();
@@ -318,5 +318,188 @@ public class CollectorTest {
                 imap.list();
             }
         }
+    }
+
+    // ---- Changing
+
+    private List<Long> uids(String box) {
+        return List.copyOf(post.box(box).letters.keySet());
+    }
+
+    private void settled() throws InterruptedException {
+        until("the same", () -> {
+            try {
+                isTheSame();
+                return true;
+            } catch (AssertionError e) {
+                return false;
+            }
+        });
+    }
+
+    private void lettersAreMoved(String abilities) throws Exception {
+        post.abilities = abilities;
+        put("INBOX", 1, 20);
+        put("Trash", 1, 3);
+        post.box("Trash", "\\Trash");
+        post.flag("INBOX", 9, "\\Deleted"); // by another program: none of our business
+        start(Post.PASSWORD);
+        waiting();
+        int inbox = number("INBOX");
+        int trash = number("Trash");
+        Entry before = collector.shelf().entry(inbox, 5);
+        assertEquals(12, collector.shelf().unread(inbox) + collector.shelf().unread(trash));
+        Collector.Moved moved = collector.move(inbox, List.of(5L, 6L, 7L, 12L), trash);
+        assertEquals(List.of(4L, 5L, 6L, 7L), moved.uids().stream().sorted().toList());
+        assertEquals("at once", 16, collector.shelf().count(inbox));
+        assertEquals("still unread", 12, collector.shelf().unread(inbox) + collector.shelf().unread(trash));
+        Entry there = collector.shelf().list(trash).stream().filter(e -> e.subject().equals("Betreff 5")).findFirst().orElseThrow();
+        assertEquals(before.arrived(), there.arrived());
+        assertEquals("Text Nummer 5", collector.shelf().text(there).strip());
+        assertTrue(new String(collector.letter(there), StandardCharsets.UTF_8).contains("Betreff 5"));
+        assertEquals(7, collector.shelf().find(Folded.terms("nummer"), () -> false).stream().filter(e -> e.folder() == trash).count());
+        assertTrue("not deleted with them", uids("INBOX").contains(9L));
+        settled();
+
+        Collector.Moved back = collector.move(trash, moved.uids(), inbox);
+        assertEquals(4, back.uids().size());
+        assertEquals(3, uids("Trash").size());
+        settled();
+        // the same after starting anew, and after the server was asked
+        start(Post.PASSWORD);
+        assertEquals("Text Nummer 5", collector.shelf().text(collector.shelf().list(number("INBOX")).stream()
+                .filter(e -> e.subject().equals("Betreff 5")).findFirst().orElseThrow()).strip());
+        waiting();
+        isTheSame();
+        assertEquals(20, uids("INBOX").size());
+        assertTrue(post.commands.stream().noneMatch(command -> command.equals("EXPUNGE") || command.startsWith("CLOSE")));
+    }
+
+    @Test
+    public void lettersAreMovedWithMove() throws Exception {
+        lettersAreMoved("IMAP4rev1 AUTH=PLAIN IDLE ENABLE CONDSTORE QRESYNC MOVE UIDPLUS");
+    }
+
+    @Test
+    public void lettersAreMovedWithoutMove() throws Exception {
+        lettersAreMoved("IMAP4rev1 AUTH=PLAIN IDLE UIDPLUS");
+    }
+
+    /** It could only delete everything marked, also what others have marked. */
+    @Test
+    public void whatCannotBeDoneWithoutHarmIsNotDone() throws Exception {
+        post.abilities = "IMAP4rev1 AUTH=PLAIN IDLE";
+        put("INBOX", 1, 3);
+        put("Trash", 1, 1);
+        start(Post.PASSWORD);
+        waiting();
+        assertThrows(Collector.CannotDo.class, () -> collector.move(number("INBOX"), List.of(1L), number("Trash")));
+        assertThrows(Collector.CannotDo.class, () -> collector.delete(number("Trash"), List.of(1L)));
+        assertThrows("only from the trash", IllegalArgumentException.class, () -> collector.delete(number("INBOX"), List.of(1L)));
+        assertEquals(3, uids("INBOX").size());
+        assertTrue(post.box("INBOX").letters.values().stream().noneMatch(one -> one.flags.contains("Deleted")));
+        settled();
+    }
+
+    @Test
+    public void onlyTheLettersNamedAreDeleted() throws Exception {
+        put("INBOX", 1, 2);
+        put("Papierkorb", 1, 1200);
+        start(Post.PASSWORD);
+        waiting();
+        int trash = number("Papierkorb");
+        List<Long> all = collector.shelf().list(trash).stream().map(Entry::uid).toList();
+        post.take("Papierkorb", 7); // meanwhile, elsewhere
+        post.flag("Papierkorb", 1, "\\Deleted");
+        put("Papierkorb", 1201, 1201);
+        collector.letter(collector.shelf().entry(trash, 2));
+        collector.delete(trash, all.stream().filter(uid -> uid != 1 && uid != 600).toList());
+        assertEquals("what came later or was not named is still there", List.of(1L, 600L, 1201L), uids("Papierkorb"));
+        assertEquals(2, uids("INBOX").size());
+        collector.refresh();
+        settled();
+        assertEquals("1:3,5,7:8", Imap.set(List.of(8L, 1L, 2L, 3L, 5L, 7L, 2L)));
+        assertThrows(IOException.class, () -> Imap.set(List.of()));
+    }
+
+    @Test
+    public void marksAreSetThere() throws Exception {
+        put("INBOX", 1, 4);
+        post.flag("INBOX", 1, "\\Flagged");
+        start(Post.PASSWORD);
+        waiting();
+        int inbox = number("INBOX");
+        collector.flag(inbox, List.of(1L, 3L), Entry.SEEN, true);
+        assertEquals("\\Flagged \\Seen", post.box("INBOX").letters.get(1L).flags);
+        assertEquals("at once", 0, collector.shelf().unread(inbox));
+        assertTrue(collector.shelf().entry(inbox, 1).is(Entry.FLAGGED));
+        collector.flag(inbox, List.of(2L), Entry.SEEN, false);
+        collector.flag(inbox, List.of(2L), Entry.ANSWERED, true);
+        assertEquals("\\Answered", post.box("INBOX").letters.get(2L).flags);
+        assertEquals(1, collector.shelf().unread(inbox));
+        settled();
+    }
+
+    /** Nobody knows then whether it was done; it is not done again, and the next look shows it. */
+    @Test
+    public void aLineThatBreaksInTheMiddle() throws Exception {
+        put("INBOX", 1, 5);
+        put("Trash", 1, 1);
+        start(Post.PASSWORD);
+        waiting();
+        post.hangsUpAfter = "UID MOVE";
+        assertThrows(IOException.class, () -> collector.move(number("INBOX"), List.of(1L, 2L), number("Trash")));
+        post.hangsUpAfter = null;
+        assertEquals(1, post.commands.stream().filter(command -> command.startsWith("UID MOVE")).count());
+        settled();
+        assertEquals(3, collector.shelf().count(number("INBOX")));
+        assertEquals(3, collector.shelf().count(number("Trash")));
+        // a line cut while nobody used it does not matter
+        collector.flag(number("INBOX"), List.of(3L), Entry.SEEN, true);
+        post.cut();
+        collector.flag(number("INBOX"), List.of(3L), Entry.SEEN, false);
+        assertEquals("", post.box("INBOX").letters.get(3L).flags);
+    }
+
+    /** After a backup was restored the same numbers are other letters. */
+    @Test
+    public void lettersWithNewNumbersAreNotMistaken() throws Exception {
+        post.abilities = "IMAP4rev1 AUTH=PLAIN MOVE UIDPLUS"; // nobody tells
+        put("INBOX", 1, 5);
+        put("Trash", 1, 1);
+        start(Post.PASSWORD);
+        waiting();
+        post.renumber("INBOX");
+        assertThrows(Collector.NotToBeHad.class, () -> collector.move(number("INBOX"), List.of(1L), number("Trash")));
+        assertEquals(5, uids("INBOX").size());
+        settled();
+    }
+
+    @Test
+    public void aTrashIsMade() throws Exception {
+        post.delimiter = ".";
+        put("INBOX", 1, 2);
+        put("INBOX.Sent", 1, 1);
+        start(Post.PASSWORD);
+        waiting();
+        Shelf.Folder trash = collector.makeTrash();
+        assertEquals("INBOX.Trash", trash.name());
+        assertEquals("trash", trash.role());
+        assertEquals(1, collector.move(number("INBOX"), List.of(1L), trash.number()).uids().size());
+        assertEquals(1, uids("INBOX.Trash").size());
+        settled();
+    }
+
+    /** The line for reading sees a folder as it was after its last command. */
+    @Test
+    public void aLetterThatHasJustComeCanBeOpened() throws Exception {
+        put("INBOX", 1, 2);
+        start(Post.PASSWORD);
+        waiting();
+        int inbox = number("INBOX");
+        collector.letter(collector.shelf().entry(inbox, 1));
+        put("INBOX", 3, 3);
+        until("arrived", () -> collector.shelf().count(inbox) == 3);
+        assertTrue(new String(collector.letter(collector.shelf().entry(inbox, 3)), StandardCharsets.UTF_8).contains("Betreff 3"));
     }
 }

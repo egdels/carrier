@@ -124,7 +124,13 @@ final class Paper extends BorderPane {
     }
 
     void clear() {
+        say(text("paper.nothing"));
+    }
+
+    /** Instead of a letter. */
+    void say(String words) {
         setTop(null);
+        nothing.setText(words);
         show(new StackPane(nothing));
         empty();
     }

@@ -62,10 +62,13 @@ public final class Post implements Closeable {
     public final Map<String, Box> boxes = new LinkedHashMap<>();
     public final List<String> commands = new CopyOnWriteArrayList<>();
     /** What it says it can. */
-    public volatile String abilities = "IMAP4rev1 AUTH=PLAIN IDLE ENABLE CONDSTORE QRESYNC";
+    public volatile String abilities = "IMAP4rev1 AUTH=PLAIN IDLE ENABLE CONDSTORE QRESYNC MOVE UIDPLUS";
     /** Letters it says NO to. */
     public final TreeSet<Long> broken = new TreeSet<>();
     public volatile int logins;
+    /** It does what begins like this, and is gone before it says so. */
+    public volatile String hangsUpAfter;
+    public volatile String delimiter = "/";
 
     private static KeyStore store;
     private final SSLServerSocket server;
@@ -255,12 +258,20 @@ public final class Post implements Closeable {
         boolean isIn = false;
         boolean isQresync = false;
         Box open = null;
+        boolean isReadOnly = true;
+        long visible = 0; // a line knows of letters only from its last command
+        long told = 0; // up to which change
+        String last = "";
         while (true) {
+            if (hangsUpAfter != null && last.startsWith(hangsUpAfter)) {
+                return;
+            }
             String line = line(in);
             List<String> words = words(line);
             String tag = words.get(0);
             String what = words.get(1).toUpperCase(Locale.ROOT);
-            commands.add(line.substring(tag.length() + 1).replace(PASSWORD, "***"));
+            last = line.substring(tag.length() + 1);
+            commands.add(last.replace(PASSWORD, "***"));
             if (!isIn && !List.of("CAPABILITY", "LOGIN", "AUTHENTICATE", "LOGOUT").contains(what)) {
                 say(out, tag + " BAD not now");
                 continue;
@@ -294,18 +305,21 @@ public final class Post implements Closeable {
                 case "LIST" -> {
                     synchronized (this) {
                         for (Map.Entry<String, Box> box : boxes.entrySet()) {
-                            say(out, "* LIST (" + box.getValue().marks + ") \"/\" \"" + box.getKey() + "\"");
+                            say(out, "* LIST (" + box.getValue().marks + ") \"" + delimiter + "\" \"" + box.getKey() + "\"");
                         }
                     }
                     say(out, tag + " OK done");
                 }
-                case "EXAMINE" -> {
+                case "EXAMINE", "SELECT" -> {
+                    isReadOnly = what.equals("EXAMINE");
                     synchronized (this) {
                         open = boxes.get(words.get(2));
                         if (open == null) {
                             say(out, tag + " NO [NONEXISTENT] no such box");
                             break;
                         }
+                        visible = open.next;
+                        told = modSeq;
                         say(out, "* FLAGS (\\Seen \\Answered \\Flagged \\Deleted \\Draft)");
                         say(out, "* " + open.letters.size() + " EXISTS");
                         say(out, "* 0 RECENT");
@@ -334,9 +348,16 @@ public final class Post implements Closeable {
                             }
                         }
                     }
-                    say(out, tag + " OK [READ-ONLY] done");
+                    say(out, tag + (isReadOnly ? " OK [READ-ONLY] done" : " OK [READ-WRITE] done"));
                 }
                 case "UID" -> {
+                    if (!words.get(2).equals("FETCH")) {
+                        String answer = isReadOnly ? "NO read-only" : change(open, words, isQresync, out);
+                        if (hangsUpAfter == null || !last.startsWith(hangsUpAfter)) {
+                            say(out, tag + " " + answer);
+                        }
+                        break;
+                    }
                     byte[] answer;
                     boolean isRefused = false;
                     synchronized (this) {
@@ -344,7 +365,7 @@ public final class Post implements Closeable {
                         int number = 0;
                         for (Map.Entry<Long, Kept> one : open.letters.entrySet()) {
                             number++;
-                            if (isIn(one.getKey(), words.get(3), open)) {
+                            if (one.getKey() < visible && isIn(one.getKey(), words.get(3), open)) {
                                 if (line.contains("BODY") && broken.contains(one.getKey())) {
                                     isRefused = true;
                                     break;
@@ -353,6 +374,12 @@ public final class Post implements Closeable {
                             }
                         }
                         answer = all.toByteArray();
+                        visible = open.next;
+                        if (told != modSeq) { // as Dovecot does, before it says OK
+                            told = modSeq;
+                            all.writeBytes(("* " + open.letters.size() + " EXISTS\r\n").getBytes(StandardCharsets.US_ASCII));
+                            answer = all.toByteArray();
+                        }
                     }
                     out.write(answer);
                     say(out, tag + (isRefused ? " NO [SERVERBUG] cannot read it" : " OK done"));
@@ -360,10 +387,8 @@ public final class Post implements Closeable {
                 case "IDLE" -> {
                     say(out, "+ idling");
                     Box watched = open;
-                    long before;
-                    synchronized (this) {
-                        before = modSeq;
-                    }
+                    long before = told;
+                    long[] now = {told};
                     boolean[] isOver = {false};
                     start("post idle", () -> {
                         long seen = before;
@@ -371,6 +396,7 @@ public final class Post implements Closeable {
                             while (!isOver[0] && !isClosed) {
                                 if (modSeq != seen) {
                                     seen = modSeq;
+                                    now[0] = seen;
                                     say(out, "* " + watched.letters.size() + " EXISTS");
                                 }
                                 wait(1000);
@@ -380,8 +406,14 @@ public final class Post implements Closeable {
                     line(in); // DONE
                     synchronized (this) {
                         isOver[0] = true;
+                        told = now[0];
+                        visible = watched.next;
                         notifyAll();
                     }
+                    say(out, tag + " OK done");
+                }
+                case "CREATE" -> {
+                    box(words.get(2));
                     say(out, tag + " OK done");
                 }
                 case "APPEND" -> {
@@ -405,6 +437,58 @@ public final class Post implements Closeable {
                 default -> say(out, tag + " BAD unknown");
             }
         }
+    }
+
+    /** MOVE, COPY, STORE and EXPUNGE, on letters by their numbers. */
+    private synchronized String change(Box open, List<String> words, boolean isQresync, OutputStream out) throws IOException {
+        String what = words.get(2);
+        if (what.equals("MOVE") && !abilities.contains("MOVE") || what.equals("EXPUNGE") && !abilities.contains("UIDPLUS")) {
+            return "BAD unknown";
+        }
+        List<Long> uids = open.letters.keySet().stream().filter(uid -> isIn(uid, words.get(3), open)).toList();
+        if (what.equals("STORE")) {
+            String flag = words.get(5).replaceAll("[()]", "");
+            for (long uid : uids) {
+                String rest = open.letters.get(uid).flags.replace(flag, "").strip().replace("  ", " ");
+                open.letters.get(uid).flags = words.get(4).startsWith("+") ? (rest + " " + flag).strip() : rest;
+                open.letters.get(uid).modSeq = ++modSeq;
+            }
+            notifyAll();
+            return "OK done";
+        }
+        String copied = "";
+        if (!what.equals("EXPUNGE")) {
+            Box to = boxes.get(words.get(4));
+            if (to == null) {
+                return "NO [TRYCREATE] no such box";
+            }
+            List<String> there = new ArrayList<>();
+            for (long uid : uids) {
+                Kept one = open.letters.get(uid);
+                to.letters.put(to.next, new Kept(one.raw, one.flags, ++modSeq, one.arrived));
+                there.add(String.valueOf(to.next++));
+            }
+            if (!uids.isEmpty() && abilities.contains("UIDPLUS")) {
+                copied = "OK [COPYUID " + to.validity + " " + String.join(",", uids.stream().map(String::valueOf).toList())
+                        + " " + String.join(",", there) + "] ";
+            }
+        }
+        if (what.equals("MOVE") && !copied.isEmpty()) {
+            say(out, "* " + copied + "moved");
+        }
+        if (!what.equals("COPY")) {
+            for (long uid : uids) {
+                if (what.equals("EXPUNGE") && !open.letters.get(uid).flags.contains("Deleted")) {
+                    continue;
+                }
+                int number = open.letters.headMap(uid, true).size();
+                open.letters.remove(uid);
+                open.gone.put(uid, ++modSeq);
+                say(out, isQresync ? "* VANISHED " + uid : "* " + number + " EXPUNGE");
+            }
+        }
+        notifyAll();
+        return what.equals("COPY") && !copied.isEmpty() ? copied + "done" : "OK done";
     }
 
     private static boolean isIn(long uid, String set, Box box) {

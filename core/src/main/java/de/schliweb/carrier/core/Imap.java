@@ -11,16 +11,18 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import javax.net.ssl.SSLSocket;
 
 /**
- * Talks to an IMAP server (RFC 9051 and 3501), and nearly only reads there: folders are opened with EXAMINE
- * and letters fetched with BODY.PEEK, so that not even the mark for "read" changes. The only command in here
- * that changes something is {@link #append}, for a copy of what one has sent.
+ * Talks to an IMAP server (RFC 9051 and 3501). For reading, folders are opened with EXAMINE and letters fetched
+ * with BODY.PEEK, so that nothing changes by that, not even the mark for "read". What does change something
+ * stands together under "What is changed", and works only on letters named by their numbers.
  *
  * <p>For one thread; only {@link #wake} and {@link #close} may come from others.
  */
@@ -283,10 +285,125 @@ final class Imap implements Closeable {
         isWoken = true;
     }
 
+    // ---- What is changed
+
+    /** Opens a folder so that its letters can be changed; gives its uidValidity. */
+    long select(String folder) throws IOException {
+        long[] validity = {0};
+        boolean[] isReadOnly = {false};
+        command("SELECT " + quoted(folder), reply -> {
+            if (reply.code.startsWith("UIDVALIDITY ")) {
+                validity[0] = number(reply.code.substring(12));
+            }
+            isReadOnly[0] |= reply.code.equals("READ-ONLY");
+        });
+        if (isReadOnly[0]) {
+            throw new Refused("READ-ONLY", "read-only");
+        }
+        return validity[0];
+    }
+
+    /** @param flag like "\\Seen" */
+    void store(List<Long> uids, String flag, boolean isSet) throws IOException {
+        command("UID STORE " + set(uids) + (isSet ? " +" : " -") + "FLAGS.SILENT (" + flag + ")", null);
+    }
+
+    /** Whether letters can be moved, and be deleted without deleting others with them. */
+    boolean canMove() {
+        return can.contains("MOVE") || can.contains("UIDPLUS");
+    }
+
     /**
-     * Puts a letter into a folder, as read. It is the only thing that changes something on the server, and it
-     * only adds.
+     * Moves letters of the open folder.
+     *
+     * @return their numbers there by those they had, as far as the server says so
      */
+    Moved move(List<Long> uids, String to) throws IOException {
+        Moved[] moved = {new Moved(0, Map.of())};
+        Each each = reply -> {
+            if (reply.code.startsWith("COPYUID ")) {
+                moved[0] = moved(reply.code.substring(8), uids);
+            }
+        };
+        if (can.contains("MOVE")) {
+            command("UID MOVE " + set(uids) + " " + quoted(to), each);
+        } else if (can.contains("UIDPLUS")) {
+            command("UID COPY " + set(uids) + " " + quoted(to), each);
+            delete(uids); // only once they are there
+        } else {
+            throw new Refused("CANNOT", "no MOVE, no UIDPLUS");
+        }
+        return moved[0];
+    }
+
+    /** For good. Never a plain EXPUNGE: that would take all others with it that some program has marked. */
+    void delete(List<Long> uids) throws IOException {
+        if (!can.contains("UIDPLUS")) {
+            throw new Refused("CANNOT", "no UIDPLUS");
+        }
+        store(uids, "\\Deleted", true);
+        command("UID EXPUNGE " + set(uids), null);
+    }
+
+    void create(String folder) throws IOException {
+        command("CREATE " + quoted(folder), null);
+    }
+
+    record Moved(long uidValidity, Map<Long, Long> uids) {}
+
+    /** "38505 304,319:320 3956:3958"; whatever does not fit to what was asked counts as not said. */
+    private static Moved moved(String text, List<Long> asked) {
+        String[] parts = text.strip().split(" ");
+        if (parts.length == 3) {
+            List<Long> from = numbers(parts[1], asked.size());
+            List<Long> to = numbers(parts[2], asked.size());
+            if (from.size() == to.size() && new HashSet<>(asked).containsAll(from)) {
+                Map<Long, Long> all = new HashMap<>();
+                for (int i = 0; i < from.size(); i++) {
+                    all.put(from.get(i), to.get(i));
+                }
+                return new Moved(number(parts[0]), all);
+            }
+        }
+        return new Moved(0, Map.of());
+    }
+
+    /** Each one of "4,7:9", or nothing if there are more than that. */
+    private static List<Long> numbers(String text, int most) {
+        List<Long> all = new ArrayList<>();
+        for (long[] range : ranges(text)) {
+            if (range[1] - range[0] >= most - all.size()) {
+                return List.of();
+            }
+            for (long uid = range[0]; uid <= range[1]; uid++) {
+                all.add(uid);
+            }
+        }
+        return all;
+    }
+
+    /** As short as it goes, but never with a number that is not in there: that may be a letter nobody has seen. */
+    static String set(List<Long> uids) throws IOException {
+        List<Long> sorted = uids.stream().distinct().sorted().toList();
+        if (sorted.isEmpty() || sorted.get(0) < 1) {
+            throw new IOException("no letters");
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < sorted.size(); i++) {
+            int end = i;
+            while (end + 1 < sorted.size() && sorted.get(end + 1) == sorted.get(end) + 1) {
+                end++;
+            }
+            out.append(out.length() == 0 ? "" : ",").append(sorted.get(i));
+            if (end > i) {
+                out.append(':').append(sorted.get(end));
+            }
+            i = end;
+        }
+        return out.toString();
+    }
+
+    /** Puts a letter into a folder, as read. */
     void append(String folder, byte[] letter) throws IOException {
         String tag = begin("APPEND " + quoted(folder) + " (\\Seen) {" + letter.length + "}");
         for (Reply reply = read(); !reply.kind.equals("+"); reply = read()) {

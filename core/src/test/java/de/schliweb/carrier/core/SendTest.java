@@ -141,18 +141,18 @@ public class SendTest {
                 })) {
             collector.start();
             until(() -> collector.state().doing() == Collector.Doing.WAITING);
-            Draft draft = new Draft(ME, Draft.addresses("a@example.org, b@example.org"), List.of(), Draft.addresses("c@example.org, A@example.org"), "Hallo",
+            Draft draft = new Draft(ME, Draft.addresses("a@example.org, b@example.org"), List.of(), Draft.addresses("zoe@example.org, A@example.org"), "Hallo",
                     ".\nText", "", List.of(), List.of());
             String id = Draft.newId(ME);
             collector.send(draft, id);
             assertEquals(1, office.taken.size());
             assertEquals("erika@example.org", office.taken.get(0).from());
-            assertEquals(List.of("a@example.org", "b@example.org", "c@example.org", "A@example.org"), office.taken.get(0).to());
+            assertEquals(List.of("a@example.org", "b@example.org", "zoe@example.org", "A@example.org"), office.taken.get(0).to());
             assertEquals(".\nText\n", Block.text(Letter.open(office.taken.get(0).raw()).letter().blocks()));
-            assertFalse(new String(office.taken.get(0).raw(), StandardCharsets.US_ASCII).contains("c@example.org"));
+            assertFalse(new String(office.taken.get(0).raw(), StandardCharsets.US_ASCII).contains("zoe@example.org"));
             Post.Kept copy = post.box("Sent Items").letters.get(1L);
             assertEquals("\\Seen", copy.flags);
-            assertTrue(new String(copy.raw, StandardCharsets.US_ASCII).contains("Bcc: c@example.org"));
+            assertTrue(new String(copy.raw, StandardCharsets.US_ASCII).contains("Bcc: zoe@example.org"));
             assertTrue(new String(copy.raw, StandardCharsets.US_ASCII).contains(id));
             Shelf.Folder sent = collector.shelf().folders().stream().filter(f -> f.role().equals("sent")).findFirst().orElseThrow();
             until(() -> collector.shelf().count(sent.number()) == 1);
