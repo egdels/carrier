@@ -97,6 +97,22 @@ public class WorkshopTest {
     }
 
     @Test
+    public void theProcessRestsAndComesBack() throws Exception {
+        try (Workshop workshop = new Workshop(300)) {
+            byte[] raw = withPicture(picture(10, 10, "png"), "image/png");
+            assertNotNull(workshop.open(raw));
+            Process first = workshop.process();
+            for (int i = 0; i < 6; i++) { // in use it goes on
+                Thread.sleep(100);
+                assertNotNull(workshop.content(0));
+            }
+            assertEquals(first, workshop.process());
+            assertTrue(first.waitFor(10, java.util.concurrent.TimeUnit.SECONDS));
+            assertNotNull("the letter is still open", workshop.content(0));
+        }
+    }
+
+    @Test
     public void aLostProcessIsStartedAgain() throws Exception {
         try (Workshop workshop = new Workshop()) {
             byte[] raw = withPicture(picture(10, 10, "png"), "image/png");

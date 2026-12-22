@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.ToIntFunction;
+import java.util.regex.Pattern;
 
 /**
  * Makes {@link Block}s of HTML. This is no browser: what it does not know it leaves out, so there are no
@@ -33,7 +34,15 @@ final class Html {
             "center", "article", "section", "header", "footer", "main", "nav", "aside", "address", "figure",
             "figcaption", "form", "fieldset", "caption", "body", "html", "hr");
 
+    // Compiled once: a letter easily has thousands of elements with a style.
+    private static final Pattern SPACE = Pattern.compile("\\s+");
+    private static final Pattern BOLD = Pattern.compile("font-weight:(?:bold|[6-9]00)");
+    private static final Pattern TOO_SMALL = Pattern.compile("(?:^|;)(?:font-size:0(?:px|pt|em|%)?"
+            + "|max-(?:height|width):0(?:px)?|opacity:0(?:\\.0+)?)(?:!important)?(?:;|$)");
+
     static final class Node {
+        /** Its style without spaces, once it was asked for. */
+        private String css;
         final String name;
         final String text;
         final Map<String, String> values;
@@ -320,7 +329,7 @@ final class Html {
             default -> style;
         };
         String css = css(node);
-        if (css.contains("font-weight:bold") || css.matches(".*font-weight:[6-9]00.*")) {
+        if (css.contains("font-weight:") && BOLD.matcher(css).find()) {
             mine = new Style(true, mine.italic, mine.mono, mine.struck, mine.pre, mine.heading, mine.link);
         }
         if (css.contains("white-space:pre")) {
@@ -358,17 +367,18 @@ final class Html {
     }
 
     private static String css(Node node) {
-        String style = node.value("style");
-        return style.isEmpty() ? "" : style.toLowerCase(Locale.ROOT).replaceAll("\\s+", "");
+        if (node.css == null) {
+            String style = node.value("style");
+            node.css = style.isEmpty() ? "" : SPACE.matcher(style.toLowerCase(Locale.ROOT)).replaceAll("");
+        }
+        return node.css;
     }
 
     /** The first lines for other programs' lists are often hidden, and so is what filters shall read. */
     private static boolean isHidden(Node node) {
         String css = css(node);
         return node.values.containsKey("hidden") || css.contains("display:none") || css.contains("visibility:hidden")
-                || css.matches(".*(?:^|;)font-size:0(?:px|pt|em|%)?(?:!important)?(?:;.*|$)")
-                || css.matches(".*(?:^|;)(?:max-height|max-width):0(?:px)?(?:!important)?(?:;.*|$)")
-                || css.matches(".*(?:^|;)opacity:0(?:\\.0+)?(?:!important)?(?:;.*|$)");
+                || css.contains(":0") && TOO_SMALL.matcher(css).find();
     }
 
     private void add(String text, Style style) {

@@ -60,6 +60,7 @@ def jvmOptions = [
     '-XX:-CreateCoredumpOnCrash',
     '-XX:+SuppressFatalErrorMessage',
     '-XX:MaxRAMPercentage=30',
+    '-XX:+UseG1GC', '-XX:G1PeriodicGCInterval=30000', // gives memory back when nothing happens
     '--enable-native-access=javafx.graphics,de.schliweb.carrier.desktop',
 ]
 application {

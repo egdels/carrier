@@ -43,6 +43,13 @@ class Workshop implements AutoCloseable, Digest.Maker {
         return thread;
     });
 
+    /** Not the guards' thread: this one may have to wait for an answer that a guard has to end. */
+    private static final ScheduledExecutorService RESTS = Executors.newSingleThreadScheduledExecutor(run -> {
+        Thread thread = new Thread(run, "worker rest");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     /** Whether the system can shut it in; asked once, by starting one so. */
     private static Boolean canShutIn;
 
@@ -53,6 +60,40 @@ class Workshop implements AutoCloseable, Digest.Maker {
     private volatile boolean isClosed;
     /** What is open in the process, so that it can be opened again after it was lost. */
     private byte[] openedRaw;
+
+    private final long restAfter;
+    private long lastUsed;
+    private boolean isRestPlanned;
+
+    Workshop() {
+        this(60_000);
+    }
+
+    /**
+     * @param restAfter the process is ended when nobody has asked it anything for so many milliseconds. That gives
+     *     its memory back, and a letter that has taken it over is gone as well.
+     */
+    Workshop(long restAfter) {
+        this.restAfter = restAfter;
+    }
+
+    private void planRest(long wait) {
+        isRestPlanned = true;
+        RESTS.schedule(this::rest, wait, TimeUnit.MILLISECONDS);
+    }
+
+    private synchronized void rest() {
+        isRestPlanned = false;
+        long left = lastUsed + restAfter - System.nanoTime() / 1_000_000;
+        if (process == null) {
+            return;
+        }
+        if (left > 0) {
+            planRest(left);
+        } else {
+            stop();
+        }
+    }
 
     private interface Asking<T> {
         T ask() throws IOException;
@@ -125,7 +166,7 @@ class Workshop implements AutoCloseable, Digest.Maker {
     static List<String> command(boolean shutIn) {
         String home = System.getProperty("java.home");
         String java = home + File.separator + "bin" + File.separator + (File.separatorChar == '\\' ? "java.exe" : "java");
-        List<String> worker = new ArrayList<>(List.of(java, "-Xmx768m", "-Xss2m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
+        List<String> worker = new ArrayList<>(List.of(java, "-Xmx768m", "-Xss2m", "-XX:+UseSerialGC",
                 "-XX:-UsePerfData", "-XX:+DisableAttachMechanism", "-XX:-CreateCoredumpOnCrash",
                 "-XX:+SuppressFatalErrorMessage", "-Djava.awt.headless=true"));
         List<String> readable = new ArrayList<>(List.of(home));
@@ -190,6 +231,10 @@ class Workshop implements AutoCloseable, Digest.Maker {
             throw e;
         } finally {
             guard.cancel(false);
+            lastUsed = System.nanoTime() / 1_000_000;
+            if (!isRestPlanned) {
+                planRest(restAfter);
+            }
         }
     }
 

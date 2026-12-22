@@ -45,7 +45,7 @@ Anybody can send a letter, so every letter is taken for hostile.
 - Without encryption: names and addresses of the servers and user names (`accounts.properties`), and the number and
   sizes of files. Attachments you save are ordinary files.
 - **A letter that takes over the reading process** cannot get out of it, but could see and falsify the letters the same
-  process reads after it, until the app is closed. Letters that arrive and letters that are opened have a process each.
+  process reads after it. The process is ended a minute after its last work, and a new one starts when needed. Letters that arrive and letters that are opened have a process each.
 - **Pieces cut off the end** of a file of the store are not noticed, since a crash can do the same.
 - **Deleted letters** leave the list at once, but their encrypted text stays in the file until it is written anew.
 - Passwords and letters are in memory while the app runs, and Java cannot erase them reliably.

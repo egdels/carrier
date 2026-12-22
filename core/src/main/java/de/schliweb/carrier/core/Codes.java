@@ -59,10 +59,11 @@ final class Codes {
     }
 
     static byte[] quotedPrintable(byte[] in, int from, int to) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream(to - from);
+        byte[] out = new byte[Math.max(0, to - from)]; // it only becomes shorter
+        int size = 0;
         for (int i = from; i < to; i++) {
             if (in[i] != '=') {
-                out.write(in[i]);
+                out[size++] = in[i];
                 continue;
             }
             int end = i + 1; // spaces behind the = at a line's end do not count
@@ -77,13 +78,13 @@ final class Codes {
             } else if (in[end] == '\r') {
                 i = end + 1 < to && in[end + 1] == '\n' ? end + 1 : end;
             } else if (i + 2 < to && hex(in[i + 1]) >= 0 && hex(in[i + 2]) >= 0) {
-                out.write(hex(in[i + 1]) << 4 | hex(in[i + 2]));
+                out[size++] = (byte) (hex(in[i + 1]) << 4 | hex(in[i + 2]));
                 i += 2;
             } else {
-                out.write('=');
+                out[size++] = '=';
             }
         }
-        return out.toByteArray();
+        return java.util.Arrays.copyOf(out, size);
     }
 
     static int hex(int c) {
