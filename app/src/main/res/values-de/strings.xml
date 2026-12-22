@@ -30,7 +30,7 @@
     <string name="account_incomplete">Server, Port, Benutzername und Kennwort werden gebraucht.</string>
     <string name="account_failed">Es hat nicht geklappt: %1$s</string>
     <string name="account_notkept">Das Konto ließ sich nicht speichern: %1$s</string>
-    <string name="account_readonly">Diese Version liest nur: Auf dem Server wird nichts geändert, und es wird nichts gesendet. Verbunden wird immer verschlüsselt.</string>
+    <string name="account_readonly">Auf dem Server ändert sich nur, was Sie hier tun: Gelesene Mails werden dort als gelesen markiert, gelöschte kommen in den Papierkorb. Mails schreiben kommt später. Verbunden wird immer verschlüsselt.</string>
     <string name="account_changedelsewhere">Die Einstellungen von „%1$s“ wurden außerhalb von Carrier geändert. Das Kennwort wurde deshalb nicht benutzt. Bitte nur eingeben, wenn dieser Server stimmt: %2$s</string>
     <string name="account_refused">Der Server lehnt Benutzername oder Kennwort ab.</string>
     <string name="cert_title">Unbekanntes Zertifikat</string>
@@ -97,4 +97,24 @@
     <string name="link_unencrypted">Die Verbindung dorthin ist nicht verschlüsselt.</string>
     <string name="mail_title">E-Mail-Adresse</string>
     <string name="mail_words">Mails schreiben kommt mit einer späteren Version.</string>
+    <string name="undo">Rückgängig</string>
+    <string name="notice_close">Hinweis schließen</string>
+    <string name="mark_unread">Ungelesen</string>
+    <string name="mark_star">Stern setzen</string>
+    <string name="mark_nostar">Stern entfernen</string>
+    <string name="mark_failed">Die Markierung wurde nicht geändert: %1$s</string>
+    <string name="move">Verschieben</string>
+    <string name="move_one">Eine Mail nach „%1$s“ verschoben</string>
+    <string name="move_failed">Nicht verschoben: %1$s</string>
+    <string name="undo_failed">Nicht zurückgeholt: %1$s</string>
+    <string name="delete">Löschen</string>
+    <string name="delete_title">Endgültig löschen?</string>
+    <string name="delete_yes">Endgültig löschen</string>
+    <string name="delete_one">Diese Mail wird auf dem Server gelöscht.</string>
+    <string name="delete_words">Das lässt sich nicht rückgängig machen.</string>
+    <string name="delete_failed">Nicht gelöscht: %1$s</string>
+    <string name="trash_title">Papierkorb anlegen?</string>
+    <string name="trash_words">Auf dem Server von „%1$s“ gibt es noch keinen Papierkorb. Soll dort der Ordner „Trash“ angelegt werden?</string>
+    <string name="trash_yes">Anlegen und verschieben</string>
+    <string name="problem_cannot">Der Server bietet dafür keinen sicheren Weg an (MOVE oder UIDPLUS). Es wurde nichts verändert.</string>
 </resources>

@@ -38,6 +38,12 @@ public final class CoreOnAndroid extends Instrumentation {
         super.onCreate(arguments);
         only = arguments == null ? null : arguments.getString("only");
         demo = arguments == null ? null : arguments.getString("demo");
+        if (arguments != null && arguments.getString("megabytes") != null) {
+            MeasureTest.megabytes = Integer.parseInt(arguments.getString("megabytes"));
+        }
+        if (arguments != null && arguments.getString("letters") != null) {
+            MeasureTest.letters = Integer.parseInt(arguments.getString("letters"));
+        }
         start();
     }
 
@@ -91,6 +97,10 @@ public final class CoreOnAndroid extends Instrumentation {
             return Request.classes(all);
         }
         String[] parts = only.split("#", 2);
+        if (parts[0].equals("MeasureTest")) {
+            // only when asked for: it takes minutes
+            return parts.length == 1 ? Request.aClass(MeasureTest.class) : Request.method(MeasureTest.class, parts[1]);
+        }
         for (Class<?> one : all) {
             if (one.getSimpleName().equals(parts[0])) {
                 return parts.length == 1 ? Request.aClass(one) : Request.method(one, parts[1]);

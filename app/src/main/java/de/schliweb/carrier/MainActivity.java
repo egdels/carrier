@@ -44,7 +44,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * The one screen: the list of letters with its folders and the search, a letter, or the form for an account.
  * It only shows; what it shows belongs to the process, see {@link Carrier}, and outlives it.
  *
- * <p>So far it only reads: nothing on the server is changed by it, not even "read".
+ * <p>On the server only that changes which the user does here: a letter that was read is marked as read, one
+ * that is deleted goes to the trash. Nothing is done twice by itself. Letters cannot be written yet.
  */
 public final class MainActivity extends Activity implements Carrier.Listener {
     private enum Showing { START, FORM, LIST, LETTER }
@@ -74,9 +75,25 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     private final AtomicInteger wanted = new AtomicInteger();
     private final Runnable searchSoon = this::reload;
 
+    /** What was just moved, for a minute: said above the list, with a way back. */
+    private String notice;
+    private Runnable undo;
+    private final Runnable forgetNotice = () -> {
+        notice = null;
+        undo = null;
+        if (showing == Showing.LIST) {
+            showList();
+        }
+    };
+
     // The letter
+    /** So long a letter has to be looked at to count as read; the tests have less patience, or more. */
+    static volatile long readAfter = 2000;
+    private static final long UNDO_FOR = 60_000;
     private int reading;
     private Paper paper;
+    private boolean isSeen;
+    private boolean isFlagged;
     /** What is being saved, and of which letter. */
     private Letter.Attachment saving;
     private int savingOf;
@@ -454,6 +471,43 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         state.setOnClickListener(v -> help());
         all.addView(state, Ui.wide());
 
+        if (notice != null) {
+            LinearLayout bar = new LinearLayout(this);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 4), 0);
+            TextView words = Ui.text(this, notice, true);
+            words.setTag("notice");
+            bar.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            if (undo != null) {
+                Button again = new Button(this);
+                again.setText(R.string.undo);
+                again.setAllCaps(false);
+                again.setBackground(null);
+                again.setTag("undo");
+                again.setOnClickListener(v -> {
+                    Runnable how = undo;
+                    root.removeCallbacks(forgetNotice);
+                    notice = null;
+                    undo = null;
+                    showList();
+                    if (how != null) {
+                        how.run();
+                    }
+                });
+                bar.addView(again);
+            }
+            Button close = new Button(this); // a notice must be closable: it covers a row otherwise
+            close.setText("✕");
+            close.setBackground(null);
+            close.setContentDescription(getString(R.string.notice_close));
+            close.setOnClickListener(v -> {
+                root.removeCallbacks(forgetNotice);
+                forgetNotice.run();
+            });
+            bar.addView(close, new LinearLayout.LayoutParams(Ui.dp(this, 48), ViewGroup.LayoutParams.WRAP_CONTENT));
+            all.addView(bar, Ui.wide());
+        }
+
         nothing = Ui.text(this, "", true);
         Ui.pad(nothing, 16);
         nothing.setVisibility(View.GONE);
@@ -677,7 +731,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             TextView subject = (TextView) row.getChildAt(1);
             String about = entry.is(Entry.UNREADABLE) ? getString(R.string.letter_unreadable)
                     : entry.subject().isEmpty() ? getString(R.string.letter_nosubject) : entry.subject();
-            subject.setText(entry.is(Entry.HAS_ATTACHMENTS) ? "📎 " + about : about);
+            subject.setText((entry.is(Entry.FLAGGED) ? "★ " : "") + (entry.is(Entry.HAS_ATTACHMENTS) ? "📎 " : "") + about);
             Ui.bold(subject, isNew);
             ((TextView) row.getChildAt(2)).setText(entry.preview());
             return row;
@@ -693,14 +747,40 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         }
         int mine = ++reading;
         paper = null;
+        isSeen = entry.is(Entry.SEEN);
+        isFlagged = entry.is(Entry.FLAGGED);
         LinearLayout all = Ui.column(this);
-        Button close = new Button(this);
-        close.setText("‹ " + getString(R.string.back));
-        close.setAllCaps(false);
-        close.setBackground(null);
-        close.setTag("back");
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        Button close = action(top, "‹ " + getString(R.string.back), "back", null);
         close.setOnClickListener(v -> goBack());
-        all.addView(close, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        Button star = action(top, isFlagged ? "★" : "☆", "star", getString(isFlagged ? R.string.mark_nostar : R.string.mark_star));
+        star.setOnClickListener(v -> {
+            boolean wanted = !isFlagged;
+            change(() -> collector.flag(entry.folder(), List.of(entry.uid()), Entry.FLAGGED, wanted), R.string.mark_failed, () -> {
+                if (mine == reading) {
+                    isFlagged = wanted;
+                    star.setText(wanted ? "★" : "☆");
+                    star.setContentDescription(getString(wanted ? R.string.mark_nostar : R.string.mark_star));
+                }
+            });
+        });
+        // Left unread: the letter is closed, so that it is not marked again while it is looked at.
+        action(top, getString(R.string.mark_unread), "unread", null).setOnClickListener(v -> {
+            reading++;
+            change(() -> collector.flag(entry.folder(), List.of(entry.uid()), Entry.SEEN, false), R.string.mark_failed, null);
+            paper = null;
+            showList();
+        });
+        action(top, getString(R.string.move), "move", null).setOnClickListener(v -> chooseTarget(collector, entry));
+        action(top, getString(R.string.delete), "delete", null).setOnClickListener(v -> delete(collector, entry));
+        // In other languages the words are longer than a narrow screen: then the line can be pushed aside.
+        android.widget.HorizontalScrollView line = new android.widget.HorizontalScrollView(this);
+        line.setFillViewport(true);
+        line.setHorizontalScrollBarEnabled(false);
+        line.addView(top);
+        all.addView(line, Ui.wide());
         ScrollView scroll = new ScrollView(this);
         TextView wait = Ui.text(this, getString(R.string.letter_loading), false);
         wait.setTag("said");
@@ -721,6 +801,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 failed = getString(e.isTooLarge() ? R.string.letter_toolarge : R.string.letter_gone);
             } catch (IOException | RuntimeException e) {
                 failed = getString(R.string.letter_failed, Ui.why(e));
+            } catch (OutOfMemoryError e) {
+                failed = getString(R.string.letter_toolarge); // for this device; the app goes on
             }
             String said = failed;
             Letter opened = letter;
@@ -735,8 +817,135 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 scroll.removeAllViews();
                 paper = new Paper(this, entry, opened);
                 scroll.addView(paper.view());
+                if (!isSeen) {
+                    // Only when it was really looked at; who leaves at once leaves it unread.
+                    root.postDelayed(() -> {
+                        if (mine == reading && showing == Showing.LETTER && !isSeen) {
+                            change(() -> collector.flag(entry.folder(), List.of(entry.uid()), Entry.SEEN, true), R.string.mark_failed,
+                                    () -> isSeen = mine == reading || isSeen);
+                        }
+                    }, readAfter);
+                }
             });
         });
+    }
+
+    private Button action(LinearLayout bar, String words, String tag, String says) {
+        Button button = new Button(this);
+        button.setText(words);
+        button.setAllCaps(false);
+        button.setBackground(null);
+        button.setMinWidth(0);
+        button.setMinimumWidth(Ui.dp(this, 48));
+        button.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        button.setTag(tag);
+        if (says != null) {
+            button.setContentDescription(says);
+        }
+        bar.addView(button, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return button;
+    }
+
+    private interface Change {
+        void run() throws IOException;
+    }
+
+    /**
+     * Something on the server, once: if it fails it is said and not tried again by itself, since what was
+     * half done would be done twice.
+     *
+     * @param then on the main thread if it worked, or null
+     */
+    private void change(Change what, int failed, Runnable then) {
+        Carrier.WORK.execute(() -> {
+            try {
+                what.run();
+                if (then != null) {
+                    runOnUiThread(then);
+                }
+            } catch (IOException | RuntimeException e) {
+                runOnUiThread(() -> Toast.makeText(this, getString(failed, problem(e)), Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private String problem(Exception e) {
+        return e instanceof Collector.CannotDo ? getString(R.string.problem_cannot)
+                : e instanceof Collector.NotToBeHad ? getString(R.string.letter_gone) : Ui.why(e);
+    }
+
+    private void chooseTarget(Collector collector, Entry entry) {
+        List<Shelf.Folder> others = Collector.order(collector.shelf().folders()).stream()
+                .filter(one -> one.number() != entry.folder()).toList();
+        String[] names = others.stream().map(one -> Ui.name(this, one)).toArray(String[]::new);
+        new AlertDialog.Builder(this).setTitle(R.string.move)
+                .setItems(names, (dialog, which) -> move(collector, entry, c -> others.get(which), Ui.name(this, others.get(which))))
+                .setNegativeButton(R.string.cancel, null).show();
+    }
+
+    private interface Target {
+        Shelf.Folder of(Collector collector) throws IOException;
+    }
+
+    /** The letter goes, the list comes back, and for a minute there is a way back. */
+    private void move(Collector collector, Entry entry, Target target, String name) {
+        reading++;
+        paper = null;
+        showList();
+        Carrier.WORK.execute(() -> {
+            try {
+                Collector.Moved moved = collector.move(entry.folder(), List.of(entry.uid()), target.of(collector).number());
+                runOnUiThread(() -> {
+                    // Without its number there the server has not said where it is: then there is no way back from here.
+                    Runnable back = moved.uids().isEmpty() ? null : () -> change(() -> {
+                        Collector.Moved again = collector.move(moved.to(), moved.uids(), moved.from());
+                        if (again.problem() != null) {
+                            throw again.problem();
+                        }
+                    }, R.string.undo_failed, null);
+                    tell(moved.problem() != null ? getString(R.string.move_failed, problem(moved.problem()))
+                            : getString(R.string.move_one, name), back);
+                });
+            } catch (IOException | RuntimeException e) {
+                runOnUiThread(() -> tell(getString(R.string.move_failed, problem(e)), null));
+            }
+        });
+    }
+
+    private void tell(String words, Runnable back) {
+        notice = words;
+        undo = back;
+        root.removeCallbacks(forgetNotice);
+        root.postDelayed(forgetNotice, UNDO_FOR);
+        if (showing == Showing.LIST) {
+            showList();
+        }
+    }
+
+    /** To the trash; from the trash for good, after a question. */
+    private void delete(Collector collector, Entry entry) {
+        Shelf.Folder in = collector.shelf().folder(entry.folder());
+        if (in != null && in.role().equals("trash")) {
+            new AlertDialog.Builder(this).setTitle(R.string.delete_title)
+                    .setMessage(getString(R.string.delete_one) + " " + getString(R.string.delete_words))
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.delete_yes, (dialog, which) -> {
+                        reading++;
+                        paper = null;
+                        showList();
+                        change(() -> collector.delete(entry.folder(), List.of(entry.uid())), R.string.delete_failed, null);
+                    }).show();
+            return;
+        }
+        if (collector.folder("trash") == null) {
+            new AlertDialog.Builder(this).setTitle(R.string.trash_title)
+                    .setMessage(getString(R.string.trash_words, collector.account().name()))
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.trash_yes, (dialog, which) ->
+                            move(collector, entry, c -> c.make("trash"), getString(R.string.folder_trash))).show();
+            return;
+        }
+        move(collector, entry, c -> c.make("trash"), getString(R.string.folder_trash));
     }
 
     /** One after the other, in the other process; a letter left in the meantime gets none. */
@@ -803,6 +1012,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 said = getString(R.string.saved); // only now: it is written
             } catch (IOException | RuntimeException e) {
                 said = getString(R.string.save_failed, Ui.why(e));
+            } catch (OutOfMemoryError e) {
+                said = getString(R.string.save_failed, getString(R.string.letter_toolarge));
             }
             String words = said;
             runOnUiThread(() -> Toast.makeText(this, words, Toast.LENGTH_LONG).show());

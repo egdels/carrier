@@ -38,7 +38,7 @@ public final class Post implements Closeable {
     public static final String PASSWORD = "gehe\"im\\ü";
 
     public static final class Kept {
-        final byte[] raw;
+        public final byte[] raw;
         public String flags;
         long modSeq;
         final long arrived;

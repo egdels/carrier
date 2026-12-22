@@ -5,7 +5,9 @@
     <!-- To look for letters at once when the network has changed. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- No backup: the key stays in this device's Keystore, so a copy of the files could not be
+    <!-- A large heap: a whole letter lies in the memory while it is fetched and read, here and in
+         the process that reads it, and one with much attached needs several times its size.
+         No backup: the key stays in this device's Keystore, so a copy of the files could not be
          read anywhere else. -->
     <application
         android:allowBackup="false"
@@ -13,6 +15,7 @@
         android:dataExtractionRules="@xml/no_backup"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
+        android:largeHeap="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.Carrier">
         <activity

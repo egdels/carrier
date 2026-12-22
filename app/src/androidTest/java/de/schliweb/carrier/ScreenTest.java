@@ -37,6 +37,7 @@ public class ScreenTest {
         Carrier.startAnew(app);
         post = new Post();
         Samples.fill(post);
+        MainActivity.readAfter = 600_000; // nothing is marked as read unless a test wants it
     }
 
     @After
@@ -49,6 +50,7 @@ public class ScreenTest {
             post.close();
         } finally {
             Carrier.folder = null; // the user's own again
+            MainActivity.readAfter = 2000;
             Carrier.alias = "carrier";
         }
     }
@@ -149,11 +151,68 @@ public class ScreenTest {
         assertTrue(all, all.contains("www.bank.example"));
         assertFalse(all, all.contains("alert"));
 
-        // Reading has changed nothing on the server.
+        // Looking at them for so short a time has changed nothing on the server.
         for (Post.Kept one : post.box("INBOX").letters.values()) {
             assertFalse(one.flags.contains("Deleted"));
         }
         assertEquals(19, post.box("INBOX").letters.values().stream().filter(one -> !one.flags.contains("Seen")).count());
+    }
+
+    private void click(String tag) {
+        by.runOnMainSync(() -> view0(tag).performClick());
+    }
+
+    private Post.Kept newest(String box) {
+        java.util.TreeMap<Long, Post.Kept> all = post.box(box).letters;
+        synchronized (post) {
+            return all.isEmpty() ? null : all.lastEntry().getValue();
+        }
+    }
+
+    private boolean isNewest(String box, String subject) {
+        Post.Kept kept = newest(box);
+        return kept != null && new String(kept.raw, java.nio.charset.StandardCharsets.UTF_8).contains("Subject: " + subject);
+    }
+
+    /** Read, star, unread, to the trash and back: each is done on the server, once. */
+    @Test
+    public void whatIsDoneHereIsDoneOnTheServer() throws Exception {
+        post.box("Trash", "\\Trash");
+        MainActivity.readAfter = 0;
+        Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        until("up to date", () -> text("state").equals(app.getString(R.string.state_waiting)));
+        assertFalse(newest("INBOX").flags.contains("Seen"));
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened", () -> "Bild vom Ausflug".equals(text("subject")));
+        until("read there", () -> newest("INBOX").flags.contains("Seen"));
+
+        click("star");
+        until("star there", () -> newest("INBOX").flags.contains("Flagged"));
+        until("star here", () -> "★".equals(text("star")));
+        click("star");
+        until("no star there", () -> !newest("INBOX").flags.contains("Flagged"));
+
+        click("unread");
+        until("unread there", () -> !newest("INBOX").flags.contains("Seen"));
+        until("the list again", () -> rows() == 53);
+        Thread.sleep(300);
+        assertFalse("and it stays unread", newest("INBOX").flags.contains("Seen"));
+
+        MainActivity.readAfter = 600_000;
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened", () -> "Bild vom Ausflug".equals(text("subject")));
+        click("delete");
+        until("in the trash there", () -> isNewest("Trash", "Bild vom Ausflug") && !isNewest("INBOX", "Bild vom Ausflug"));
+        until("said", () -> text("notice") != null && text("notice").contains(app.getString(R.string.folder_trash)));
+        until("gone from the list", () -> rows() == 52);
+        assertEquals(53, post.box("INBOX").letters.size() + post.box("Trash").letters.size());
+
+        click("undo");
+        until("back there", () -> isNewest("INBOX", "Bild vom Ausflug") && post.box("Trash").letters.isEmpty());
+        until("back in the list", () -> rows() == 53);
+        assertEquals(null, text("notice"));
     }
 
     private static void collect(View view, StringBuilder words) {
