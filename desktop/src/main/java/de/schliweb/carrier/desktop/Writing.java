@@ -139,6 +139,7 @@ final class Writing {
         subject.setText(begun.subject());
         text.setText(begun.text());
         text.setWrapText(true);
+        text.setAccessibleText(text("write.text"));
         text.getStyleClass().add("writing");
         begun.files().forEach(this::add);
         attached.setPadding(new Insets(0, 12, 8, 12));

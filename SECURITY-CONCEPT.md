@@ -110,6 +110,29 @@ there as well. What differs:
 Not on Android: the mark against older files put back (see below). An app's files cannot be written by other apps
 there; who can, on a rooted or unlocked device, can do more than that.
 
+## Cryptography at a glance
+
+Everything comes from the platform (Java on the computer, Android's own providers on the phone); the app brings no
+cryptography of its own and none from others.
+
+| For what | With what | Remarks |
+|---|---|---|
+| Connections to the servers | TLS 1.3 or 1.2; `TLS_AES_256_GCM_SHA384`, `TLS_AES_128_GCM_SHA256`; with 1.2 only ECDHE (ECDSA or RSA) with AES-256-GCM or AES-128-GCM | Chosen after BSI TR-02102-2. If the platform knows none of them, no connection is made. |
+| Who the server is | The certificate chain and the name, checked by the platform against its authorities: those of the Java in the package on the computer, those of the system on Android. Or one certificate the user accepted, by its SHA-256 fingerprint | Whether a certificate was revoked is not asked (no CRL, no OCSP). |
+| The key of the store | 256 bits from the platform's `SecureRandom` | On the computer kept in the keychain of the system. On Android wrapped with AES-256-GCM by a key that never leaves the Android Keystore. |
+| A key for every file | HMAC-SHA-256 with the key of the store over a fixed word, 16 random bytes from the file's head and the file's name | One step of HMAC instead of HKDF: the key of the store is random already, so there is nothing to extract. |
+| Letters, search text, drafts, opened letters, accounts on Android | AES-256-GCM, a random nonce of 96 bits and a tag of 128 bits for every piece; the piece's place in the file is authenticated with it | Random nonces are good for 2^32 pieces under one key; every file has its own key and holds far fewer. |
+| Fingerprints, what a password was kept for, attachments of a draft | SHA-256 | |
+| Logging in | The password, inside TLS only (`LOGIN`, `AUTH PLAIN`) | No SCRAM, no OAuth. |
+| Letters themselves | Nothing | No S/MIME, no OpenPGP: a letter is as protected as the servers on its way keep it. |
+
+Not chosen by the app, but left to the platform: the groups for the key exchange and the kinds of signature in the
+TLS handshake. They are not narrowed down to those of TR-02102-2, so that servers are not shut out.
+
+What stays behind: on the computer the system may write memory of the running app to its swap file, which is as
+protected as the disk is. Removing the app from the computer leaves its folder of (encrypted) data and its entries in
+the keychain; on Android both go with the app.
+
 ## What it does not protect from
 
 - **Another program running as you**, or somebody at your unlocked computer.

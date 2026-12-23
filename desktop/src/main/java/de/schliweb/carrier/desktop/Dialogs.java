@@ -174,6 +174,7 @@ class Dialogs {
         dialog.getDialogPane().getButtonTypes().addAll(ok, CANCEL);
         PasswordField password = new PasswordField();
         password.setId("password");
+        password.setAccessibleText(text("password.for", account.user(), account.host()));
         dialog.getDialogPane().lookupButton(ok).disableProperty().bind(password.textProperty().isEmpty());
         dialog.getDialogPane().setContent(new VBox(12, words(text("password.for", account.user(), account.host())), password));
         dialog.setResultConverter(button -> button == ok ? password.getText() : null);
@@ -431,6 +432,7 @@ class Dialogs {
         ButtonType ok = new ButtonType(yes, ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().addAll(ok, CANCEL);
         TextField name = field("folder", before, "");
+        name.setAccessibleText(words);
         VBox box = new VBox(10, words(words), name);
         box.setPrefWidth(420);
         dialog.getDialogPane().setContent(box);

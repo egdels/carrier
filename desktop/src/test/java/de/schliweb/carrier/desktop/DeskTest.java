@@ -141,4 +141,19 @@ public class DeskTest {
         assertTrue(said, said.contains("IllegalStateException"));
         assertFalse(Show.problem(new Secrets.Unreachable(null)).contains("keyring cannot"));
     }
+
+    @Test
+    public void theSizeOfTheWindowIsRemembered() throws Exception {
+        Path folder = temporary.newFolder().toPath();
+        Secrets secrets = new Secrets.Memory();
+        try (Desk desk = new Desk(folder, secrets, NOBODY)) {
+            assertNull(desk.size());
+            desk.setSize(900.4, 650);
+        }
+        try (Desk desk = new Desk(folder, secrets, NOBODY)) {
+            assertArrayEquals(new double[] {900, 650}, desk.size(), 0);
+            desk.setSize(3, 1e9); // nothing a window could be
+            assertNull(desk.size());
+        }
+    }
 }

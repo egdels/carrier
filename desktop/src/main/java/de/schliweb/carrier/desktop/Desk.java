@@ -291,6 +291,23 @@ final class Desk implements AutoCloseable {
         Files.write(folder.resolve("settings.properties"), settings);
     }
 
+    /** How large the window was when it was closed last, or null. */
+    double[] size() {
+        try {
+            double width = Double.parseDouble(settings.getProperty("window.width", ""));
+            double height = Double.parseDouble(settings.getProperty("window.height", ""));
+            return width >= 700 && height >= 400 && width <= 20_000 && height <= 20_000 ? new double[] {width, height} : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    void setSize(double width, double height) throws IOException {
+        settings.setProperty("window.width", String.valueOf(Math.round(width)));
+        settings.setProperty("window.height", String.valueOf(Math.round(height)));
+        Files.write(folder.resolve("settings.properties"), settings);
+    }
+
     Workshop reading() {
         return reading;
     }

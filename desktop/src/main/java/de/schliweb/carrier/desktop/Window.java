@@ -115,7 +115,10 @@ final class Window {
     private final PauseTransition telling = new PauseTransition(Duration.seconds(2));
     private final List<Item> news = new ArrayList<>();
     /** Letters begun and neither sent nor thrown away, that are not open. */
-    private List<Drafts.Kept> unsent = List.of();
+    private List<Unsent> unsent = List.of();
+
+    /** Only what is shown of a letter left behind; the letter itself, with all its files, is read when it is taken up. */
+    private record Unsent(String key, String account, String subject, boolean wasSending, long time, boolean isOld) {}
     private record Open(String account, Spot replaced, Writing writing) {}
 
     /** By their names here. */
@@ -402,6 +405,12 @@ final class Window {
                 return;
             }
             desk = made;
+            double[] size = made.size();
+            if (size != null && !stage.isMaximized() && !stage.isFullScreen()) {
+                var screen = javafx.stage.Screen.getPrimary().getVisualBounds();
+                stage.setWidth(Math.min(size[0], screen.getWidth()));
+                stage.setHeight(Math.min(size[1], screen.getHeight()));
+            }
             fillAccounts();
             fillPlaces();
             showStates();
@@ -444,6 +453,10 @@ final class Window {
         }
         if (desk != null) {
             try {
+                if (!stage.isMaximized() && !stage.isFullScreen() && !stage.isIconified()
+                        && stage.getWidth() > 0 && stage.getHeight() > 0) {
+                    desk.setSize(stage.getWidth(), stage.getHeight());
+                }
                 desk.close();
             } catch (IOException e) {
                 System.getLogger("Window").log(System.Logger.Level.WARNING, "closing", e);
@@ -502,11 +515,11 @@ final class Window {
                 default -> { }
             }
         }
-        for (Drafts.Kept one : unsent) {
+        for (Unsent one : unsent) {
             Collector its = desk.collector(one.account());
             if (its != null) {
-                String name = one.draft().subject().isBlank() ? text("letter.nosubject") : one.draft().subject();
-                bar(text(desk.isOld(one) ? "unsent.old" : one.wasSending() ? "unsent.maybe" : "unsent", name, Show.full(one.time())),
+                String name = one.subject().isBlank() ? text("letter.nosubject") : one.subject();
+                bar(text(one.isOld() ? "unsent.old" : one.wasSending() ? "unsent.maybe" : "unsent", name, Show.full(one.time())),
                         List.of(new Act(text("paper.resume"), () -> goOn(its, one)), new Act(text("write.discard.yes"), () -> discard(one))));
             }
         }
@@ -1518,27 +1531,42 @@ final class Window {
 
     /** What a crash or a missing connection has left behind. */
     private void findUnsent() {
-        work(lists, () -> desk.drafts().all(), (all, problem) -> {
+        work(lists, () -> desk.drafts().all().stream().map(one -> new Unsent(one.key(), one.account(),
+                one.draft().subject(), one.wasSending(), one.time(), desk.isOld(one))).toList(), (all, problem) -> {
             unsent = all == null ? List.of() : all.stream().filter(one -> !open.containsKey(one.key())).toList();
             showStates();
         });
     }
 
-    private void forget(Drafts.Kept one) {
+    private void forget(Unsent one) {
         unsent = unsent.stream().filter(other -> other != one).toList();
         showStates();
     }
 
-    private void goOn(Collector collector, Drafts.Kept one) {
-        if (open.containsKey(one.key())) {
-            open.get(one.key()).writing().stage.toFront();
-            forget(one);
+    private void goOn(Collector collector, Unsent which) {
+        if (open.containsKey(which.key())) {
+            open.get(which.key()).writing().stage.toFront();
+            forget(which);
             return;
         }
-        write(collector.account(), one.answered(), one.replaced(), one, account -> one.draft(), writing -> forget(one));
+        forget(which); // at once: a second click must not open it twice
+        work(lists, () -> {
+            for (Drafts.Kept one : desk.drafts().all()) {
+                if (one.key().equals(which.key())) {
+                    return one;
+                }
+            }
+            return null;
+        }, (one, problem) -> {
+            if (one == null || open.containsKey(which.key())) {
+                findUnsent(); // it is gone, or cannot be read: what is there now is shown
+                return;
+            }
+            write(collector.account(), one.answered(), one.replaced(), one, account -> one.draft(), writing -> { });
+        });
     }
 
-    private void discard(Drafts.Kept one) {
+    private void discard(Unsent one) {
         if (dialogs.discard()) {
             work(lists, () -> {
                 desk.drafts().remove(one.key());
