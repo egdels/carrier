@@ -50,6 +50,11 @@ public class ScreenTest {
     public void end() throws Exception {
         try {
             if (screen != null) {
+                by.runOnMainSync(() -> {
+                    if (Asking.last() != null) {
+                        Asking.last().dismiss(); // a question left open would be taken for the next test's
+                    }
+                });
                 by.runOnMainSync(screen::finish);
             }
             Carrier.startAnew(app);
@@ -527,6 +532,42 @@ public class ScreenTest {
         assertTrue(raw(office.taken.get(0).raw()).contains("Subject: Re: Bild vom Ausflug"));
         until("marked as answered", () -> newest("INBOX").flags.contains("Answered"));
         until("nothing left here", () -> kept() == 0);
+    }
+
+    /** Back from a letter the list stands where it stood, in a folder and in what was found. */
+    @Test
+    public void theListStaysWhereItWasWhenALetterIsLeft() throws Exception {
+        Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        by.runOnMainSync(() -> ((ListView) view0("list")).setSelectionFromTop(30, -17));
+        until("there", () -> ((ListView) view0("list")).getFirstVisiblePosition() == 30);
+        int top = onMain(() -> ((ListView) view0("list")).getChildAt(0).getTop());
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 31, 31));
+        until("opened", () -> text("subject") != null);
+        by.runOnMainSync(() -> view0("back").performClick());
+        until("back", () -> rows() == 53 && ((ListView) view0("list")).getChildAt(0) != null);
+        by.waitForIdleSync();
+        assertEquals("back where it was", "30/" + top, onMain(() -> ((ListView) view0("list")).getFirstVisiblePosition() + "/"
+                + ((ListView) view0("list")).getChildAt(0).getTop()));
+
+        // what was found
+        by.runOnMainSync(() -> ((EditText) view0("search")).setText("rundbrief"));
+        until("found", () -> rows() > 20 && rows() < 53);
+        int found = rows();
+        by.runOnMainSync(() -> ((ListView) view0("list")).setSelectionFromTop(10, -40));
+        until("there", () -> ((ListView) view0("list")).getFirstVisiblePosition() == 10);
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 11, 11));
+        until("opened", () -> text("subject") != null);
+        by.runOnMainSync(() -> view0("back").performClick());
+        until("back where it was", () -> rows() == found && ((ListView) view0("list")).getFirstVisiblePosition() == 10);
+        // another search begins at its top
+        by.runOnMainSync(() -> ((EditText) view0("search")).setText(""));
+        until("all", () -> rows() == 53);
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened", () -> text("subject") != null);
+        by.runOnMainSync(() -> view0("back").performClick());
+        until("at the top", () -> rows() == 53 && ((ListView) view0("list")).getFirstVisiblePosition() == 0);
     }
 
     private View asked(String tag) {

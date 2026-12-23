@@ -11,6 +11,7 @@ import java.lang.ref.WeakReference;
  */
 final class Asking extends AlertDialog.Builder {
     private static volatile WeakReference<AlertDialog> last = new WeakReference<>(null);
+    private static volatile WeakReference<Context> lastOn = new WeakReference<>(null);
     private final Context context;
 
     Asking(Context context) {
@@ -29,6 +30,7 @@ final class Asking extends AlertDialog.Builder {
             }
         }
         last = new WeakReference<>(made);
+        lastOn = new WeakReference<>(context);
         return made;
     }
 
@@ -43,6 +45,8 @@ final class Asking extends AlertDialog.Builder {
     /** The question asked last, or null if it is answered or there was none. */
     static AlertDialog last() {
         AlertDialog made = last.get();
-        return made != null && made.isShowing() ? made : null;
+        // One whose screen is gone still says that it shows, but nobody sees it and nothing can be pressed on it.
+        boolean isGone = lastOn.get() instanceof Activity screen && screen.isDestroyed();
+        return made != null && made.isShowing() && !isGone ? made : null;
     }
 }

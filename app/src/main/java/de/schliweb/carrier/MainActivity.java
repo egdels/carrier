@@ -260,7 +260,25 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         }
     }
 
+    /** Where the list stood when something else was shown over it, and of what it was the list. */
+    private int placeFirst;
+    private int placeOffset;
+    private String placeOf;
+
+    /** Of what the rows of the list are now. */
+    private String filledOf;
+
+    private String listed() {
+        return account + "\n" + folder + "\n" + (search == null ? "" : search.getText());
+    }
+
     private void show(Showing what, View view) {
+        ListView left = showing == Showing.LIST && what != Showing.LIST ? root.findViewWithTag("list") : null;
+        if (left != null && left.getChildCount() > 0) {
+            placeFirst = left.getFirstVisiblePosition();
+            placeOffset = left.getChildCount() == 0 ? 0 : left.getChildAt(0).getTop();
+            placeOf = listed();
+        }
         showing = what;
         root.removeAllViews();
         // A screen reader says where one is now.
@@ -790,8 +808,14 @@ public final class MainActivity extends Activity implements Carrier.Listener {
 
         // Built anew for a notice that comes or goes: the place in the list stays where it was.
         ListView was = root.findViewWithTag("list");
-        int first = was == null ? 0 : was.getFirstVisiblePosition();
-        int offset = was == null || was.getChildCount() == 0 ? 0 : was.getChildAt(0).getTop();
+        // Coming back from a letter as well, as long as it is the list of the same folder or the same search.
+        // A list that was built and replaced before it was ever laid out says nothing: where it was to stand holds.
+        boolean isBack = listed().equals(placeOf) && (was == null || was.getChildCount() == 0);
+        int first = isBack ? placeFirst : was == null ? 0 : was.getFirstVisiblePosition();
+        int offset = isBack ? placeOffset : was == null || was.getChildCount() == 0 ? 0 : was.getChildAt(0).getTop();
+        placeFirst = first;
+        placeOffset = offset;
+        placeOf = listed();
         ListView list = new ListView(this);
         list.setTag("list");
         list.setDivider(null);
@@ -821,6 +845,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         int mine = wanted.incrementAndGet();
         String asked = search.getText().toString();
         String chosen = folder;
+        String of = listed();
         Carrier.SEARCH.execute(() -> {
             try {
                 Shelf shelf = collector.shelf();
@@ -837,6 +862,13 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                     title.setText((unread > 0 ? heading + " (" + unread + ")" : heading));
                     title.setContentDescription(getString(R.string.title_says, heading, unread));
                     letters.set(found, !terms.isEmpty(), collector);
+                    if (!of.equals(filledOf)) { // another folder or another search begins at its top
+                        ListView list = root.findViewWithTag("list");
+                        if (filledOf != null && list != null) {
+                            list.setSelection(0);
+                        }
+                        filledOf = of;
+                    }
                     nothing.setText(terms.isEmpty() ? R.string.list_empty : R.string.search_none);
                     nothing.setVisibility(found.isEmpty() ? View.VISIBLE : View.GONE);
                 });
