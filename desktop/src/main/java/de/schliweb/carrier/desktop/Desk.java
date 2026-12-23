@@ -286,8 +286,22 @@ final class Desk implements AutoCloseable {
         return settings.getProperty("notices.more", "").equals("yes");
     }
 
-    void setTellsMore(boolean is) throws IOException {
+    synchronized void setTellsMore(boolean is) throws IOException {
         settings.setProperty("notices.more", is ? "yes" : "no");
+        Files.write(folder.resolve("settings.properties"), settings);
+    }
+
+    /** The size of the type, in pixels. */
+    double type() {
+        try {
+            return Double.parseDouble(settings.getProperty("type", String.valueOf(Window.USUAL)));
+        } catch (NumberFormatException e) {
+            return Window.USUAL;
+        }
+    }
+
+    synchronized void setType(double size) throws IOException {
+        settings.setProperty("type", String.valueOf(size));
         Files.write(folder.resolve("settings.properties"), settings);
     }
 
@@ -302,7 +316,7 @@ final class Desk implements AutoCloseable {
         }
     }
 
-    void setSize(double width, double height) throws IOException {
+    synchronized void setSize(double width, double height) throws IOException {
         settings.setProperty("window.width", String.valueOf(Math.round(width)));
         settings.setProperty("window.height", String.valueOf(Math.round(height)));
         Files.write(folder.resolve("settings.properties"), settings);

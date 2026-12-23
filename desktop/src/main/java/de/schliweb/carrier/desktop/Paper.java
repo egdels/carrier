@@ -48,6 +48,8 @@ final class Paper extends BorderPane {
     final Label subject = new Label();
     final Label from = new Label();
     final Label date = new Label();
+    private final HBox second = new HBox(10);
+    private final VBox sender = new VBox(2);
     final Label people = new Label();
     final VBox notes = new VBox(4);
     final FlowPane attachments = new FlowPane(8, 6);
@@ -111,12 +113,13 @@ final class Paper extends BorderPane {
         links.setVisible(false);
         links.managedProperty().bind(links.visibleProperty());
         links.setMinWidth(Region.USE_PREF_SIZE);
-        HBox answers = new HBox(8, resume, answer, answerAll, forward, links);
+        FlowPane answers = new FlowPane(8, 6, resume, answer, answerAll, forward, links); // in large type they need two rows
         resume.managedProperty().bind(resume.visibleProperty());
         HBox.setHgrow(from, Priority.ALWAYS);
         from.setMaxWidth(Double.MAX_VALUE);
-        HBox second = new HBox(10, from, date);
-        head = new VBox(6, first, second, people, answers, notes, attachments);
+        second.getChildren().setAll(from, date);
+        sender.getChildren().setAll(second);
+        head = new VBox(6, first, sender, people, answers, notes, attachments);
         head.setPadding(new Insets(14, 18, 10, 18));
         head.getStyleClass().add("head");
         body.setPadding(new Insets(14, 18, 24, 18));
@@ -484,6 +487,17 @@ final class Paper extends BorderPane {
             view.setImage(image);
             view.fitWidthProperty().bind(javafx.beans.binding.Bindings.createDoubleBinding(
                     () -> Math.min(picture.width(), Math.max(50, Math.min(WIDEST, body.getWidth()) - 60)), body.widthProperty()));
+        }
+    }
+
+    /** In large type the date stands below who wrote, so that the address keeps its room. */
+    void large(boolean is) {
+        if (is) {
+            second.getChildren().setAll(from);
+            sender.getChildren().setAll(second, date);
+        } else {
+            second.getChildren().setAll(from, date);
+            sender.getChildren().setAll(second);
         }
     }
 }

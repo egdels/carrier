@@ -53,6 +53,7 @@ class Dialogs {
         dialog.setResizable(true);
         if (owner != null && owner.getScene() != null) {
             dialog.getDialogPane().getStylesheets().setAll(owner.getScene().getStylesheets());
+            dialog.getDialogPane().setStyle(de.schliweb.carrier.desktop.Window.typed());
             dialog.getDialogPane().getStyleClass().addAll(owner.getScene().getRoot().getStyleClass().stream()
                     .filter(name -> name.equals("dark")).toList());
         }

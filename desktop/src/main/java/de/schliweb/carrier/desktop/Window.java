@@ -282,6 +282,7 @@ final class Window {
         done.managedProperty().bind(done.visibleProperty());
         done.setVisible(false);
         root.setBottom(new VBox(done, status));
+        root.setStyle(typed());
         Scene scene = new Scene(root, 1180, 760);
         scene.getStylesheets().add(Window.class.getResource("style.css").toExternalForm());
         // Cmd/Ctrl+F, R, N and the others stand in the menus, where they can be read.
@@ -313,6 +314,35 @@ final class Window {
         stage.setMinWidth(700);
         stage.setMinHeight(400);
         fillAccounts();
+    }
+
+    /** The size of the type in all windows, in pixels; 13 is the usual one. */
+    static final double USUAL = 13;
+    static volatile double type = USUAL;
+
+    static String typed() {
+        return "-fx-font-size: " + type + "px;";
+    }
+
+    /** Larger, smaller, or as usual (0); up to twice the usual size. Kept for the next time. */
+    void type(int step) {
+        double wanted = step == 0 ? USUAL : Math.round(type * (step > 0 ? 1.15 : 1 / 1.15));
+        setType(wanted);
+        if (desk != null) {
+            Desk to = desk;
+            work(lists, () -> {
+                to.setType(type);
+                return null;
+            }, (nothing, problem) -> { });
+        }
+    }
+
+    private void setType(double wanted) {
+        type = Math.max(10, Math.min(2 * USUAL, wanted));
+        root.setStyle(typed());
+        list.setFixedCellSize(Math.ceil(68 * type / USUAL));
+        paper.large(type > 1.3 * USUAL);
+        open.values().forEach(one -> one.writing().stage.getScene().getRoot().setStyle(typed()));
     }
 
     void dark(boolean is) {
@@ -405,6 +435,7 @@ final class Window {
                 return;
             }
             desk = made;
+            setType(made.type());
             double[] size = made.size();
             if (size != null && !stage.isMaximized() && !stage.isFullScreen()) {
                 var screen = javafx.stage.Screen.getPrimary().getVisualBounds();
@@ -727,7 +758,9 @@ final class Window {
             empty.setDisable(in == null || !in.role().equals("trash"));
         });
         Menu help = new Menu(text("menu.help"), null, item("menu.about", null, false, () -> dialogs.about()));
-        menus.getMenus().setAll(mail, folder, help);
+        Menu view = new Menu(text("menu.view"), null, item("menu.larger", KeyCode.PLUS, false, () -> type(1)),
+                item("menu.smaller", KeyCode.MINUS, false, () -> type(-1)), item("menu.usual", KeyCode.DIGIT0, false, () -> type(0)));
+        menus.getMenus().setAll(mail, folder, view, help);
         menus.setUseSystemMenuBar(true);
         return menus;
     }

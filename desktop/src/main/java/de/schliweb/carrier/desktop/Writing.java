@@ -174,6 +174,7 @@ final class Writing {
         if (isDark) {
             root.getStyleClass().add("dark");
         }
+        root.setStyle(Window.typed());
         Scene scene = new Scene(root, 720, 600);
         scene.getStylesheets().add(Window.class.getResource("style.css").toExternalForm());
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.ENTER, KeyCombination.SHORTCUT_DOWN), this::send);

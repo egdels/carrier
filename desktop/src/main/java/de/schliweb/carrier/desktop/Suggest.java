@@ -16,6 +16,10 @@ final class Suggest {
     private static final int MOST = 8;
     private static final double ROW = 26;
 
+    private static double row() {
+        return Math.ceil(ROW * Window.type / Window.USUAL);
+    }
+
     final ListView<Address> list = new ListView<>();
     private final TextField field;
     private final Function<String, List<Address>> like;
@@ -25,7 +29,7 @@ final class Suggest {
         this.field = field;
         this.like = like;
         list.setFocusTraversable(false);
-        list.setFixedCellSize(ROW);
+        list.setFixedCellSize(row());
         list.setCellFactory(view -> new ListCell<>() {
             @Override
             protected void updateItem(Address one, boolean isEmpty) {
@@ -109,7 +113,7 @@ final class Suggest {
             return;
         }
         list.getSelectionModel().clearSelection();
-        list.setPrefSize(Math.max(320, field.getWidth()), found.size() * ROW + 4);
+        list.setPrefSize(Math.max(320, field.getWidth()), found.size() * row() + 4);
         if (field.getScene().getWindow().isShowing()) {
             Bounds at = field.localToScreen(field.getBoundsInLocal());
             popup.show(field, at.getMinX(), at.getMaxY() + 1);

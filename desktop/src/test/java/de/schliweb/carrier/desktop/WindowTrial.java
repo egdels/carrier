@@ -803,6 +803,27 @@ public class WindowTrial {
         fillers.add(dialog -> false);
         run(() -> window.paper.links.getItems().get(0).fire());
         assertEquals("asked, as with the mouse", List.of(), browsed);
+        // The type can be made larger, up to twice, and it is kept.
+        try {
+            Runnable larger = () -> items.stream().filter(one -> Texts.text("menu.larger").equals(one.getText())).findFirst().orElseThrow().fire();
+            run(larger);
+            run(larger);
+            assertEquals(17.0, Window.type, 0);
+            assertTrue(get(() -> window.stage.getScene().getRoot().getStyle()).contains("17.0px"));
+            assertTrue(get(() -> window.list.getFixedCellSize()) > 68);
+            picture("larger");
+            for (int i = 0; i < 10; i++) {
+                run(larger);
+            }
+            assertEquals("twice the usual", 26.0, Window.type, 0);
+            picture("largest");
+            until("kept", () -> window.desk.type() == 26.0);
+            run(() -> items.stream().filter(one -> Texts.text("menu.usual").equals(one.getText())).findFirst().orElseThrow().fire());
+            assertEquals(Window.USUAL, Window.type, 0);
+            until("kept", () -> window.desk.type() == Window.USUAL);
+        } finally {
+            Window.type = Window.USUAL;
+        }
         // What the list says to who listens.
         String said = get(() -> {
             var cell = window.list.getCellFactory().call(window.list);
