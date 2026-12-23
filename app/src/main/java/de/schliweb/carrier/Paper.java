@@ -6,6 +6,7 @@ import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.method.LinkMovementMethod;
+import android.text.style.BackgroundColorSpan;
 import android.text.style.ClickableSpan;
 import android.text.style.LeadingMarginSpan;
 import android.text.style.QuoteSpan;
@@ -20,6 +21,7 @@ import android.widget.TextView;
 import de.schliweb.carrier.core.Address;
 import de.schliweb.carrier.core.Block;
 import de.schliweb.carrier.core.Entry;
+import de.schliweb.carrier.core.Folded;
 import de.schliweb.carrier.core.Letter;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,13 +47,18 @@ final class Paper {
     private final MainActivity screen;
     private final Entry entry;
     private final Letter letter;
+    /** What was searched for when the letter was found: marked where it stands, and the first one brought into view. */
+    private final List<String> terms;
     private final List<Frame> frames = new ArrayList<>();
+    private TextView firstHit;
+    private int firstAt;
     private long points;
     private boolean isText;
     private LinearLayout body;
     private Button how;
 
-    Paper(MainActivity screen, Entry entry, Letter letter) {
+    Paper(MainActivity screen, Entry entry, Letter letter, List<String> terms) {
+        this.terms = terms;
         this.screen = screen;
         this.entry = entry;
         this.letter = letter;
@@ -68,6 +75,7 @@ final class Paper {
                 : letter.subject(), false), true);
         subject.setTextSize(22);
         subject.setTag("subject");
+        subject.setText(marked(subject.getText()));
         subject.setAccessibilityHeading(true);
         all.addView(subject, Ui.wide());
         // Always with the whole address: a name can be anything, also somebody else's address.
@@ -154,7 +162,69 @@ final class Paper {
         return count;
     }
 
+    /** The words with what was searched for marked. Words can be spread over runs, so it is done on the whole. */
+    private SpannableStringBuilder marked(CharSequence words) {
+        SpannableStringBuilder all = words instanceof SpannableStringBuilder is ? is : new SpannableStringBuilder(words);
+        if (!terms.isEmpty()) {
+            for (int[] hit : Folded.places(all.toString(), terms)) {
+                all.setSpan(new BackgroundColorSpan(screen.getColor(R.color.hit)), hit[0], hit[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                all.setSpan(new StyleSpan(Typeface.BOLD), hit[0], hit[1], Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        return all;
+    }
+
+    /** Remembers the first place in the text that is marked. */
+    private TextView hit(TextView view) {
+        if (firstHit == null && view.getText() instanceof Spanned text) {
+            BackgroundColorSpan[] hits = text.getSpans(0, text.length(), BackgroundColorSpan.class);
+            int first = -1;
+            for (BackgroundColorSpan one : hits) {
+                first = first < 0 ? text.getSpanStart(one) : Math.min(first, text.getSpanStart(one));
+            }
+            if (first >= 0) {
+                firstHit = view;
+                firstAt = first;
+            }
+        }
+        return view;
+    }
+
+    /** Once the letter is laid out: the first hit a little below the upper edge, if it is not in view anyway. */
+    private void showHit() {
+        TextView view = firstHit;
+        int at = firstAt;
+        if (view == null) {
+            return;
+        }
+        view.post(() -> {
+            android.view.ViewParent around = view.getParent();
+            while (around != null && !(around instanceof android.widget.ScrollView)) {
+                around = around.getParent();
+            }
+            if (!(around instanceof android.widget.ScrollView scroll) || view.getLayout() == null) {
+                return;
+            }
+            android.graphics.Rect place = new android.graphics.Rect();
+            int line = view.getLayout().getLineForOffset(Math.min(at, view.length()));
+            place.set(0, view.getLayout().getLineTop(line), view.getWidth(), view.getLayout().getLineBottom(line));
+            scroll.offsetDescendantRectToMyCoords(view, place);
+            if (place.bottom > scroll.getScrollY() + scroll.getHeight() || place.top < scroll.getScrollY()) {
+                scroll.scrollTo(0, Math.max(0, place.top - scroll.getHeight() / 4));
+            }
+        });
+    }
+
     private void fill() {
+        firstHit = null;
+        try {
+            fillIn();
+        } finally {
+            showHit();
+        }
+    }
+
+    private void fillIn() {
         body.removeAllViews();
         frames.clear();
         points = 0;
@@ -174,10 +244,10 @@ final class Paper {
                 all = all.substring(0, LONGEST_TEXT) + "\n…\n" + screen.getString(R.string.letter_cut);
             }
             // Another type, so that one sees which of the two it is.
-            TextView plain = Ui.text(screen, all, false);
+            TextView plain = Ui.text(screen, marked(all), false);
             plain.setTypeface(Typeface.MONOSPACE);
             plain.setTextIsSelectable(true);
-            body.addView(plain, Ui.wide());
+            body.addView(hit(plain), Ui.wide());
             return;
         }
         for (Block block : letter.blocks()) {
@@ -238,7 +308,7 @@ final class Paper {
                         0, words.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
             }
         }
-        TextView paragraph = Ui.text(screen, words, false);
+        TextView paragraph = hit(Ui.text(screen, marked(words), false));
         if (block.quote() > 0) {
             paragraph.setTextColor(Ui.color(screen, android.R.attr.textColorSecondary));
         }

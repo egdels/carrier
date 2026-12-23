@@ -198,6 +198,9 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             java.util.Map<String, String> typed = new java.util.HashMap<>();
             gather(root, typed);
             Carrier.typed = new Carrier.Typed(showing.name(), formOf, typed);
+        } else if (isChangingConfigurations() && showing == Showing.LETTER && search != null && search.length() > 0) {
+            // The letter was found by searching: the list behind it is the same afterwards, and so is what is marked.
+            Carrier.typed = new Carrier.Typed(showing.name(), null, java.util.Map.of("search", search.getText().toString()));
         }
         Carrier.screenLeft(); // a letter being written stays with the process, see Writing
         super.onDestroy();
@@ -231,6 +234,9 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             }
         } else if (kept.screen().equals(Showing.SENDER.name()) && about != null) {
             showSender(about.account(), null);
+        } else if (kept.screen().equals(Showing.LETTER.name()) && openFolder >= 0 && search != null) {
+            search.setText(kept.typed().getOrDefault("search", "")); // before the letter is there again, which is found beside
+            return;
         } else if (!kept.screen().equals(Showing.LIST.name()) || showing != Showing.LIST) {
             return;
         }
@@ -1215,7 +1221,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                     return;
                 }
                 scroll.removeAllViews();
-                paper = new Paper(this, entry, opened);
+                // Found by searching: what was searched for is marked in it.
+                paper = new Paper(this, entry, opened, search == null ? List.of() : Folded.terms(search.getText().toString()));
                 shown = opened;
                 scroll.addView(paper.view());
                 below.setVisibility(View.VISIBLE);

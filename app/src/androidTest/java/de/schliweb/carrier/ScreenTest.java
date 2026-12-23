@@ -138,6 +138,7 @@ public class ScreenTest {
 
         by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
         until("opened", () -> "Bild vom Ausflug".equals(text("subject")));
+        assertEquals("nothing was searched for", List.of(), marked());
         buildAnew();
         until("open again", () -> "Bild vom Ausflug".equals(text("subject")));
 
@@ -332,6 +333,18 @@ public class ScreenTest {
         until("found", () -> rows() == 1);
         Entry found = onMain(() -> (Entry) ((ListView) screen.findViewById(android.R.id.content).findViewWithTag("list")).getAdapter().getItem(0));
         assertEquals("Alte Rechnung", found.subject());
+        // Opened from there, it shows where what was searched for stands, as it is written in the letter.
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened", () -> "Alte Rechnung".equals(text("subject")));
+        until("marked", () -> marked().contains("Köln"));
+        assertEquals(List.of("Rechnung", "Köln"), marked());
+        // Built anew, for a dark screen: marked as before, and behind it what was found.
+        buildAnew();
+        until("opened again", () -> "Alte Rechnung".equals(text("subject")));
+        until("marked again", () -> marked().equals(List.of("Rechnung", "Köln")));
+        by.runOnMainSync(() -> view0("back").performClick());
+        until("back", () -> rows() == 1);
+        assertEquals("koln rechnung", onMain(() -> ((EditText) view0("search")).getText().toString()));
         by.runOnMainSync(() -> ((EditText) screen.findViewById(android.R.id.content).findViewWithTag("search")).setText(""));
         until("all again", () -> rows() == 53);
 
@@ -513,6 +526,29 @@ public class ScreenTest {
         assertTrue(raw(office.taken.get(0).raw()).contains("Subject: Re: Bild vom Ausflug"));
         until("marked as answered", () -> newest("INBOX").flags.contains("Answered"));
         until("nothing left here", () -> kept() == 0);
+    }
+
+    /** What is marked on the screen, in the order it stands there. */
+    private List<String> marked() {
+        return onMain(() -> {
+            List<String> all = new java.util.ArrayList<>();
+            marked(screen.findViewById(android.R.id.content), all);
+            return all;
+        });
+    }
+
+    private static void marked(View view, List<String> all) {
+        if (view instanceof TextView words && words.getText() instanceof android.text.Spanned text) {
+            android.text.style.BackgroundColorSpan[] hits = text.getSpans(0, text.length(), android.text.style.BackgroundColorSpan.class);
+            java.util.Arrays.sort(hits, java.util.Comparator.comparingInt(text::getSpanStart));
+            for (android.text.style.BackgroundColorSpan hit : hits) {
+                all.add(text.subSequence(text.getSpanStart(hit), text.getSpanEnd(hit)).toString());
+            }
+        } else if (view instanceof android.view.ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                marked(group.getChildAt(i), all);
+            }
+        }
     }
 
     private int offered(String tag) {
