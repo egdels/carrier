@@ -3,6 +3,7 @@ package de.schliweb.carrier;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
@@ -526,6 +527,56 @@ public class ScreenTest {
         assertTrue(raw(office.taken.get(0).raw()).contains("Subject: Re: Bild vom Ausflug"));
         until("marked as answered", () -> newest("INBOX").flags.contains("Answered"));
         until("nothing left here", () -> kept() == 0);
+    }
+
+    private View asked(String tag) {
+        return onMain(() -> Asking.last() == null ? null : Asking.last().getWindow().getDecorView().findViewWithTag(tag));
+    }
+
+    private void press(String tag) throws Exception {
+        until("to press: " + tag, () -> Asking.last() != null && Asking.last().getWindow().getDecorView().findViewWithTag(tag) != null);
+        by.runOnMainSync(() -> Asking.last().getWindow().getDecorView().findViewWithTag(tag).performClick());
+    }
+
+    /**
+     * The folders come up from the lower edge: each with what it is called here and how much is unread in it, the
+     * one that is shown marked; a letter is moved by choosing from the same.
+     */
+    @Test
+    public void foldersAreChosenFromASheet() throws Exception {
+        Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        click("title");
+        until("asked", () -> asked("folder-INBOX") != null);
+        assertTrue("the one shown is marked", onMain(() -> asked("folder-INBOX").isSelected()));
+        assertFalse(onMain(() -> asked("folder-Archiv").isSelected()));
+        assertEquals("19", onMain(() -> ((TextView) asked("count-folder-INBOX")).getText().toString()));
+        assertNull("nothing unread, no number", asked("count-folder-Archiv"));
+        assertTrue(onMain(() -> asked("folder-INBOX").getContentDescription().toString())
+                .startsWith(app.getString(R.string.folder_inbox) + ", 19 "));
+        assertEquals(android.view.Gravity.BOTTOM, onMain(() -> Asking.last().getWindow().getAttributes().gravity) & android.view.Gravity.BOTTOM);
+        press("folder-Archiv");
+        until("the other folder", () -> rows() == 1 && Asking.last() == null);
+        assertTrue(text("title"), text("title").startsWith(app.getString(R.string.folder_archive)));
+        click("title");
+        until("asked", () -> asked("folder-Archiv") != null);
+        assertTrue(onMain(() -> asked("folder-Archiv").isSelected()));
+        assertFalse(onMain(() -> asked("folder-INBOX").isSelected()));
+        // what belongs to the account is behind its name
+        press("more-Erika");
+        until("the account's menu", () -> Asking.last() != null && Asking.last().getListView() != null && Asking.last().getListView().getCount() > 0);
+        by.runOnMainSync(() -> Asking.last().dismiss());
+
+        // moving: the folder the letter is in is not offered
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened", () -> "Alte Rechnung".equals(text("subject")));
+        click("move");
+        until("asked", () -> asked("target-INBOX") != null);
+        assertNull(asked("target-Archiv"));
+        press("target-INBOX");
+        until("moved", () -> post.box("Archiv").letters.isEmpty());
+        until("the list again", () -> view0("list") != null);
     }
 
     // ---- OpenPGP

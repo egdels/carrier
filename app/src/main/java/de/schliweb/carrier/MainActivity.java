@@ -911,28 +911,27 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     }
 
     private void chooseFolder() {
-        List<String> names = new ArrayList<>();
-        List<Runnable> does = new ArrayList<>();
-        for (Collector one : desk.collectors()) {
+        Sheet sheet = new Sheet(this, getString(R.string.folders));
+        Collector shown = collector();
+        Shelf.Folder open = shown == null ? null : folder(shown, folder);
+        List<Collector> all = desk.collectors();
+        for (Collector one : all) {
             Account its = one.account();
-            names.add("— " + its.name() + " —");
-            does.add(() -> accountMenu(its));
+            sheet.group(its.name(), getString(R.string.menu_account, its.name()), () -> accountMenu(its));
             for (Shelf.Folder each : Collector.order(one.shelf().folders())) {
-                int unread = one.shelf().unread(each.number());
-                names.add("    " + Ui.name(this, each) + (unread > 0 ? " (" + unread + ")" : ""));
-                does.add(() -> {
-                    account = its.id();
-                    folder = each.name();
-                    search.setText("");
-                    reload();
-                    tell();
-                });
+                boolean isOpen = one == shown && open != null && open.number() == each.number();
+                sheet.row("folder-" + (all.size() > 1 ? its.name() + "/" : "") + each.name(), Sheet.sign(each), Ui.name(this, each),
+                        one.shelf().unread(each.number()), isOpen, () -> {
+                            account = its.id();
+                            folder = each.name();
+                            search.setText("");
+                            reload();
+                            tell();
+                        });
             }
         }
-        names.add(getString(R.string.account_new_menu));
-        does.add(() -> showForm(null, null));
-        new Asking(this).setTitle(R.string.folders)
-                .setItems(names.toArray(new String[0]), (dialog, which) -> does.get(which).run()).show();
+        sheet.button("account-new", getString(R.string.account_new_menu), () -> showForm(null, null));
+        sheet.show();
     }
 
     /** Everything that is not a folder: the account shown, what holds for all of them, and what this app is. */
@@ -1287,12 +1286,14 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     }
 
     private void chooseTarget(Collector collector, Entry entry) {
-        List<Shelf.Folder> others = Collector.order(collector.shelf().folders()).stream()
-                .filter(one -> one.number() != entry.folder()).toList();
-        String[] names = others.stream().map(one -> Ui.name(this, one)).toArray(String[]::new);
-        new Asking(this).setTitle(R.string.move)
-                .setItems(names, (dialog, which) -> move(collector, entry, c -> others.get(which), Ui.name(this, others.get(which))))
-                .setNegativeButton(R.string.cancel, null).show();
+        Sheet sheet = new Sheet(this, getString(R.string.move));
+        for (Shelf.Folder one : Collector.order(collector.shelf().folders())) {
+            if (one.number() != entry.folder()) {
+                sheet.row("target-" + one.name(), Sheet.sign(one), Ui.name(this, one), 0, false,
+                        () -> move(collector, entry, c -> one, Ui.name(this, one)));
+            }
+        }
+        sheet.show();
     }
 
     private interface Target {
