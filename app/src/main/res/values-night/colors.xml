@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#8AB8E6</color>
+    <color name="accent">#8AB8E6</color>
+    <color name="screen">#141416</color>
+    <color name="text">#E6E6E9</color>
+    <color name="muted">#A9ACB1</color>
+    <color name="outline">#7A7D82</color>
+    <color name="soft">#222327</color>
+    <color name="error">#F2B8B5</color>
+    <color name="star">#F2B04C</color>
+    <color name="on_brand">#10263B</color>
+</resources>

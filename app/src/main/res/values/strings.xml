@@ -100,7 +100,6 @@
     <string name="mail_words">“Write” begins a letter to this address from the account that is shown. Only the address and the subject are taken from the link.</string>
     <string name="undo">Undo</string>
     <string name="notice_close">Close this notice</string>
-    <string name="mark_unread">Unread</string>
     <string name="mark_star">Set a star</string>
     <string name="mark_nostar">Remove the star</string>
     <string name="mark_failed">The mark was not changed: %1$s</string>
@@ -130,6 +129,7 @@
     <string name="write_stop">Stop</string>
     <string name="write_stopping">Stopping …</string>
     <string name="write_stopped">Stopped. The letter was not sent.</string>
+    <string name="write_text">Text</string>
     <string name="write_sending">Sending …</string>
     <string name="write_wait">The letter is being sent. One moment, please.</string>
     <string name="write_sent">Sent</string>

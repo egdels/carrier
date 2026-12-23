@@ -63,10 +63,10 @@ final class Paper {
 
     View view() {
         LinearLayout all = Ui.column(screen);
-        Ui.pad(all, 16);
+        all.setPadding(Ui.dp(screen, 24), Ui.dp(screen, 8), Ui.dp(screen, 24), Ui.dp(screen, 24));
         TextView subject = Ui.bold(Ui.text(screen, letter.subject().isEmpty() ? screen.getString(R.string.letter_nosubject)
                 : letter.subject(), false), true);
-        subject.setTextSize(20);
+        subject.setTextSize(22);
         subject.setTag("subject");
         subject.setAccessibilityHeading(true);
         all.addView(subject, Ui.wide());
@@ -79,26 +79,26 @@ final class Paper {
         }
         all.addView(Ui.text(screen, Ui.whenExactly(screen, entry.arrived()), true), Ui.wide(screen, 4));
         if (letter.remoteImages() > 0) {
-            all.addView(Ui.text(screen, screen.getResources().getQuantityString(R.plurals.letter_remote, letter.remoteImages(), letter.remoteImages()), true), Ui.wide(screen, 8));
+            note(all, screen.getResources().getQuantityString(R.plurals.letter_remote, letter.remoteImages(), letter.remoteImages()));
         }
         if (letter.isCut()) {
-            all.addView(Ui.text(screen, screen.getString(R.string.letter_cut), true), Ui.wide(screen, 8));
+            note(all, screen.getString(R.string.letter_cut));
         }
-        how = new Button(screen);
-        how.setText(R.string.letter_astext);
+        how = Ui.quiet(screen, screen.getString(R.string.letter_astext));
+        how.setPadding(0, 0, Ui.dp(screen, 16), 0);
         how.setOnClickListener(v -> {
             isText = !isText;
             fill();
         });
         LinearLayout.LayoutParams small = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        small.topMargin = Ui.dp(screen, 8);
+        small.topMargin = Ui.dp(screen, 4);
         all.addView(how, small);
         View line = new View(screen);
-        line.setBackgroundColor(Ui.color(screen, android.R.attr.textColorSecondary));
-        LinearLayout.LayoutParams thin = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(screen, 1));
-        thin.topMargin = Ui.dp(screen, 8);
-        thin.bottomMargin = Ui.dp(screen, 8);
+        line.setBackgroundColor(screen.getColor(R.color.soft));
+        LinearLayout.LayoutParams thin = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(screen, 2));
+        thin.topMargin = Ui.dp(screen, 4);
+        thin.bottomMargin = Ui.dp(screen, 16);
         all.addView(line, thin);
         body = Ui.column(screen);
         body.setTag("body");
@@ -106,17 +106,31 @@ final class Paper {
         fill();
         List<Letter.Attachment> attached = letter.attachments().stream().filter(one -> !one.isShown()).toList();
         if (!attached.isEmpty()) {
-            all.addView(Ui.bold(Ui.text(screen, screen.getString(R.string.letter_attachments), true), true), Ui.wide(screen, 16));
+            all.addView(Ui.bold(Ui.text(screen, screen.getString(R.string.letter_attachments), true), true), Ui.wide(screen, 24));
             for (Letter.Attachment one : attached) {
-                Button save = new Button(screen);
-                save.setAllCaps(false);
-                save.setText(one.name() + " (" + android.text.format.Formatter.formatShortFileSize(screen, one.size()) + ")");
+                Button save = Ui.quiet(screen, one.name() + " (" + android.text.format.Formatter.formatShortFileSize(screen, one.size()) + ")");
+                save.setBackgroundResource(R.drawable.input);
+                save.setTextColor(screen.getColor(R.color.text));
+                save.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);
+                save.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_attach, 0, 0, 0);
+                save.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(screen.getColor(R.color.accent)));
+                save.setCompoundDrawablePadding(Ui.dp(screen, 12));
+                save.setMinHeight(Ui.dp(screen, 52));
+                save.setMinimumHeight(Ui.dp(screen, 52));
                 save.setContentDescription(screen.getString(R.string.letter_save_named, one.name()));
                 save.setOnClickListener(v -> screen.save(one));
-                all.addView(save, Ui.wide());
+                all.addView(save, Ui.wide(screen, 8));
             }
         }
         return all;
+    }
+
+    /** Something to know about this letter, on a ground of its own. */
+    private void note(LinearLayout all, String words) {
+        TextView note = Ui.text(screen, words, true);
+        note.setTextColor(screen.getColor(R.color.text));
+        Ui.card(note);
+        all.addView(note, Ui.wide(screen, 12));
     }
 
     private void people(LinearLayout all, int label, List<Address> who, int ifNone) {
@@ -127,11 +141,8 @@ final class Paper {
                 : who.stream().limit(50).map(Address::toString).collect(Collectors.joining(", ")) + (who.size() > 50 ? " …" : "");
         // Who it is from decides whether to believe it: as plain to read as the text itself.
         TextView line = Ui.text(screen, screen.getString(label) + ": " + names, label != R.string.letter_from);
-        if (label == R.string.letter_from) {
-            line.setTextSize(15);
-        }
         line.setTextIsSelectable(true);
-        all.addView(line, Ui.wide(screen, 4));
+        all.addView(line, Ui.wide(screen, label == R.string.letter_from ? 12 : 4));
     }
 
     /** How many views the letter would take as it is formatted. */
@@ -173,7 +184,7 @@ final class Paper {
             switch (block.kind()) {
                 case RULE -> {
                     View rule = new View(screen);
-                    rule.setBackgroundColor(Ui.color(screen, android.R.attr.textColorSecondary));
+                    rule.setBackgroundColor(screen.getColor(R.color.outline));
                     LinearLayout.LayoutParams thin = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(screen, 1));
                     thin.topMargin = Ui.dp(screen, 8);
                     thin.bottomMargin = Ui.dp(screen, 8);

@@ -83,7 +83,7 @@ final class Writing {
     /** What could not be attached: stays in sight until the letter is sent, or somebody would miss it. */
     private TextView lost;
     private Button send;
-    private Button attach;
+    private View attach;
     private String said = "";
     private boolean isSaidBad;
     private boolean isEnabled = true;
@@ -152,32 +152,39 @@ final class Writing {
         view = all;
         LinearLayout top = new LinearLayout(screen);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        Button back = button("‹ " + screen.getString(R.string.back), "back");
+        top.setPadding(Ui.dp(screen, 8), Ui.dp(screen, 8), Ui.dp(screen, 16), Ui.dp(screen, 8));
+        View back = Ui.round(screen, R.drawable.ic_back, screen.getString(R.string.back));
+        back.setTag("back");
         back.setOnClickListener(v -> close());
-        top.addView(back);
+        top.addView(back, Ui.round(screen));
         top.addView(new View(screen), new LinearLayout.LayoutParams(0, 1, 1));
-        attach = button(screen.getString(R.string.write_attach), "attach");
+        attach = Ui.round(screen, R.drawable.ic_attach, screen.getString(R.string.write_attach));
+        attach.setTag("attach");
         attach.setOnClickListener(v -> screen.chooseFiles());
-        top.addView(attach);
-        send = button(screen.getString(R.string.write_send), "send");
-        Ui.bold(send, true);
+        top.addView(attach, Ui.round(screen));
+        send = Ui.filled(screen, screen.getString(R.string.write_send));
+        send.setMinHeight(Ui.dp(screen, 48));
+        send.setMinimumHeight(Ui.dp(screen, 48));
+        send.setTag("send");
         send.setOnClickListener(v -> send());
-        top.addView(send);
+        LinearLayout.LayoutParams last = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        last.setMarginStart(Ui.dp(screen, 12));
+        top.addView(send, last);
         all.addView(top, Ui.wide());
 
         status = Ui.aloud(Ui.text(screen, "", true));
         status.setTag("status");
-        status.setPadding(Ui.dp(screen, 16), 0, Ui.dp(screen, 16), 0);
+        status.setPadding(Ui.dp(screen, 24), Ui.dp(screen, 4), Ui.dp(screen, 24), Ui.dp(screen, 4));
         status.setVisibility(View.GONE);
         all.addView(status, Ui.wide());
 
         ScrollView scroll = new ScrollView(screen);
         scroll.setFillViewport(true);
         LinearLayout form = Ui.column(screen);
-        form.setPadding(Ui.dp(screen, 12), 0, Ui.dp(screen, 12), Ui.dp(screen, 12));
+        form.setPadding(Ui.dp(screen, 24), 0, Ui.dp(screen, 24), Ui.dp(screen, 16));
         scroll.addView(form);
         TextView from = Ui.text(screen, screen.getString(R.string.write_from) + ": " + begun.from(), true);
-        from.setPadding(Ui.dp(screen, 4), Ui.dp(screen, 4), 0, Ui.dp(screen, 4));
+        from.setPadding(0, Ui.dp(screen, 4), 0, Ui.dp(screen, 8));
         form.addView(from, Ui.wide());
         int people = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         to = field(form, R.string.write_to, written(now.to()), people, "to");
@@ -192,6 +199,11 @@ final class Writing {
         lost.setVisibility(View.GONE);
         form.addView(lost, Ui.wide());
         text = Ui.input(screen);
+        text.setBackground(null);
+        text.setPadding(0, Ui.dp(screen, 16), 0, Ui.dp(screen, 16));
+        text.setTextSize(16);
+        text.setLineSpacing(0, 1.15f);
+        text.setHint(R.string.write_text);
         text.setTag("text");
         text.setGravity(Gravity.TOP | Gravity.START);
         text.setMinLines(8);
@@ -230,21 +242,27 @@ final class Writing {
         return all.size() == 1 && all.get(0).name().isEmpty() && !Draft.isGood(all.get(0)) ? all.get(0).address() : Draft.written(all);
     }
 
-    private Button button(String words, String tag) {
-        Button button = new Button(screen);
-        button.setText(words);
-        button.setAllCaps(false);
-        button.setBackground(null);
-        button.setMinWidth(0);
-        button.setMinimumWidth(Ui.dp(screen, 48));
-        button.setPadding(Ui.dp(screen, 12), 0, Ui.dp(screen, 12), 0);
-        button.setTag(tag);
-        return button;
-    }
-
+    /** A line of the letter's head: what it is stands before it and stays there, then a thin line. */
     private EditText field(LinearLayout form, int hint, String value, int type, String tag) {
         EditText field = Ui.input(screen);
-        field.setHint(hint);
+        field.setId(View.generateViewId());
+        field.setBackground(null);
+        field.setPadding(0, Ui.dp(screen, 12), 0, Ui.dp(screen, 12));
+        field.setTextSize(16);
+        field.setMinHeight(Ui.dp(screen, 48));
+        field.setMinimumHeight(Ui.dp(screen, 48));
+        TextView label = Ui.text(screen, screen.getString(hint), true);
+        label.setLabelFor(field.getId());
+        label.setMinWidth(Ui.dp(screen, 72));
+        label.setPadding(0, 0, Ui.dp(screen, 8), 0);
+        LinearLayout line = new LinearLayout(screen);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.addView(label);
+        line.addView(field, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        form.addView(line, Ui.wide());
+        View rule = new View(screen);
+        rule.setBackgroundColor(screen.getColor(R.color.soft));
+        form.addView(rule, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(screen, 2)));
         field.setInputType(type);
         // Over several lines: a name can be made as long as it takes to push the real address out of sight.
         field.setHorizontallyScrolling(false);
@@ -252,7 +270,6 @@ final class Writing {
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         field.setText(value);
         field.setTag(tag);
-        form.addView(field, Ui.wide());
         return field;
     }
 
@@ -475,10 +492,13 @@ final class Writing {
     }
 
     private void show(Draft.File file) {
-        Button chip = new Button(screen);
-        chip.setAllCaps(false);
+        Button chip = Ui.quiet(screen, file.name() + " (" + Formatter.formatShortFileSize(screen, file.content().length) + ")");
+        chip.setBackgroundResource(R.drawable.input);
+        chip.setTextColor(screen.getColor(R.color.text));
         chip.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        chip.setText("📎 " + file.name() + " (" + Formatter.formatShortFileSize(screen, file.content().length) + ")  ✕");
+        chip.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_attach, 0, R.drawable.ic_close, 0);
+        chip.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(screen.getColor(R.color.muted)));
+        chip.setCompoundDrawablePadding(Ui.dp(screen, 12));
         chip.setContentDescription(screen.getString(R.string.write_detach, file.name()));
         chip.setTag("file");
         chip.setOnClickListener(v -> {
@@ -493,7 +513,7 @@ final class Writing {
                         }).show();
             }
         });
-        attached.addView(chip, Ui.wide());
+        attached.addView(chip, Ui.wide(screen, 8));
     }
 
     // ---- Sending
@@ -686,5 +706,6 @@ final class Writing {
         status.setText(words);
         status.setVisibility(words.isEmpty() ? View.GONE : View.VISIBLE);
         Ui.bold(status, isBad);
+        status.setTextColor(screen.getColor(isBad ? R.color.error : R.color.muted)); // bold as well: not by colour alone
     }
 }

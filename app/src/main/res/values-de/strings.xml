@@ -99,7 +99,6 @@
     <string name="mail_words">„Schreiben“ beginnt eine Mail an diese Adresse, vom angezeigten Konto. Aus dem Link werden nur Adresse und Betreff übernommen.</string>
     <string name="undo">Rückgängig</string>
     <string name="notice_close">Hinweis schließen</string>
-    <string name="mark_unread">Ungelesen</string>
     <string name="mark_star">Stern setzen</string>
     <string name="mark_nostar">Stern entfernen</string>
     <string name="mark_failed">Die Markierung wurde nicht geändert: %1$s</string>
@@ -129,6 +128,7 @@
     <string name="write_stop">Abbrechen</string>
     <string name="write_stopping">Wird abgebrochen …</string>
     <string name="write_stopped">Abgebrochen. Die Mail wurde nicht gesendet.</string>
+    <string name="write_text">Text</string>
     <string name="write_sending">Wird gesendet …</string>
     <string name="write_wait">Die Mail wird gerade gesendet. Bitte einen Moment.</string>
     <string name="write_sent">Gesendet</string>

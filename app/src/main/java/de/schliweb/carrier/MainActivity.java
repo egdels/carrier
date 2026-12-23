@@ -326,8 +326,10 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     // ---- Opening what is kept
 
     private void open() {
-        TextView wait = Ui.text(this, getString(R.string.starting), false);
-        Ui.pad(wait, 24);
+        TextView wait = Ui.text(this, getString(R.string.starting), true);
+        wait.setTextSize(16);
+        wait.setGravity(Gravity.CENTER);
+        Ui.pad(wait, 32);
         show(Showing.START, wait);
         Carrier.WORK.execute(() -> {
             try {
@@ -365,8 +367,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         LinearLayout all = Ui.column(this);
         Ui.pad(all, 24);
         all.addView(Ui.text(this, getString(R.string.failed_start, Ui.why(e)), false), Ui.wide());
-        Button again = new Button(this);
-        again.setText(R.string.again);
+        Button again = Ui.filled(this, getString(R.string.again));
         again.setOnClickListener(v -> open());
         all.addView(again, Ui.wide(this, 16));
         show(Showing.START, all);
@@ -378,12 +379,10 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         Ui.pad(all, 24);
         all.addView(Ui.bold(Ui.text(this, getString(R.string.lost_title), false), true), Ui.wide());
         all.addView(Ui.text(this, getString(R.string.lost), false), Ui.wide(this, 12));
-        Button again = new Button(this);
-        again.setText(R.string.again);
+        Button again = Ui.filled(this, getString(R.string.again));
         again.setOnClickListener(v -> open());
         all.addView(again, Ui.wide(this, 16));
-        Button anew = new Button(this);
-        anew.setText(R.string.lost_yes);
+        Button anew = Ui.quiet(this, getString(R.string.lost_yes));
         anew.setOnClickListener(v -> new Asking(this).setTitle(R.string.lost_title).setMessage(R.string.lost)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.lost_yes, (dialog, which) -> Carrier.WORK.execute(() -> {
@@ -402,8 +401,9 @@ public final class MainActivity extends Activity implements Carrier.Listener {
 
     private EditText field(LinearLayout form, int label, int hint, String value, int type) {
         TextView named = Ui.text(this, getString(label), true);
-        form.addView(named, Ui.wide(this, 12));
-        EditText field = Ui.input(this);
+        named.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 6));
+        form.addView(named, Ui.wide(this, 16));
+        EditText field = Ui.boxed(Ui.input(this));
         field.setId(View.generateViewId());
         named.setLabelFor(field.getId()); // so that a screen reader says what the field is for
         field.setSingleLine();
@@ -426,11 +426,13 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         formOf = known == null ? null : known.id();
         ScrollView scroll = new ScrollView(this);
         LinearLayout form = Ui.column(this);
-        Ui.pad(form, 20);
+        Ui.pad(form, 24);
         scroll.addView(form);
         boolean isFirst = desk.collectors().isEmpty();
-        form.addView(Ui.heading(Ui.bold(Ui.text(this, getString(known != null ? R.string.account_change : isFirst ? R.string.account_welcome
-                : R.string.account_new), false), true)), Ui.wide());
+        TextView head = Ui.heading(Ui.bold(Ui.text(this, getString(known != null ? R.string.account_change : isFirst ? R.string.account_welcome
+                : R.string.account_new), false), true));
+        head.setTextSize(22);
+        form.addView(head, Ui.wide(this, 8));
         if (words != null) {
             form.addView(Ui.text(this, words, true), Ui.wide(this, 8));
         }
@@ -450,15 +452,13 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         TextView said = Ui.aloud(Ui.text(this, "", true));
         said.setTag("said");
         form.addView(said, Ui.wide(this, 12));
-        Button connect = new Button(this);
-        connect.setText(R.string.account_connect);
+        Button connect = Ui.filled(this, getString(R.string.account_connect));
         connect.setTag("connect");
-        form.addView(connect, Ui.wide(this, 8));
+        form.addView(connect, Ui.wide(this, 16));
         if (!isFirst) {
-            Button cancel = new Button(this);
-            cancel.setText(R.string.cancel);
+            Button cancel = Ui.quiet(this, getString(R.string.cancel));
             cancel.setOnClickListener(v -> showList());
-            form.addView(cancel, Ui.wide());
+            form.addView(cancel, Ui.wide(this, 4));
         }
         form.addView(Ui.text(this, getString(R.string.account_readonly), true), Ui.wide(this, 16));
         connect.setOnClickListener(v -> {
@@ -561,7 +561,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             print.append(all, i, Math.min(all.length(), i + 4)).append(i % 16 == 12 ? '\n' : ' ');
         }
         LinearLayout words = Ui.column(this);
-        Ui.pad(words, 20);
+        Ui.pad(words, 24);
         TextView why = Ui.text(this, getString(e.isChanged() ? R.string.cert_changed_words
                 : wasVouchedFor ? R.string.cert_lost_words : R.string.cert_words), true);
         why.setTag("certwhy");
@@ -614,8 +614,13 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         LinearLayout all = Ui.column(this);
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 4));
         title = Ui.bold(Ui.text(this, "", false), true);
-        title.setTextSize(20);
+        title.setTextSize(getResources().getConfiguration().fontScale > 1.3f ? 16 : 21); // in large type the number has to fit as well
+        title.setBackgroundResource(R.drawable.plain_button);
+        title.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ic_down, 0);
+        title.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(getColor(R.color.muted)));
+        title.setCompoundDrawablePadding(Ui.dp(this, 4));
         title.setSingleLine();
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setTag("title");
@@ -626,11 +631,14 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 info.setClassName(Button.class.getName()); // it opens the folders, and is said to be something to press
             }
         });
-        Ui.pad(title, 16);
+        title.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
         title.setOnClickListener(v -> chooseFolder());
         // Sideways there is little height: the search stands beside the title there, not under it.
         boolean isWide = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-        top.addView(title, isWide ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        // As wide as its words, and not wider than the room the signs beside it leave.
+        FrameLayout room = new FrameLayout(this);
+        room.addView(title, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        top.addView(room, isWide ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         if (isWide) {
             title.setMaxWidth(getResources().getDisplayMetrics().widthPixels * 2 / 5);
@@ -639,34 +647,22 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         if (isWide) {
             top.addView(beside, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         }
-        Button write = new Button(this);
-        write.setText("✎");
-        write.setTextSize(20);
-        write.setContentDescription(getString(R.string.write_menu));
-        write.setBackground(null);
+        View write = Ui.round(this, R.drawable.ic_write, getString(R.string.write_menu));
         write.setTag("write");
         write.setOnClickListener(v -> writeTo(List.of(), ""));
-        top.addView(write, new LinearLayout.LayoutParams(Ui.dp(this, 48), ViewGroup.LayoutParams.WRAP_CONTENT));
-        Button menu = new Button(this);
-        menu.setText("⋮");
-        menu.setTextSize(20);
-        menu.setContentDescription(getString(R.string.menu));
-        menu.setBackground(null);
+        top.addView(write, Ui.round(this));
+        View menu = Ui.round(this, R.drawable.ic_more, getString(R.string.menu));
         menu.setTag("menu");
         menu.setOnClickListener(v -> menu());
-        Button refresh = new Button(this);
-        refresh.setText("⟳");
-        refresh.setTextSize(20);
-        refresh.setContentDescription(getString(R.string.refresh));
-        refresh.setBackground(null);
-        refresh.setOnClickListener(v -> Carrier.WORK.execute(Carrier::refresh));
-        top.addView(refresh, new LinearLayout.LayoutParams(Ui.dp(this, 48), ViewGroup.LayoutParams.WRAP_CONTENT));
-        top.addView(menu, new LinearLayout.LayoutParams(Ui.dp(this, 48), ViewGroup.LayoutParams.WRAP_CONTENT));
+        top.addView(menu, Ui.round(this));
         all.addView(top, Ui.wide());
 
         String asked = search == null ? "" : search.getText().toString();
-        search = Ui.input(this);
+        search = Ui.boxed(Ui.input(this));
         search.setSingleLine();
+        search.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0);
+        search.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(getColor(R.color.muted)));
+        search.setCompoundDrawablePadding(Ui.dp(this, 10));
         search.setHint(R.string.search_hint);
         search.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         search.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
@@ -687,14 +683,15 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 root.postDelayed(searchSoon, 300);
             }
         });
-        LinearLayout.LayoutParams inner = Ui.wide();
-        inner.leftMargin = Ui.dp(this, 12);
-        inner.rightMargin = Ui.dp(this, 12);
+        LinearLayout.LayoutParams inner = isWide ? Ui.wide() : Ui.inset(this, 4);
+        if (isWide) {
+            inner.setMarginStart(Ui.dp(this, 8));
+        }
         (isWide ? beside : all).addView(search, inner);
 
         state = Ui.aloud(Ui.text(this, "", true));
         state.setTag("state");
-        state.setPadding(Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 16), Ui.dp(this, 4));
+        state.setPadding(Ui.dp(this, 24), Ui.dp(this, 10), Ui.dp(this, 24), Ui.dp(this, 6));
         state.setGravity(Gravity.CENTER_VERTICAL);
         state.setOnClickListener(v -> help());
         state.setClickable(false); // only while there is something to help with, see tell()
@@ -711,15 +708,14 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             root.postDelayed(forgetNotice, told.until() - System.currentTimeMillis());
             LinearLayout bar = new LinearLayout(this);
             bar.setGravity(Gravity.CENTER_VERTICAL);
-            bar.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 4), 0);
+            bar.setBackgroundResource(R.drawable.card);
+            bar.setPadding(Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
             TextView words = Ui.text(this, told.words(), true);
+            words.setTextColor(getColor(R.color.text));
             words.setTag("notice");
             bar.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             if (told.moved() != null) {
-                Button again = new Button(this);
-                again.setText(R.string.undo);
-                again.setAllCaps(false);
-                again.setBackground(null);
+                Button again = Ui.quiet(this, getString(R.string.undo));
                 again.setTag("undo");
                 again.setOnClickListener(v -> {
                     if (Carrier.told != shown) {
@@ -731,31 +727,33 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 });
                 bar.addView(again);
             }
-            Button close = new Button(this); // a notice must be closable: it covers a row otherwise
-            close.setText("✕");
-            close.setBackground(null);
-            close.setContentDescription(getString(R.string.notice_close));
+            // a notice must be closable: it covers a row otherwise
+            android.widget.ImageButton close = Ui.round(this, R.drawable.ic_close, getString(R.string.notice_close));
+            close.setBackgroundResource(R.drawable.plain_button);
+            close.setImageTintList(android.content.res.ColorStateList.valueOf(getColor(R.color.muted)));
             close.setOnClickListener(v -> {
                 Carrier.told = null;
                 showList();
             });
-            bar.addView(close, new LinearLayout.LayoutParams(Ui.dp(this, 48), ViewGroup.LayoutParams.WRAP_CONTENT));
-            all.addView(bar, Ui.wide());
+            bar.addView(close, new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)));
+            all.addView(bar, Ui.inset(this, 4));
         }
 
         if (!getSystemService(android.app.KeyguardManager.class).isDeviceSecure()) {
             // Whoever picks the device up reads everything; the app cannot make up for that.
             TextView open = Ui.text(this, getString(R.string.device_open), true);
             open.setTag("deviceopen");
-            open.setPadding(Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 16), Ui.dp(this, 4));
-            all.addView(open, Ui.wide());
+            open.setTextColor(getColor(R.color.text));
+            Ui.card(open);
+            all.addView(open, Ui.inset(this, 4));
         }
         for (Unsent one : unsent) {
             String about = one.subject().isBlank() ? getString(R.string.write_new) : one.subject();
             TextView left = Ui.bold(Ui.text(this, getString(one.wasSending() ? R.string.unsent_maybe : R.string.unsent, about,
                     Ui.whenExactly(this, one.time())), true), true);
             left.setTag("unsent");
-            left.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+            left.setTextColor(getColor(R.color.text));
+            Ui.card(left);
             left.setOnClickListener(v -> new Asking(this).setTitle(R.string.unsent_title).setMessage(left.getText())
                     .setPositiveButton(R.string.unsent_goon, (dialog, which) -> goOn(one))
                     .setNegativeButton(R.string.write_discard_yes, (dialog, which) -> Carrier.WORK.execute(() -> {
@@ -767,11 +765,13 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                         findUnsent();
                     }))
                     .setNeutralButton(R.string.cancel, null).show());
-            all.addView(left, Ui.wide());
+            all.addView(left, Ui.inset(this, 6));
         }
 
         nothing = Ui.aloud(Ui.text(this, "", true));
-        Ui.pad(nothing, 16);
+        nothing.setTextSize(16);
+        nothing.setGravity(Gravity.CENTER);
+        Ui.pad(nothing, 32);
         nothing.setVisibility(View.GONE);
         all.addView(nothing, Ui.wide());
 
@@ -781,6 +781,9 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         int offset = was == null || was.getChildCount() == 0 ? 0 : was.getChildAt(0).getTop();
         ListView list = new ListView(this);
         list.setTag("list");
+        list.setDivider(null);
+        list.setClipToPadding(false);
+        list.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 24));
         list.setAdapter(letters);
         if (first > 0 || offset != 0) {
             list.setSelectionFromTop(first, offset);
@@ -818,7 +821,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                     if (wanted.get() != mine || showing != Showing.LIST) {
                         return;
                     }
-                    title.setText((unread > 0 ? heading + " (" + unread + ")" : heading) + " ▾");
+                    title.setText((unread > 0 ? heading + " (" + unread + ")" : heading));
                     title.setContentDescription(getString(R.string.title_says, heading, unread));
                     letters.set(found, !terms.isEmpty(), collector);
                     nothing.setText(terms.isEmpty() ? R.string.list_empty : R.string.search_none);
@@ -925,6 +928,9 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         List<String> names = new ArrayList<>();
         List<Runnable> does = new ArrayList<>();
         if (shown != null) {
+            // New letters come by themselves while the app is open; this is for who does not want to wait.
+            names.add(getString(R.string.refresh));
+            does.add(() -> Carrier.WORK.execute(Carrier::refresh));
             Account its = shown.account();
             names.add(getString(R.string.menu_account, its.name()));
             does.add(() -> accountMenu(its));
@@ -1033,9 +1039,13 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             LinearLayout row = (LinearLayout) used;
             if (row == null) {
                 row = Ui.column(MainActivity.this);
-                row.setPadding(Ui.dp(MainActivity.this, 16), Ui.dp(MainActivity.this, 10), Ui.dp(MainActivity.this, 16), Ui.dp(MainActivity.this, 10));
+                row.setMinimumHeight(Ui.dp(MainActivity.this, 64));
+                row.setPadding(Ui.dp(MainActivity.this, 24), Ui.dp(MainActivity.this, 12), Ui.dp(MainActivity.this, 24), Ui.dp(MainActivity.this, 12));
                 LinearLayout first = new LinearLayout(MainActivity.this);
+                first.setGravity(Gravity.CENTER_VERTICAL);
                 TextView who = Ui.text(MainActivity.this, "", false);
+                who.setTextSize(17);
+                who.setCompoundDrawablePadding(Ui.dp(MainActivity.this, 8));
                 if (getResources().getConfiguration().fontScale > 1.3f) {
                     who.setMaxLines(3); // with large type one line shows too little of the address to tell whose it is
                     who.setEllipsize(TextUtils.TruncateAt.END);
@@ -1050,27 +1060,31 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 first.addView(when);
                 row.addView(first, Ui.wide());
                 TextView subject = Ui.text(MainActivity.this, "", false);
+                subject.setTextSize(15);
                 subject.setSingleLine();
                 subject.setEllipsize(TextUtils.TruncateAt.END);
-                row.addView(subject, Ui.wide());
+                subject.setCompoundDrawablePadding(Ui.dp(MainActivity.this, 6));
+                row.addView(subject, Ui.wide(MainActivity.this, 2));
                 TextView preview = Ui.text(MainActivity.this, "", true);
                 preview.setSingleLine();
                 preview.setEllipsize(TextUtils.TruncateAt.END);
-                row.addView(preview, Ui.wide());
+                row.addView(preview, Ui.wide(MainActivity.this, 2));
             }
             Entry entry = entries.get(position);
             boolean isNew = !entry.is(Entry.SEEN);
             LinearLayout first = (LinearLayout) row.getChildAt(0);
             TextView who = (TextView) first.getChildAt(0);
-            who.setText(entry.from().isEmpty() ? getString(R.string.letter_nosender) : entry.from());
-            Ui.bold(who, isNew);
+            who.setText(Ui.sender(MainActivity.this, entry.from().isEmpty() ? getString(R.string.letter_nosender) : entry.from(), isNew));
+            who.setCompoundDrawablesRelativeWithIntrinsicBounds(isNew ? R.drawable.dot : 0, 0, 0, 0); // and said in words below
             Shelf.Folder in = isSearch && from != null ? from.shelf().folder(entry.folder()) : null;
             ((TextView) first.getChildAt(1)).setText((in == null ? "" : Ui.name(MainActivity.this, in) + " · ")
                     + Ui.when(MainActivity.this, entry.arrived()));
             TextView subject = (TextView) row.getChildAt(1);
             String about = entry.is(Entry.UNREADABLE) ? getString(R.string.letter_unreadable)
                     : entry.subject().isEmpty() ? getString(R.string.letter_nosubject) : entry.subject();
-            subject.setText((entry.is(Entry.FLAGGED) ? "★ " : "") + (entry.is(Entry.HAS_ATTACHMENTS) ? "📎 " : "") + about);
+            subject.setText(about);
+            subject.setCompoundDrawablesRelative(sign(entry.is(Entry.FLAGGED) ? R.drawable.ic_star : 0, R.color.star), null,
+                    sign(entry.is(Entry.HAS_ATTACHMENTS) ? R.drawable.ic_attach : 0, R.color.muted), null);
             Ui.bold(subject, isNew);
             ((TextView) row.getChildAt(2)).setText(entry.preview());
             // Not only by bold type and signs: said in words to who listens instead of looking.
@@ -1088,6 +1102,17 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             subject.setContentDescription(about);
             return row;
         }
+    }
+
+    /** A small sign beside the words of a row, or none. */
+    private android.graphics.drawable.Drawable sign(int which, int color) {
+        if (which == 0) {
+            return null;
+        }
+        android.graphics.drawable.Drawable sign = getDrawable(which).mutate();
+        sign.setTint(getColor(color));
+        sign.setBounds(0, 0, Ui.dp(this, 16), Ui.dp(this, 16));
+        return sign;
     }
 
     // ---- A letter
@@ -1108,54 +1133,55 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         LinearLayout all = Ui.column(this);
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        Button close = action(top, "‹ " + getString(R.string.back), "back", null);
-        close.setOnClickListener(v -> goBack());
+        top.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        sign(top, R.drawable.ic_back, "back", getString(R.string.back)).setOnClickListener(v -> goBack());
         top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        Button star = action(top, isFlagged ? "★" : "☆", "star", getString(isFlagged ? R.string.mark_nostar : R.string.mark_star));
+        android.widget.ImageButton star = sign(top, isFlagged ? R.drawable.ic_star : R.drawable.ic_star_off, "star",
+                getString(isFlagged ? R.string.mark_nostar : R.string.mark_star));
         star.setOnClickListener(v -> {
             boolean wanted = !isFlagged;
             change(() -> collector.flag(entry.folder(), List.of(entry.uid()), Entry.FLAGGED, wanted), R.string.mark_failed, () -> {
                 if (mine == reading) {
                     isFlagged = wanted;
-                    star.setText(wanted ? "★" : "☆");
+                    star.setImageResource(wanted ? R.drawable.ic_star : R.drawable.ic_star_off);
                     star.setContentDescription(getString(wanted ? R.string.mark_nostar : R.string.mark_star));
+                    star.setTooltipText(star.getContentDescription());
                 }
             });
         });
         // Left unread: the letter is closed, so that it is not marked again while it is looked at.
-        action(top, getString(R.string.mark_unread), "unread", getString(R.string.mark_unread_says)).setOnClickListener(v -> {
+        sign(top, R.drawable.ic_unread, "unread", getString(R.string.mark_unread_says)).setOnClickListener(v -> {
             leaveLetter();
             change(() -> collector.flag(entry.folder(), List.of(entry.uid()), Entry.SEEN, false), R.string.mark_failed, null);
             showList();
         });
-        action(top, getString(R.string.move), "move", null).setOnClickListener(v -> chooseTarget(collector, entry));
-        action(top, getString(R.string.delete), "delete", null).setOnClickListener(v -> delete(collector, entry));
-        // In other languages the words are longer than a narrow screen: then the line can be pushed aside.
-        android.widget.HorizontalScrollView line = new android.widget.HorizontalScrollView(this);
-        line.setFillViewport(true);
-        line.setScrollbarFadingEnabled(false); // if it does not fit, it is seen that there is more
-        line.addView(top);
-        all.addView(line, Ui.wide());
+        sign(top, R.drawable.ic_move, "move", getString(R.string.move)).setOnClickListener(v -> chooseTarget(collector, entry));
+        sign(top, R.drawable.ic_delete, "delete", getString(R.string.delete)).setOnClickListener(v -> delete(collector, entry));
+        // Signs instead of words: they fit in every language and with large type. Each says what it is, also when held.
+        all.addView(top, Ui.wide());
         ScrollView scroll = new ScrollView(this);
         TextView wait = Ui.aloud(Ui.text(this, getString(R.string.letter_loading), false));
         wait.setTag("said");
-        Ui.pad(wait, 16);
+        Ui.pad(wait, 24);
         scroll.addView(wait);
         all.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         // Only once the letter is there: an answer needs to know what it answers.
         LinearLayout below = new LinearLayout(this);
-        below.setGravity(Gravity.CENTER);
+        below.setGravity(Gravity.CENTER_VERTICAL);
+        below.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 12));
         below.setVisibility(View.GONE);
-        if (getResources().getConfiguration().fontScale > 1.3f) {
-            below.setOrientation(LinearLayout.VERTICAL); // with large type three do not fit beside each other
-        }
         Shelf.Folder in = collector.shelf().folder(entry.folder());
-        if (in != null && in.role().equals("drafts")) {
-            action(below, getString(R.string.paper_resume), "resume", null).setOnClickListener(v -> answer(collector, entry, Answer.RESUME));
-        } else {
-            action(below, getString(R.string.paper_answer), "answer", null).setOnClickListener(v -> answer(collector, entry, Answer.SENDER));
-            action(below, getString(R.string.paper_answerall), "answerall", null).setOnClickListener(v -> answer(collector, entry, Answer.ALL));
-            action(below, getString(R.string.paper_forward), "forward", null).setOnClickListener(v -> answer(collector, entry, Answer.FORWARD));
+        // One thing in words, the one most letters are opened for; the others as signs beside it.
+        boolean isDraft = in != null && in.role().equals("drafts");
+        Button main = Ui.filled(this, getString(isDraft ? R.string.paper_resume : R.string.paper_answer));
+        main.setTag(isDraft ? "resume" : "answer");
+        main.setOnClickListener(v -> answer(collector, entry, isDraft ? Answer.RESUME : Answer.SENDER));
+        below.addView(main, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        if (!isDraft) {
+            sign(below, R.drawable.ic_reply_all, "answerall", getString(R.string.paper_answerall))
+                    .setOnClickListener(v -> answer(collector, entry, Answer.ALL));
+            sign(below, R.drawable.ic_forward, "forward", getString(R.string.paper_forward))
+                    .setOnClickListener(v -> answer(collector, entry, Answer.FORWARD));
         }
         all.addView(below, Ui.wide());
         show(Showing.LETTER, all);
@@ -1206,19 +1232,11 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         });
     }
 
-    private Button action(LinearLayout bar, String words, String tag, String says) {
-        Button button = new Button(this);
-        button.setText(words);
-        button.setAllCaps(false);
-        button.setBackground(null);
-        button.setMinWidth(0);
-        button.setMinimumWidth(Ui.dp(this, 48));
-        button.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+    /** A round sign at the end of a line of them. */
+    private android.widget.ImageButton sign(LinearLayout bar, int which, String tag, String says) {
+        android.widget.ImageButton button = Ui.round(this, which, says);
         button.setTag(tag);
-        if (says != null) {
-            button.setContentDescription(says);
-        }
-        bar.addView(button, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bar.addView(button, Ui.round(this));
         return button;
     }
 
@@ -1509,7 +1527,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     private void askNotices() {
         boolean[] wanted = {Carrier.isWatching(this), Carrier.isTellingMore(this)};
         LinearLayout words = Ui.column(this);
-        Ui.pad(words, 20);
+        Ui.pad(words, 24);
         android.widget.CheckBox watch = new android.widget.CheckBox(this);
         watch.setText(R.string.notice_watch);
         watch.setChecked(wanted[0]);
@@ -1902,9 +1920,11 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         Account.Sender known = its.sender();
         ScrollView scroll = new ScrollView(this);
         LinearLayout form = Ui.column(this);
-        Ui.pad(form, 20);
+        Ui.pad(form, 24);
         scroll.addView(form);
-        form.addView(Ui.heading(Ui.bold(Ui.text(this, getString(R.string.sender_title), false), true)), Ui.wide());
+        TextView head = Ui.heading(Ui.bold(Ui.text(this, getString(R.string.sender_title), false), true));
+        head.setTextSize(22);
+        form.addView(head, Ui.wide(this, 8));
         form.addView(Ui.text(this, getString(R.string.sender_words, its.name()), true), Ui.wide(this, 8));
         int plain = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         EditText name = field(form, R.string.sender_name, R.string.sender_name_hint, known == null ? "" : known.name(),
@@ -1926,14 +1946,12 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         TextView said = Ui.aloud(Ui.text(this, "", true));
         said.setTag("said");
         form.addView(said, Ui.wide(this, 12));
-        Button check = new Button(this);
-        check.setText(R.string.sender_check);
+        Button check = Ui.filled(this, getString(R.string.sender_check));
         check.setTag("check");
-        form.addView(check, Ui.wide(this, 8));
-        Button cancel = new Button(this);
-        cancel.setText(R.string.cancel);
+        form.addView(check, Ui.wide(this, 16));
+        Button cancel = Ui.quiet(this, getString(R.string.cancel));
         cancel.setOnClickListener(v -> goBack());
-        form.addView(cancel, Ui.wide());
+        form.addView(cancel, Ui.wide(this, 4));
         check.setOnClickListener(v -> {
             int number;
             try {

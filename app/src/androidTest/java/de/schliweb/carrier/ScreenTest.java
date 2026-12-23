@@ -293,7 +293,7 @@ public class ScreenTest {
         until("found again", () -> "Rundbrief Nummer 47".equals(text("search")) && rows() == 1);
         click("menu");
         until("asked", () -> Asking.last() != null);
-        by.runOnMainSync(() -> Asking.last().getListView().performItemClick(null, 0, 0));
+        by.runOnMainSync(() -> Asking.last().getListView().performItemClick(null, 1, 1)); // after "look for new letters"
         until("the account", () -> Asking.last() != null && Asking.last().getListView().getCount() == 4);
         by.runOnMainSync(() -> Asking.last().getListView().performItemClick(null, 1, 1));
         until("sender", () -> view0("address") != null);
@@ -401,7 +401,7 @@ public class ScreenTest {
 
         click("star");
         until("star there", () -> newest("INBOX").flags.contains("Flagged"));
-        until("star here", () -> "★".equals(text("star")));
+        until("star here", () -> app.getString(R.string.mark_nostar).contentEquals(onMain(() -> view0("star").getContentDescription())));
         click("star");
         until("no star there", () -> !newest("INBOX").flags.contains("Flagged"));
 

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The pigeon's blue; the ground a warm white, as paper is. In values-night the same for the dark. -->
+    <color name="brand">#2F6FAB</color>
+    <color name="accent">#2F6FAB</color>
+    <color name="screen">#FAFAF7</color>
+    <color name="text">#1B1B1F</color>
+    <color name="muted">#5F6368</color>
+    <color name="outline">#8A8D91</color>
+    <color name="soft">#EEEFEA</color>
+    <color name="error">#B3261E</color>
+    <color name="star">#B26A00</color>
+    <color name="on_brand">#FFFFFF</color>
+</resources>

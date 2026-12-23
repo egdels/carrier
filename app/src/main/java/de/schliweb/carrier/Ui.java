@@ -35,10 +35,105 @@ final class Ui {
 
     static TextView text(Context context, CharSequence words, boolean isSmall) {
         TextView view = new TextView(context);
-        view.setTextAppearance(isSmall ? android.R.style.TextAppearance_DeviceDefault_Small
-                : android.R.style.TextAppearance_DeviceDefault_Medium);
+        view.setTextSize(isSmall ? 14 : 16);
+        view.setTextColor(context.getColor(isSmall ? R.color.muted : R.color.text));
+        view.setLineSpacing(0, 1.15f);
         view.setText(words);
         return view;
+    }
+
+    // ---- The look: round signs to press, one filled button for what a screen is for, quiet ones for the rest
+
+    /** A sign in a circle. It has no words, so it is given some for who listens instead of looking. */
+    static android.widget.ImageButton round(Context context, int sign, CharSequence says) {
+        android.widget.ImageButton button = new android.widget.ImageButton(context);
+        button.setImageResource(sign);
+        button.setImageTintList(android.content.res.ColorStateList.valueOf(context.getColor(R.color.accent)));
+        button.setBackgroundResource(R.drawable.round_button);
+        button.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        button.setContentDescription(says);
+        button.setTooltipText(says);
+        return button;
+    }
+
+    /** How a round sign stands in a line: 48dp, with a little room before it. */
+    static LinearLayout.LayoutParams round(Context context) {
+        LinearLayout.LayoutParams how = new LinearLayout.LayoutParams(dp(context, 48), dp(context, 48));
+        how.setMarginStart(dp(context, 8));
+        return how;
+    }
+
+    /** The one thing a screen is there for. */
+    static android.widget.Button filled(Context context, CharSequence words) {
+        android.widget.Button button = new android.widget.Button(context);
+        button.setText(words);
+        button.setAllCaps(false);
+        button.setTextSize(16);
+        button.setTextColor(context.getColor(R.color.on_brand));
+        button.setBackgroundResource(R.drawable.filled_button);
+        button.setStateListAnimator(null);
+        button.setMinHeight(dp(context, 52));
+        button.setMinimumHeight(dp(context, 52));
+        button.setPadding(dp(context, 24), 0, dp(context, 24), 0);
+        return button;
+    }
+
+    /** Everything else that can be pressed: words in the app's colour, nothing around them. */
+    static android.widget.Button quiet(Context context, CharSequence words) {
+        android.widget.Button button = new android.widget.Button(context);
+        button.setText(words);
+        button.setAllCaps(false);
+        button.setTextSize(16);
+        button.setTextColor(new android.content.res.ColorStateList(new int[][] {{-android.R.attr.state_enabled}, {}},
+                new int[] {context.getColor(R.color.outline), context.getColor(R.color.accent)}));
+        button.setBackgroundResource(R.drawable.plain_button);
+        button.setStateListAnimator(null);
+        button.setMinHeight(dp(context, 48));
+        button.setMinimumHeight(dp(context, 48));
+        button.setMinWidth(dp(context, 48));
+        button.setMinimumWidth(dp(context, 48));
+        button.setPadding(dp(context, 16), 0, dp(context, 16), 0);
+        return button;
+    }
+
+    /** A field with a line around it, as those are that stand alone or in a form. */
+    static android.widget.EditText boxed(android.widget.EditText field) {
+        Context context = field.getContext();
+        field.setBackgroundResource(R.drawable.input);
+        field.setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12));
+        field.setMinHeight(dp(context, 52));
+        field.setMinimumHeight(dp(context, 52));
+        field.setTextSize(16);
+        return field;
+    }
+
+    /** A notice on a ground of its own, with round corners. */
+    static void card(View view) {
+        Context context = view.getContext();
+        view.setBackgroundResource(R.drawable.card);
+        view.setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12));
+    }
+
+    /** With room to the sides of the screen, and above. */
+    static LinearLayout.LayoutParams inset(Context context, int topDp) {
+        LinearLayout.LayoutParams how = wide(context, topDp);
+        how.setMarginStart(dp(context, 16));
+        how.setMarginEnd(dp(context, 16));
+        return how;
+    }
+
+    /** "Name &lt;address&gt;" with the address quieter than the name, but all of it there. */
+    static CharSequence sender(Context context, String from, boolean isBold) {
+        int at = from.endsWith(">") ? from.lastIndexOf(" <") : -1;
+        android.text.SpannableString marked = new android.text.SpannableString(from);
+        if (isBold) {
+            marked.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), 0, at > 0 ? at : from.length(), 0);
+        }
+        if (at > 0) {
+            marked.setSpan(new android.text.style.ForegroundColorSpan(context.getColor(R.color.muted)), at, from.length(), 0);
+            marked.setSpan(new android.text.style.RelativeSizeSpan(0.85f), at, from.length(), 0);
+        }
+        return marked;
     }
 
     /** What is written into it later is also said by a screen reader, without the user having to look for it. */
