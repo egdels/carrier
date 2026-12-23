@@ -303,6 +303,8 @@ final class Carrier {
                     }
                 }
             });
+            Desk opened = desk;
+            reading.setKeys(() -> opened.keys().forReading()); // only for a letter that is encrypted or signed
             watchTheNetwork(app);
             // Whoever stops the app by force stops this as well, without a word: asked for again whenever it starts.
             try {

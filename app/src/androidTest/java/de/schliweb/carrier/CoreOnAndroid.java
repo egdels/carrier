@@ -7,12 +7,16 @@ import android.os.Bundle;
 import android.util.Log;
 import de.schliweb.carrier.core.CollectorTest;
 import de.schliweb.carrier.core.DraftsTest;
+import de.schliweb.carrier.core.EnvelopeTest;
+import de.schliweb.carrier.core.KeyringTest;
 import de.schliweb.carrier.core.LetterTest;
 import de.schliweb.carrier.core.ReviewTest;
 import de.schliweb.carrier.core.SendTest;
 import de.schliweb.carrier.core.SenderTest;
 import de.schliweb.carrier.core.ShelfTest;
 import de.schliweb.carrier.core.SuitesTest;
+import de.schliweb.carrier.core.WkdTest;
+import de.schliweb.carrier.pgp.PgpTest;
 import org.junit.runner.Description;
 import org.junit.runner.JUnitCore;
 import org.junit.runner.Request;
@@ -55,6 +59,7 @@ public final class CoreOnAndroid extends Instrumentation {
         instrumentation = this;
         // Where the tests may put their files: Android has no folder for all.
         System.setProperty("java.io.tmpdir", app.getCacheDir().getPath());
+        System.setProperty("carrier.keys", "kept"); // no test asks the web for anybody's key
         if (demo != null) {
             Demo.start(this, demo.equals("empty")); // and stays, for somebody to look at the app
             return;
@@ -93,6 +98,7 @@ public final class CoreOnAndroid extends Instrumentation {
     private Request chosen() {
         Class<?>[] all = {
             LetterTest.class, ReviewTest.class, ShelfTest.class, SenderTest.class, SuitesTest.class, DraftsTest.class, CollectorTest.class, SendTest.class,
+            WkdTest.class, PgpTest.class, EnvelopeTest.class, KeyringTest.class,
             WorkshopTest.class, DeskTest.class, ScreenTest.class, WatchTest.class
         };
         if (only == null) {

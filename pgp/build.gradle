@@ -18,6 +18,7 @@ tasks.withType(JavaCompile).configureEach {
 // in this part. Its checksums are in gradle/verification-metadata.xml.
 def bouncy = '1.87'
 dependencies {
+    api project(':core')
     implementation "org.bouncycastle:bcpg-jdk18on:$bouncy" // brings bcutil, which it needs
     implementation "org.bouncycastle:bcprov-jdk18on:$bouncy"
     testImplementation 'junit:junit:4.13.2'

@@ -1,9 +1,8 @@
-package de.schliweb.carrier.desktop;
+package de.schliweb.carrier.pgp;
 
 import de.schliweb.carrier.core.Envelope;
 import de.schliweb.carrier.core.Envelope.Lock;
 import de.schliweb.carrier.core.Envelope.Proof;
-import de.schliweb.carrier.pgp.Pgp;
 import java.util.List;
 
 /**
@@ -13,9 +12,9 @@ import java.util.List;
  * @param own one's own keys, each as it was imported with its password; may be empty
  * @param others the keys of others; may be empty
  */
-record Seals(List<Own> own, byte[] others) implements Envelope.Opener {
+public record Seals(List<Own> own, byte[] others) implements Envelope.Opener {
     /** @param password may be empty */
-    record Own(byte[] key, char[] password) {}
+    public record Own(byte[] key, char[] password) {}
 
     /** With each key in turn; what is said if none opens it is the most telling of what they said. */
     @Override

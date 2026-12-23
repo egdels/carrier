@@ -1,5 +1,6 @@
 package de.schliweb.carrier.desktop;
 
+import de.schliweb.carrier.pgp.Keys;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -91,7 +92,7 @@ public class DeskTest {
             assertEquals(4, asked.size());
 
             desk.setWeb(web);
-            List<Desk.Found> found = desk.findKeys(desk.withoutKey(draft));
+            List<Keys.Found> found = desk.findKeys(desk.withoutKey(draft));
             assertEquals(1, found.size());
             assertEquals("karl@example.org", found.get(0).address());
             assertEquals(desk.otherKeys().get(0).fingerprint(), found.get(0).fingerprint());
@@ -138,10 +139,10 @@ public class DeskTest {
             assertEquals(de.schliweb.carrier.core.Envelope.Proof.UNCHECKED,
                     desk.reading().open(signed(text("signed-body.txt"), "signed-body.asc")).seal().proof());
 
-            assertEquals(Desk.KeyProblem.NOT_A_KEY, assertThrows(Desk.KeyRefused.class, () -> desk.keepOwnKey(file("signed-body.txt"), "")).problem);
-            assertEquals(Desk.KeyProblem.NOT_PRIVATE, assertThrows(Desk.KeyRefused.class, () -> desk.keepOwnKey(file("erika-public.asc"), "")).problem);
-            assertEquals(Desk.KeyProblem.WRONG_PASSWORD, assertThrows(Desk.KeyRefused.class, () -> desk.keepOwnKey(file("erika-secret.asc"), "falsch")).problem);
-            assertEquals(Desk.KeyProblem.PRIVATE, assertThrows(Desk.KeyRefused.class, () -> desk.keepOtherKeys(file("karl-secret.asc"))).problem);
+            assertEquals(Keys.Problem.NOT_A_KEY, assertThrows(Keys.Refused.class, () -> desk.keepOwnKey(file("signed-body.txt"), "")).problem);
+            assertEquals(Keys.Problem.NOT_PRIVATE, assertThrows(Keys.Refused.class, () -> desk.keepOwnKey(file("erika-public.asc"), "")).problem);
+            assertEquals(Keys.Problem.WRONG_PASSWORD, assertThrows(Keys.Refused.class, () -> desk.keepOwnKey(file("erika-secret.asc"), "falsch")).problem);
+            assertEquals(Keys.Problem.PRIVATE, assertThrows(Keys.Refused.class, () -> desk.keepOtherKeys(file("karl-secret.asc"))).problem);
             assertEquals(List.of(), desk.ownKeys());
             desk.keepOwnKey(file("erika-secret.asc"), "geheim-12345");
             assertEquals(List.of("Erika Musterfrau <erika@example.org>"), desk.ownKeys().get(0).users());

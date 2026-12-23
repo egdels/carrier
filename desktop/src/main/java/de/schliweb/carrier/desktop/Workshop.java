@@ -1,5 +1,6 @@
 package de.schliweb.carrier.desktop;
 
+import de.schliweb.carrier.pgp.Seals;
 import de.schliweb.carrier.core.Block;
 import de.schliweb.carrier.core.Digest;
 import de.schliweb.carrier.core.Letter;

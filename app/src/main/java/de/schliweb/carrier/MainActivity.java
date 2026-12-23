@@ -53,10 +53,14 @@ import java.util.concurrent.atomic.AtomicInteger;
  * that is deleted goes to the trash, one that is written is sent. Nothing is done twice by itself.
  */
 public final class MainActivity extends Activity implements Carrier.Listener {
-    private enum Showing { START, FORM, LIST, LETTER, WRITE, SENDER }
+    private enum Showing { START, FORM, LIST, LETTER, WRITE, SENDER, KEYS }
 
     private static final int SAVE = 1;
     private static final int ATTACH = 2;
+    private static final int KEY_OWN = 3;
+    private static final int KEY_OTHERS = 4;
+    /** A file that is larger is no key. */
+    private static final int LARGEST_KEY = 1 << 20;
     private static final String ACCOUNT = "account";
     private static final String FOLDER = "folder";
     private static final String OPEN_FOLDER = "open.folder";
@@ -266,10 +270,11 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             case WRITE -> R.string.write_menu;
             case SENDER -> R.string.sender_title;
             case FORM -> R.string.pane_account;
+            case KEYS -> R.string.pane_keys;
             default -> R.string.app_name;
         }));
         root.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        boolean isMine = what == Showing.LETTER || what == Showing.WRITE || what == Showing.SENDER
+        boolean isMine = what == Showing.LETTER || what == Showing.WRITE || what == Showing.SENDER || what == Showing.KEYS
                 || what == Showing.FORM && desk != null && !desk.collectors().isEmpty();
         watchBack(isMine || what == Showing.LIST && search != null && search.length() > 0);
     }
@@ -290,6 +295,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     private void goBack() {
         if (showing == Showing.LIST) {
             search.setText("");
+        } else if (showing == Showing.KEYS) {
+            showList();
         } else if (showing == Showing.WRITE && writing != null) {
             writing.close(); // asks first; it tells when it has ended
         } else {
@@ -945,6 +952,10 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         does.add(() -> showForm(null, null));
         names.add(getString(R.string.notice_menu));
         does.add(this::askNotices);
+        if (shown != null) {
+            names.add(getString(R.string.keys_menu));
+            does.add(() -> showKeys(""));
+        }
         names.add(getString(R.string.about_menu));
         does.add(this::about);
         new Asking(this).setItems(names.toArray(new String[0]), (dialog, which) -> does.get(which).run()).show();
@@ -1405,6 +1416,12 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             }
             return;
         }
+        if (request == KEY_OWN || request == KEY_OTHERS) {
+            if (result == RESULT_OK && data != null && data.getData() != null) {
+                readKey(data.getData(), request == KEY_OWN);
+            }
+            return;
+        }
         Letter.Attachment what = saving;
         int of = savingOf;
         saving = null;
@@ -1715,6 +1732,21 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         private volatile de.schliweb.carrier.core.Contacts contacts;
 
         @Override
+        public boolean canSeal() {
+            return account.sender() != null && from.keys().hasOwnKey(account.sender().from().address());
+        }
+
+        @Override
+        public List<String> withoutKey(Draft draft) throws IOException {
+            return from.keys().withoutKey(draft);
+        }
+
+        @Override
+        public List<de.schliweb.carrier.pgp.Keys.Found> findKeys(List<String> addresses) {
+            return from.keys().findKeys(addresses);
+        }
+
+        @Override
         public List<Address> like(String typed) {
             de.schliweb.carrier.core.Contacts known = contacts;
             return known == null ? List.of() : known.like(typed, 8);
@@ -1839,6 +1871,40 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         if (letter == null) {
             return;
         }
+        // What was protected on its way here must not go out readable. With a key of one's own for the address
+        // that answers, the answer is encrypted too; without one nothing of the letter is quoted.
+        boolean cameEncrypted = kind != Answer.RESUME && letter.seal().lock() == de.schliweb.carrier.core.Envelope.Lock.OPENED;
+        if (!cameEncrypted) {
+            answer(collector, entry, kind, letter, false, false);
+            return;
+        }
+        int asked = reading;
+        Desk from = desk;
+        Account.Sender sender = collector.account().sender();
+        Carrier.WORK.execute(() -> {
+            boolean isSealed = sender != null && from.keys().hasOwnKey(sender.from().address());
+            runOnUiThread(() -> {
+                if (isDestroyed() || asked != reading || shown != letter || showing != Showing.LETTER) {
+                    return;
+                }
+                if (isSealed || sender == null) { // without a sender it is asked for first, and then looked at again
+                    answer(collector, entry, kind, letter, isSealed, sender == null);
+                    return;
+                }
+                new Asking(this).setTitle(R.string.seal_answer_title).setMessage(R.string.seal_answer_words)
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(R.string.seal_answer_yes, (dialog, which) -> answer(collector, entry, kind, letter, false, true)).show();
+            });
+        });
+    }
+
+    /**
+     * @param isSealed the answer is signed and encrypted from the start
+     * @param isBare the letter came encrypted and the answer does not go out so: nothing of it is quoted or attached
+     */
+    private void answer(Collector collector, Entry entry, Answer kind, Letter whole, boolean isSealed, boolean isBare) {
+        Letter letter = !isBare ? whole : new Letter(whole.subject(), whole.from(), whole.to(), whole.cc(), whole.bcc(),
+                whole.replyTo(), whole.messageId(), whole.references(), whole.date(), List.of(), List.of(), 0, false, "");
         int mine = reading;
         Drafts.Spot spot = collector.spot(entry);
         String from = Draft.written(letter.from());
@@ -1849,8 +1915,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 ? Draft.resumed(letter, account.sender().from()) : (isAnswer
                 ? Draft.answer(letter, account.sender().from(), kind == Answer.ALL, getString(R.string.write_intro, when, from))
                 : Draft.forward(letter, account.sender().from(), getString(R.string.write_forwarded, from, when, letter.subject(),
-                        Draft.written(letter.to())))).signed(account.sender().signature()), made -> {
-            if (isAnswer) {
+                        Draft.written(letter.to())))).signed(account.sender().signature()).sealed(isSealed, isSealed), made -> {
+            if (isAnswer || isBare) {
                 return;
             }
             // What is attached goes along; it is fetched from the letter that is still open in the other process.
@@ -1939,6 +2005,227 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 runOnUiThread(() -> to.arrived(name, kind, got, why));
             });
         }
+    }
+
+    // ---- OpenPGP keys
+
+    /** One's own keys and those of others: what is there, reading more in from files, forgetting them. */
+    private void showKeys(String said) {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout form = Ui.column(this);
+        Ui.pad(form, 24);
+        scroll.addView(form);
+        LinearLayout all = Ui.column(this);
+        LinearLayout top = new LinearLayout(this);
+        top.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        View back = Ui.round(this, R.drawable.ic_back, getString(R.string.back));
+        back.setTag("keys-back");
+        back.setOnClickListener(v -> goBack());
+        top.addView(back, Ui.round(this));
+        all.addView(top, Ui.wide());
+        all.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        form.setPadding(Ui.dp(this, 24), 0, Ui.dp(this, 24), Ui.dp(this, 24));
+        TextView head = Ui.heading(Ui.bold(Ui.text(this, getString(R.string.keys_title), false), true));
+        head.setTextSize(22);
+        form.addView(head, Ui.wide());
+        TextView told = Ui.aloud(Ui.text(this, said, true));
+        told.setTag("keys-said");
+        told.setTextColor(getColor(R.color.text));
+        Ui.card(told);
+        told.setVisibility(said.isEmpty() ? View.GONE : View.VISIBLE);
+        form.addView(told, Ui.wide(this, 12));
+
+        form.addView(Ui.heading(Ui.bold(Ui.text(this, getString(R.string.keys_own), false), true)), Ui.wide(this, 24));
+        LinearLayout own = Ui.column(this);
+        own.setTag("keys-own");
+        form.addView(own, Ui.wide());
+        android.widget.Button takeOwn = Ui.quiet(this, getString(R.string.keys_own_take));
+        takeOwn.setTag("keys-own-take");
+        takeOwn.setOnClickListener(v -> chooseKey(KEY_OWN));
+        form.addView(takeOwn, Ui.wide(this, 8));
+
+        form.addView(Ui.heading(Ui.bold(Ui.text(this, getString(R.string.keys_others), false), true)), Ui.wide(this, 24));
+        LinearLayout others = Ui.column(this);
+        others.setTag("keys-others");
+        form.addView(others, Ui.wide());
+        android.widget.Button takeOthers = Ui.quiet(this, getString(R.string.keys_others_take));
+        takeOthers.setTag("keys-others-take");
+        takeOthers.setOnClickListener(v -> chooseKey(KEY_OTHERS));
+        form.addView(takeOthers, Ui.wide(this, 8));
+        form.addView(Ui.text(this, getString(R.string.keys_hint), true), Ui.wide(this, 24));
+        show(Showing.KEYS, all);
+
+        Desk from = desk;
+        Carrier.WORK.execute(() -> {
+            List<de.schliweb.carrier.pgp.Pgp.Key> mine = new ArrayList<>();
+            List<de.schliweb.carrier.pgp.Pgp.Key> theirs = new ArrayList<>();
+            String problem = null;
+            try {
+                mine.addAll(from.keys().ownKeys());
+                theirs.addAll(from.keys().otherKeys());
+            } catch (IOException | RuntimeException e) {
+                problem = Ui.why(e);
+            }
+            String why = problem;
+            runOnUiThread(() -> {
+                if (isDestroyed() || showing != Showing.KEYS || own.getParent() == null) {
+                    return;
+                }
+                if (why != null) {
+                    told.setText(why);
+                    told.setVisibility(View.VISIBLE);
+                }
+                listKeys(own, mine, true);
+                listKeys(others, theirs, false);
+            });
+        });
+    }
+
+    private void listKeys(LinearLayout rows, List<de.schliweb.carrier.pgp.Pgp.Key> keys, boolean isOwn) {
+        rows.removeAllViews();
+        if (keys.isEmpty()) {
+            rows.addView(Ui.text(this, getString(isOwn ? R.string.keys_own_none : R.string.keys_others_none), true), Ui.wide(this, 8));
+            return;
+        }
+        for (de.schliweb.carrier.pgp.Pgp.Key key : keys) {
+            String who = key.users().isEmpty() ? getString(R.string.keys_nouser) : String.join("\n", key.users());
+            // Always with the whole address and the fingerprint: a name can be anything.
+            TextView names = Ui.text(this, who, false);
+            names.setTextIsSelectable(true);
+            rows.addView(names, Ui.wide(this, 12));
+            TextView print = Ui.text(this, Ui.fingerprint(key.fingerprint()), true);
+            print.setTypeface(android.graphics.Typeface.MONOSPACE);
+            print.setTextIsSelectable(true);
+            rows.addView(print, Ui.wide(this, 2));
+            android.widget.Button forget = Ui.quiet(this, getString(R.string.keys_forget));
+            forget.setContentDescription(getString(R.string.keys_forget_which, who.replace('\n', ' ')));
+            forget.setTag("keys-forget");
+            forget.setOnClickListener(v -> new Asking(this).setTitle(getString(R.string.keys_forget_which, who.replace('\n', ' ')))
+                    .setMessage(R.string.keys_forget_ask).setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.keys_forget, (dialog, which) -> forgetKey(key.fingerprint(), isOwn)).show());
+            LinearLayout.LayoutParams small = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rows.addView(forget, small);
+        }
+    }
+
+    private void forgetKey(String fingerprint, boolean isOwn) {
+        Desk from = desk;
+        Carrier.WORK.execute(() -> {
+            String said;
+            try {
+                if (isOwn) {
+                    from.keys().forgetOwnKey(fingerprint);
+                } else {
+                    from.keys().forgetOtherKey(fingerprint);
+                }
+                said = getString(R.string.keys_forgotten);
+            } catch (IOException | RuntimeException e) {
+                said = Ui.why(e);
+            }
+            keysSay(said);
+        });
+    }
+
+    /** On the screen for keys if it is still there, else in a window of its own: it is not lost. */
+    private void keysSay(String said) {
+        runOnUiThread(() -> {
+            if (isDestroyed()) {
+                return;
+            }
+            if (showing == Showing.KEYS) {
+                showKeys(said);
+            } else {
+                say(getString(R.string.keys_title), said);
+            }
+        });
+    }
+
+    /** The user chooses the file in the system's own chooser; only that one can be read then. */
+    private void chooseKey(int which) {
+        Intent file = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        try {
+            startActivityForResult(file, which);
+        } catch (ActivityNotFoundException e) {
+            fail(Ui.why(e));
+        }
+    }
+
+    private void readKey(Uri file, boolean isOwn) {
+        if (!"content".equals(file.getScheme())) {
+            return; // a path of a file could be one of the app's own
+        }
+        Carrier.FILES.execute(() -> {
+            byte[] read;
+            try (java.io.InputStream in = getContentResolver().openInputStream(file)) {
+                if (in == null) {
+                    throw new IOException("no file");
+                }
+                read = in.readNBytes(LARGEST_KEY + 1);
+            } catch (IOException | RuntimeException e) {
+                keysSay(Ui.why(e));
+                return;
+            }
+            if (read.length > LARGEST_KEY) {
+                keysSay(getString(R.string.keys_toolarge));
+                return;
+            }
+            keepKey(read, isOwn, "");
+        });
+    }
+
+    /** Not on the screen's thread. A key of one's own is tried without a password first, and asks for it if it has one. */
+    void keepKey(byte[] file, boolean isOwn, String password) {
+        try {
+            Desk from = Carrier.desk(this);
+            if (isOwn) {
+                from.keys().keepOwnKey(file, password);
+            } else {
+                from.keys().keepOtherKeys(file);
+            }
+            keysSay(getString(isOwn ? R.string.keys_own_taken : R.string.keys_taken));
+        } catch (de.schliweb.carrier.pgp.Keys.Refused e) {
+            if (isOwn && password.isEmpty() && e.problem == de.schliweb.carrier.pgp.Keys.Problem.WRONG_PASSWORD) {
+                runOnUiThread(() -> askKeyPassword(file));
+                return;
+            }
+            keysSay(getString(switch (e.problem) {
+                case NOT_A_KEY -> R.string.keys_refused_not_a_key;
+                case NOT_PRIVATE -> R.string.keys_refused_not_private;
+                case PRIVATE -> R.string.keys_refused_private;
+                case WRONG_PASSWORD -> R.string.keys_refused_wrong_password;
+                case CANNOT_DECRYPT -> R.string.keys_refused_cannot_decrypt;
+            }));
+        } catch (IOException | RuntimeException e) {
+            keysSay(Ui.why(e));
+        }
+    }
+
+    private void askKeyPassword(byte[] file) {
+        if (isDestroyed()) {
+            return;
+        }
+        LinearLayout words = Ui.column(this);
+        Ui.pad(words, 24);
+        words.addView(Ui.text(this, getString(R.string.keys_password), false), Ui.wide());
+        EditText password = Ui.boxed(Ui.input(this));
+        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setTag("key-password");
+        password.setHint(R.string.keys_password_title);
+        words.addView(password, Ui.wide(this, 12));
+        words.addView(Ui.text(this, getString(R.string.keys_password_kept), true), Ui.wide(this, 8));
+        AlertDialog asked = new Asking(this).setTitle(R.string.keys_password_title).setView(words)
+                .setNegativeButton(R.string.cancel, (dialog, which) -> keysSay(getString(R.string.keys_refused_nopassword)))
+                .setPositiveButton(R.string.keys_password_yes, (dialog, which) -> {
+                    String typed = password.getText().toString();
+                    if (typed.isEmpty()) {
+                        keysSay(getString(R.string.keys_refused_nopassword));
+                    } else {
+                        Carrier.WORK.execute(() -> keepKey(file, true, typed));
+                    }
+                }).create();
+        asked.setCanceledOnTouchOutside(false);
+        asked.setOnCancelListener(dialog -> keysSay(getString(R.string.keys_refused_nopassword)));
+        asked.show();
     }
 
     // ---- Sending is set up

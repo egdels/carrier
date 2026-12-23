@@ -86,6 +86,7 @@ final class Paper {
             people(all, R.string.letter_replyto, letter.replyTo(), 0);
         }
         all.addView(Ui.text(screen, Ui.whenExactly(screen, entry.arrived()), true), Ui.wide(screen, 4));
+        sealed(all);
         if (letter.remoteImages() > 0) {
             note(all, screen.getResources().getQuantityString(R.plurals.letter_remote, letter.remoteImages(), letter.remoteImages()));
         }
@@ -134,11 +135,55 @@ final class Paper {
     }
 
     /** Something to know about this letter, on a ground of its own. */
-    private void note(LinearLayout all, String words) {
+    private TextView note(LinearLayout all, String words) {
         TextView note = Ui.text(screen, words, true);
         note.setTextColor(screen.getColor(R.color.text));
         Ui.card(note);
         all.addView(note, Ui.wide(screen, 12));
+        return note;
+    }
+
+    /** What is to be said about a letter that was encrypted or signed. Nothing is claimed that was not checked. */
+    private void sealed(LinearLayout all) {
+        de.schliweb.carrier.core.Envelope.State seal = letter.seal();
+        int lock = switch (seal.lock()) {
+            case NONE -> 0;
+            case OPENED -> R.string.seal_opened;
+            case NO_KEY -> R.string.seal_nokey;
+            case NOT_FOR_US -> R.string.seal_notforus;
+            case PASSWORD -> R.string.seal_password;
+            case UNSAFE -> R.string.seal_unsafe;
+            case DAMAGED -> R.string.seal_damaged;
+        };
+        if (lock != 0) {
+            boolean isBad = seal.lock() == de.schliweb.carrier.core.Envelope.Lock.PASSWORD
+                    || seal.lock() == de.schliweb.carrier.core.Envelope.Lock.UNSAFE || seal.lock() == de.schliweb.carrier.core.Envelope.Lock.DAMAGED;
+            warn(note(all, screen.getString(lock)), isBad).setTag("seal-lock");
+        }
+        String who = seal.users().isEmpty() ? screen.getString(R.string.seal_nouser) : String.join(", ", seal.users());
+        String print = Ui.fingerprint(seal.fingerprint());
+        switch (seal.proof()) {
+            case NONE -> { }
+            case GOOD -> {
+                // The key says who signed. Whether that is who the letter claims to be from is another question.
+                boolean isSender = letter.from().stream().anyMatch(a -> seal.addresses().contains(a.address().toLowerCase(java.util.Locale.ROOT)));
+                warn(note(all, isSender ? screen.getString(R.string.seal_good, who, print)
+                        : screen.getString(R.string.seal_good_other, who, print, de.schliweb.carrier.core.Draft.written(letter.from()))), !isSender)
+                        .setTag("seal-proof");
+            }
+            case BAD -> warn(note(all, screen.getString(R.string.seal_bad, who)), true).setTag("seal-proof");
+            case UNKNOWN -> note(all, print.isEmpty() ? screen.getString(R.string.seal_unknown)
+                    : screen.getString(R.string.seal_unknown_key, print)).setTag("seal-proof");
+            case UNCHECKED -> note(all, screen.getString(R.string.seal_unchecked)).setTag("seal-proof");
+        }
+    }
+
+    /** Something is wrong: bold and in the colour for that, not by colour alone. */
+    private TextView warn(TextView note, boolean isBad) {
+        if (isBad) {
+            Ui.bold(note, true).setTextColor(screen.getColor(R.color.error));
+        }
+        return note;
     }
 
     private void people(LinearLayout all, int label, List<Address> who, int ifNone) {

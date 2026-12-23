@@ -1,5 +1,7 @@
 package de.schliweb.carrier.desktop;
 
+import de.schliweb.carrier.pgp.Keys;
+import de.schliweb.carrier.pgp.Seals;
 import de.schliweb.carrier.core.Account;
 import de.schliweb.carrier.core.Collector;
 import de.schliweb.carrier.core.Drafts;
@@ -49,8 +51,7 @@ final class Desk implements AutoCloseable {
     private final Workshop reading = new Workshop();
     private final Drafts drafts;
     /** The OpenPGP keys; their password is with the system, like those of the accounts. */
-    private final de.schliweb.carrier.core.Keyring keyring;
-    private static final String PGP_PASSWORD = "pgp";
+    private final Keys keys;
     private final Properties settings;
     /** How far everything here had come at the end of the last time, from the system's store. */
     private final Properties marks;
@@ -77,7 +78,22 @@ final class Desk implements AutoCloseable {
             }
             key = key();
             drafts = new Drafts(folder.resolve("drafts"), key);
-            keyring = new de.schliweb.carrier.core.Keyring(folder.resolve("keys.bin"), key);
+            keys = new Keys(new de.schliweb.carrier.core.Keyring(folder.resolve("keys.bin"), key), new Keys.Passwords() {
+                @Override
+                public String get(String name) throws IOException {
+                    return secrets.get(name);
+                }
+
+                @Override
+                public void put(String name, String value) throws IOException {
+                    secrets.put(name, value);
+                }
+
+                @Override
+                public void remove(String name) throws IOException {
+                    secrets.remove(name);
+                }
+            });
             reading.setKeys(this::keysForReading);
             settings = Files.read(folder.resolve("settings.properties"));
             marks = marks();
@@ -269,7 +285,7 @@ final class Desk implements AutoCloseable {
                     }
                 });
         synchronized (this) {
-            collector.setSealer(sealer);
+            collector.setSealer(keys.sealer());
             collectors.put(id, collector);
         }
         collector.start();
@@ -328,341 +344,51 @@ final class Desk implements AutoCloseable {
         Files.write(folder.resolve("settings.properties"), settings);
     }
 
-    /** Null if there are none, or they cannot be had right now: then such a letter is shown as without them. */
     private Workshop.Keys keysForReading() {
-        try {
-            List<Seals.Own> own = new ArrayList<>();
-            for (byte[] one : keyring.own()) {
-                String password = password(first(one));
-                own.add(new Seals.Own(one, (password == null ? "" : password).toCharArray()));
-            }
-            byte[] others = keyring.others();
-            return own.isEmpty() && others.length == 0 ? null : new Workshop.Keys(own, others);
-        } catch (IOException | RuntimeException e) {
-            return null;
-        }
+        Seals seals = keys.forReading();
+        return seals == null ? null : new Workshop.Keys(seals.own(), seals.others());
     }
 
-    /** The fingerprint a file of one's own is known by: that of the first key in it. */
-    private static String first(byte[] own) throws IOException {
-        try {
-            return de.schliweb.carrier.pgp.Pgp.keys(own).get(0).fingerprint();
-        } catch (de.schliweb.carrier.pgp.Pgp.Refused | RuntimeException e) {
-            throw new IOException(e);
-        }
-    }
+    // ---- OpenPGP keys: what is done with them is the same on Android, see Keys
 
-    /** Every key of one's own has its own password. At first there was one key, and its password had no name. */
-    private String password(String fingerprint) throws IOException {
-        String kept = secrets.get(PGP_PASSWORD + ":" + fingerprint);
-        if (kept == null) {
-            kept = secrets.get(PGP_PASSWORD);
-            if (kept != null) {
-                secrets.put(PGP_PASSWORD + ":" + fingerprint, kept);
-                secrets.remove(PGP_PASSWORD);
-            }
-        }
-        return kept;
-    }
-
-    // ---- Signing and encrypting what is sent
-
-    private static List<String> named(de.schliweb.carrier.pgp.Pgp.Key key) {
-        return new de.schliweb.carrier.core.Envelope.State(de.schliweb.carrier.core.Envelope.Lock.NONE,
-                de.schliweb.carrier.core.Envelope.Proof.NONE, "", key.users()).addresses();
-    }
-
-    private static String plain(String address) {
-        return address.strip().toLowerCase(java.util.Locale.ROOT);
-    }
-
-    private static boolean isValid(de.schliweb.carrier.pgp.Pgp.Key key) {
-        return key.expires() == null || key.expires().isAfter(java.time.Instant.now());
-    }
-
-    /** The file of one's own that has a key naming this address; null if none has. */
-    private byte[] ownFor(String address) throws IOException {
-        for (byte[] one : keyring.own()) {
-            if (shown(one.clone()).stream().anyMatch(key -> isValid(key) && named(key).contains(plain(address)))) {
-                return one;
-            }
-        }
-        return null;
-    }
-
-    /** Whether letters from this address can be signed, and encrypted so that one can read one's own copy. */
     boolean hasOwnKey(String address) {
-        try {
-            return ownFor(address) != null;
-        } catch (IOException | RuntimeException e) {
-            return false;
-        }
+        return keys.hasOwnKey(address);
     }
 
-    /** One's own keys and those of others together, and for each address the keys a letter to it is encrypted to. */
-    private record Known(byte[] all, java.util.Map<String, List<String>> byAddress) {}
-
-    private Known known() throws IOException {
-        java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
-        for (byte[] one : keyring.own()) {
-            all.writeBytes(one);
-            all.write('\n');
-        }
-        all.writeBytes(keyring.others());
-        java.util.Map<String, List<String>> byAddress = new java.util.HashMap<>();
-        for (de.schliweb.carrier.pgp.Pgp.Key key : shown(all.toByteArray())) {
-            if (key.canDecrypt() && isValid(key)) {
-                named(key).forEach(address -> byAddress.computeIfAbsent(address, a -> new ArrayList<>()).add(key.fingerprint()));
-            }
-        }
-        return new Known(all.toByteArray(), byAddress);
-    }
-
-    // ---- Keys the domain of an address offers for it
-
-    /** A key that was fetched for an address and is kept from now on. */
-    record Found(String address, String fingerprint) {}
-
-    /** An address is not asked about again sooner: its domain has said what it has to say. */
-    private static final long ASK_AGAIN = 10 * 60_000L;
-    private static final int MOST_ASKED = 20;
-    private final java.util.Map<String, Long> askedAt = new java.util.concurrent.ConcurrentHashMap<>();
-    /** {@code -Dcarrier.keys=kept}: only keys that were read in are used, and no domain is asked. */
-    private volatile de.schliweb.carrier.core.Wkd.Web web = System.getProperty("carrier.keys", "").equals("kept")
-            ? where -> null : de.schliweb.carrier.core.Wkd::get;
-
-    /** For tests: the web is not asked then. */
     void setWeb(de.schliweb.carrier.core.Wkd.Web web) {
-        this.web = web;
-        askedAt.clear();
+        keys.setWeb(web);
     }
 
-    /**
-     * Asks the domains of these addresses for their keys, and keeps what names the address, can be encrypted
-     * to and has not expired. Only for addresses somebody writes to and has no key for: a key that is kept is
-     * never exchanged this way. Not on the screen's thread: it waits for other people's servers.
-     */
-    List<Found> findKeys(List<String> addresses) {
-        List<Found> found = new ArrayList<>();
-        long now = System.currentTimeMillis();
-        java.util.Map<String, String> written = new java.util.LinkedHashMap<>();
-        addresses.stream().limit(MOST_ASKED).forEach(one -> written.putIfAbsent(plain(one), one.strip()));
-        for (String address : written.keySet()) {
-            Long before = askedAt.put(address, now);
-            if (before != null && now - before < ASK_AGAIN && now >= before) {
-                askedAt.put(address, before);
-                continue;
-            }
-            try {
-                byte[] offered = de.schliweb.carrier.core.Wkd.find(written.get(address), web); // asked as it was written
-                if (offered == null) {
-                    continue;
-                }
-                List<de.schliweb.carrier.pgp.Pgp.Key> keys = de.schliweb.carrier.pgp.Pgp.keys(offered);
-                if (keys.stream().anyMatch(de.schliweb.carrier.pgp.Pgp.Key::isSecret)) {
-                    continue; // nobody's private key is taken from the web
-                }
-                List<String> good = new ArrayList<>();
-                for (de.schliweb.carrier.pgp.Pgp.Key key : keys) {
-                    if (key.canDecrypt() && isValid(key) && named(key).contains(address)) {
-                        good.add(key.fingerprint());
-                    } else {
-                        offered = de.schliweb.carrier.pgp.Pgp.without(offered, key.fingerprint()); // a domain speaks for its own addresses only
-                    }
-                }
-                if (good.isEmpty()) {
-                    continue;
-                }
-                synchronized (this) {
-                    keyring.keep(keyring.own(), de.schliweb.carrier.pgp.Pgp.together(keyring.others(), offered));
-                }
-                good.forEach(one -> found.add(new Found(address, one)));
-            } catch (IOException | de.schliweb.carrier.pgp.Pgp.Refused | RuntimeException e) {
-                // then there is no key for it, which is said where it matters
-            }
-        }
-        return found;
+    List<Keys.Found> findKeys(List<String> addresses) {
+        return keys.findKeys(addresses);
     }
 
-    /** Those a letter goes to that there is no key for, as they were written. */
     List<String> withoutKey(de.schliweb.carrier.core.Draft draft) throws IOException {
-        Known known = known();
-        List<String> missing = new ArrayList<>();
-        for (var some : List.of(draft.to(), draft.cc(), draft.bcc())) {
-            some.stream().map(one -> one.address().strip()).filter(one -> !one.isEmpty() && !known.byAddress().containsKey(plain(one)))
-                    .filter(one -> !missing.contains(one)).forEach(missing::add);
-        }
-        return missing;
+        return keys.withoutKey(draft);
     }
 
-    private char[] passwordOf(byte[] own) throws IOException {
-        String kept = password(first(own));
-        return kept == null || kept.isEmpty() ? null : kept.toCharArray();
+    List<de.schliweb.carrier.pgp.Pgp.Key> ownKeys() throws IOException {
+        return keys.ownKeys();
     }
 
-    /** Done here and not in the process that reads letters: what is signed and encrypted is one's own. */
-    private final de.schliweb.carrier.core.Envelope.Sealer sealer = new de.schliweb.carrier.core.Envelope.Sealer() {
-        @Override
-        public de.schliweb.carrier.core.Envelope.Signature sign(de.schliweb.carrier.core.Address from, byte[] part) throws IOException {
-            byte[] own = ownFor(from.address());
-            if (own == null) {
-                throw new de.schliweb.carrier.core.Envelope.NoKey(List.of(from.address()), true);
-            }
-            try {
-                de.schliweb.carrier.pgp.Pgp.Signature made = de.schliweb.carrier.pgp.Pgp.sign(part, own, passwordOf(own));
-                return new de.schliweb.carrier.core.Envelope.Signature(made.armored(), made.micalg());
-            } catch (de.schliweb.carrier.pgp.Pgp.Refused e) {
-                throw new de.schliweb.carrier.core.Envelope.NoKey(List.of(from.address()), true);
-            } finally {
-                java.util.Arrays.fill(own, (byte) 0);
-            }
-        }
-
-        @Override
-        public byte[] encrypt(de.schliweb.carrier.core.Address from, List<String> to, boolean isSigned, byte[] part) throws IOException {
-            byte[] own = ownFor(from.address());
-            if (own == null) {
-                throw new de.schliweb.carrier.core.Envelope.NoKey(List.of(from.address()), true);
-            }
-            Known known = known();
-            List<String> unknown = to.stream().filter(one -> !known.byAddress().containsKey(plain(one))).toList();
-            if (!unknown.isEmpty() && !findKeys(unknown).isEmpty()) {
-                java.util.Arrays.fill(known.all(), (byte) 0);
-                return encrypt(from, to, isSigned, part); // with what their domains have offered
-            }
-            try {
-                // one's own first: without it the copy one keeps could not be read
-                List<String> keys = new ArrayList<>(shown(own.clone()).stream().filter(key -> key.canDecrypt() && isValid(key))
-                        .map(de.schliweb.carrier.pgp.Pgp.Key::fingerprint).toList());
-                if (keys.isEmpty()) {
-                    throw new de.schliweb.carrier.core.Envelope.NoKey(List.of(from.address()), true);
-                }
-                List<String> missing = to.stream().filter(one -> !known.byAddress().containsKey(plain(one))).toList();
-                if (!missing.isEmpty()) {
-                    throw new de.schliweb.carrier.core.Envelope.NoKey(missing, false);
-                }
-                to.forEach(one -> keys.addAll(known.byAddress().get(plain(one))));
-                try {
-                    return de.schliweb.carrier.pgp.Pgp.encrypt(part, known.all(), keys, isSigned ? own : null, isSigned ? passwordOf(own) : null);
-                } catch (de.schliweb.carrier.pgp.Pgp.Refused e) {
-                    throw new de.schliweb.carrier.core.Envelope.NoKey(List.of(from.address()), true);
-                }
-            } finally {
-                java.util.Arrays.fill(own, (byte) 0);
-                java.util.Arrays.fill(known.all(), (byte) 0);
-            }
-        }
-    };
-
-    /** One's own OpenPGP keys, as they can be shown; empty if there are none. */
-    synchronized List<de.schliweb.carrier.pgp.Pgp.Key> ownKeys() throws IOException {
-        List<de.schliweb.carrier.pgp.Pgp.Key> all = new ArrayList<>();
-        for (byte[] one : keyring.own()) {
-            all.addAll(shown(one));
-        }
-        return all;
+    List<de.schliweb.carrier.pgp.Pgp.Key> otherKeys() throws IOException {
+        return keys.otherKeys();
     }
 
-    /** The keys of others that signatures are checked with. */
-    synchronized List<de.schliweb.carrier.pgp.Pgp.Key> otherKeys() throws IOException {
-        return shown(keyring.others());
+    void keepOwnKey(byte[] file, String password) throws IOException, Keys.Refused {
+        keys.keepOwnKey(file, password);
     }
 
-    private static List<de.schliweb.carrier.pgp.Pgp.Key> shown(byte[] keys) throws IOException {
-        try {
-            return keys.length == 0 ? List.of() : de.schliweb.carrier.pgp.Pgp.keys(keys);
-        } catch (de.schliweb.carrier.pgp.Pgp.Refused e) {
-            throw new IOException(e);
-        } finally {
-            java.util.Arrays.fill(keys, (byte) 0);
-        }
+    void keepOtherKeys(byte[] file) throws IOException, Keys.Refused {
+        keys.keepOtherKeys(file);
     }
 
-    /** Why a key file was not taken. */
-    enum KeyProblem { NOT_A_KEY, NOT_PRIVATE, PRIVATE, WRONG_PASSWORD, CANNOT_DECRYPT }
-
-    static final class KeyRefused extends Exception {
-        private static final long serialVersionUID = 1L;
-        final KeyProblem problem;
-
-        KeyRefused(KeyProblem problem) {
-            super(problem.name());
-            this.problem = problem;
-        }
+    void forgetOwnKey(String fingerprint) throws IOException {
+        keys.forgetOwnKey(fingerprint);
     }
 
-    /**
-     * Takes a key of one's own, with its private part, beside those kept so far: every address may have its
-     * own. One that is here already is replaced. The password is tried first; it is kept by the system, so that
-     * letters open without asking.
-     */
-    synchronized void keepOwnKey(byte[] file, String password) throws IOException, KeyRefused {
-        try {
-            List<de.schliweb.carrier.pgp.Pgp.Key> found = de.schliweb.carrier.pgp.Pgp.keys(file);
-            if (found.stream().anyMatch(one -> !one.isSecret())) {
-                throw new KeyRefused(KeyProblem.NOT_PRIVATE);
-            }
-            if (found.stream().noneMatch(de.schliweb.carrier.pgp.Pgp.Key::canDecrypt)) {
-                throw new KeyRefused(KeyProblem.CANNOT_DECRYPT);
-            }
-            if (!de.schliweb.carrier.pgp.Pgp.opens(file, password.isEmpty() ? null : password.toCharArray())) {
-                throw new KeyRefused(KeyProblem.WRONG_PASSWORD);
-            }
-        } catch (de.schliweb.carrier.pgp.Pgp.Refused e) {
-            throw new KeyRefused(KeyProblem.NOT_A_KEY);
-        }
-        List<String> fresh;
-        try {
-            fresh = de.schliweb.carrier.pgp.Pgp.keys(file).stream().map(de.schliweb.carrier.pgp.Pgp.Key::fingerprint).toList();
-        } catch (de.schliweb.carrier.pgp.Pgp.Refused e) {
-            throw new KeyRefused(KeyProblem.NOT_A_KEY);
-        }
-        List<byte[]> own = new ArrayList<>();
-        for (byte[] one : keyring.own()) {
-            if (shown(one.clone()).stream().noneMatch(key -> fresh.contains(key.fingerprint()))) {
-                own.add(one);
-            } else {
-                password(first(one)); // so that the password without a name is not taken for the new key's
-                secrets.remove(PGP_PASSWORD + ":" + first(one));
-            }
-        }
-        own.add(file);
-        secrets.put(PGP_PASSWORD + ":" + fresh.get(0), password);
-        keyring.keep(own, keyring.others());
-    }
-
-    /** Adds the public keys of others; one that is known already is replaced. */
-    synchronized void keepOtherKeys(byte[] file) throws IOException, KeyRefused {
-        try {
-            if (de.schliweb.carrier.pgp.Pgp.keys(file).stream().anyMatch(de.schliweb.carrier.pgp.Pgp.Key::isSecret)) {
-                throw new KeyRefused(KeyProblem.PRIVATE); // somebody's private key is nothing to keep as theirs
-            }
-            keyring.keep(keyring.own(), de.schliweb.carrier.pgp.Pgp.together(keyring.others(), file));
-        } catch (de.schliweb.carrier.pgp.Pgp.Refused e) {
-            throw new KeyRefused(KeyProblem.NOT_A_KEY);
-        }
-    }
-
-    /** The key of one's own with this fingerprint and its password are forgotten here; the file it came from is not touched. */
-    synchronized void forgetOwnKey(String fingerprint) throws IOException {
-        List<byte[]> own = new ArrayList<>();
-        for (byte[] one : keyring.own()) {
-            if (shown(one.clone()).stream().noneMatch(key -> key.fingerprint().equals(fingerprint))) {
-                own.add(one);
-            } else {
-                password(first(one));
-                secrets.remove(PGP_PASSWORD + ":" + first(one));
-            }
-        }
-        keyring.keep(own, keyring.others());
-    }
-
-    synchronized void forgetOtherKey(String fingerprint) throws IOException {
-        try {
-            keyring.keep(keyring.own(), de.schliweb.carrier.pgp.Pgp.without(keyring.others(), fingerprint));
-        } catch (de.schliweb.carrier.pgp.Pgp.Refused e) {
-            throw new IOException(e);
-        }
+    void forgetOtherKey(String fingerprint) throws IOException {
+        keys.forgetOtherKey(fingerprint);
     }
 
     Workshop reading() {

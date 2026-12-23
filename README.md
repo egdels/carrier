@@ -29,9 +29,10 @@ See [SECURITY-CONCEPT.md](SECURITY-CONCEPT.md) for what protects you, and what d
 
 ## On Android
 
-The same core in an app for Android 14 and newer, without any foreign code: accounts, folders, the list, searching while
+The same core in an app for Android 14 and newer, with no foreign code but Bouncy Castle for OpenPGP: accounts, folders, the list, searching while
 typing, reading (formatted or as text, with the pictures that came along), read and unread, stars, moving, the trash with
-*Undo*, writing, answering, passing on, drafts and sending. It is begun and not released yet.
+*Undo*, writing, answering, passing on, drafts and sending, and OpenPGP as on the computer (the keys under the
+menu, “OpenPGP keys…”). It is begun and not released yet.
 
 - Every letter is read in a process of its own that Android keeps away from the network, the files and the keys.
 - The key for everything kept on the device is in the Android Keystore; letters, drafts and the accounts are encrypted
@@ -64,7 +65,7 @@ apps into a letter, mail told at once (that would need a notice shown all the ti
 - Only the first 256 KB of a letter are searched; text usually stands there, before what is attached.
   Attachments are not searched.
 - Folders other than the inbox are looked into every ten minutes, or with *Check*.
-- OpenPGP (PGP/MIME) is there on the computer. Writing: a letter is signed with the key of the address it is from, and
+- OpenPGP (PGP/MIME) is there on the computer and on Android. Writing: a letter is signed with the key of the address it is from, and
   encrypted to the keys of all it goes to and to one's own, if one says so; an answer to a letter that came encrypted
   is encrypted from the start. If the key of somebody the letter goes to is missing, the domain of that address is asked
   for it (OpenPGP Web Key Directory, over HTTPS): what it offers for exactly this address is kept, and the letter says
@@ -76,14 +77,14 @@ apps into a letter, mail told at once (that would need a notice shown all the ti
   have its own, each with its own password), signatures
   are checked against keys one has read in, and the letter says which of that is the case. Not yet: OpenPGP inside the text of a letter instead of PGP/MIME, key servers, keys that come with a letter, handing out one's own public key. Not tried: keys that
   have expired or were revoked. Without a key of one's own for the address that answers, an answer to a letter
-  that came encrypted quotes nothing of it, because it would go out readable. Encrypted letters are not found by searching their text. Not on Android yet.
+  that came encrypted quotes nothing of it, because it would go out readable. Encrypted letters are not found by searching their text.
 - S/MIME is not there: such letters show their encrypted or signed parts as attachments.
 - The packages are not signed by Apple or Microsoft.
 
 ## Building
 
 JDK 25.0.5.1 or newer. JavaFX is the only foreign code in the app, and Bouncy Castle for OpenPGP: only in the part
-`pgp`, only on the computer. The core and the Android app stay without any.
+`pgp`, which the Android app uses as well. The core stays without any.
 
     ./gradlew test                      # JUnit; needs no mail server and shows no window
     ./gradlew :desktop:run

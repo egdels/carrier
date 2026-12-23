@@ -11,6 +11,7 @@ import de.schliweb.carrier.core.Account;
 import de.schliweb.carrier.core.Collector;
 import de.schliweb.carrier.core.Digest;
 import de.schliweb.carrier.core.Post;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -102,6 +103,68 @@ public class DeskTest {
 
         Secrets.startAnew(file, ALIAS);
         assertNull(new Secrets(file, ALIAS).get("a"));
+    }
+
+    private static byte[] file(String name) throws IOException {
+        try (var in = DeskTest.class.getResourceAsStream("/" + name)) {
+            return in.readAllBytes();
+        }
+    }
+
+    private static byte[] encrypted(String message) throws IOException {
+        return ("From: Karl <karl@example.org>\r\nTo: erika@example.org\r\nSubject: ...\r\n"
+                + "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"b\"\r\n\r\n"
+                + "--b\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n"
+                + "--b\r\nContent-Type: application/octet-stream; name=\"encrypted.asc\"\r\n\r\n"
+                + new String(file(message), StandardCharsets.UTF_8) + "\r\n--b--\r\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Keys and messages that GnuPG made, through everything the app has here: the keys kept encrypted, the
+     * password in the store Android's key protects, the letter opened in the process that is shut in.
+     */
+    @Test
+    public void lettersEncryptedAndSignedWithOpenPgpAreOpenedAndChecked() throws Exception {
+        String said = "Geheim: Gr\u00fc\u00dfe aus K\u00f6ln.";
+        try (Desk desk = new Desk(folder, new Secrets(file, ALIAS), HERE, NOBODY);
+                Workshop reading = new Workshop(CoreOnAndroid.app, "testSealed")) {
+            reading.setKeys(() -> desk.keys().forReading());
+            de.schliweb.carrier.core.Letter closed = reading.open(encrypted("to-erika-signed.asc"));
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.NO_KEY, closed.seal().lock());
+            assertFalse(de.schliweb.carrier.core.Block.text(closed.blocks()).contains("Geheim"));
+
+            assertEquals(de.schliweb.carrier.pgp.Keys.Problem.WRONG_PASSWORD, assertThrows(de.schliweb.carrier.pgp.Keys.Refused.class,
+                    () -> desk.keys().keepOwnKey(file("erika-secret.asc"), "falsch")).problem);
+            desk.keys().keepOwnKey(file("erika-secret.asc"), "geheim-12345");
+            de.schliweb.carrier.core.Letter stranger = reading.open(encrypted("to-erika-signed.asc"));
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, stranger.seal().lock());
+            assertEquals(de.schliweb.carrier.core.Envelope.Proof.UNKNOWN, stranger.seal().proof());
+            assertEquals(said, de.schliweb.carrier.core.Block.text(stranger.blocks()).strip());
+
+            desk.keys().keepOtherKeys(file("karl-public.asc"));
+            de.schliweb.carrier.core.Letter known = reading.open(encrypted("to-erika-signed.asc"));
+            assertEquals(de.schliweb.carrier.core.Envelope.Proof.GOOD, known.seal().proof());
+            assertEquals(List.of("karl@example.org"), known.seal().addresses());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.NOT_FOR_US, reading.open(encrypted("to-karl.asc")).seal().lock());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.UNSAFE, reading.open(encrypted("to-erika-old.asc")).seal().lock());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, reading.open(encrypted("to-erika-ocb.asc")).seal().lock());
+            // the process is lost: what is open is opened again with the keys, for what is attached
+            reading.forget();
+            assertNull(reading.content(99));
+        }
+        // Nothing of the key lies there readable, and it is still there the next time, with its password.
+        byte[] kept = Files.readAllBytes(folder.resolve("keys.bin"));
+        assertFalse(new String(kept, StandardCharsets.ISO_8859_1).contains("PGP"));
+        assertFalse(new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).contains("geheim-12345"));
+        try (Desk desk = new Desk(folder, new Secrets(file, ALIAS), HERE, NOBODY);
+                Workshop reading = new Workshop(CoreOnAndroid.app, "testSealedAgain")) {
+            reading.setKeys(() -> desk.keys().forReading());
+            assertEquals(1, desk.keys().ownKeys().size());
+            assertEquals(1, desk.keys().otherKeys().size());
+            assertEquals(de.schliweb.carrier.core.Envelope.Proof.GOOD, reading.open(encrypted("to-erika-signed.asc")).seal().proof());
+            desk.keys().forgetOwnKey(desk.keys().ownKeys().get(0).fingerprint());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.NO_KEY, reading.open(encrypted("to-erika-signed.asc")).seal().lock());
+        }
     }
 
     @Test

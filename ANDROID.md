@@ -15,7 +15,9 @@ Die Android-App soll denselben Kern benutzen.
 
 Diese Grundsätze gelten weiter:
 
-1. **Kein fremder Code** in allem, was Mails und Kennwörter sieht. Auf dem Desktop ist JavaFX die einzige Ausnahme.
+1. **Kein fremder Code** in allem, was Mails und Kennwörter sieht. Auf dem Desktop ist JavaFX die einzige Ausnahme,
+   für OpenPGP auf beiden Bouncy Castle (seit Dezember 2026, vom Nutzer so entschieden): Der Build bricht ab, sobald
+   etwas anderes in die App gerät.
 2. **Jede Mail gilt als feindlich.** Ein eigener Prozess ohne Rechte zerlegt sie, und auch seine Antworten werden geprüft.
 3. **TLS vom ersten Byte an**, 1.3 oder 1.2, ohne Schalter für weniger. Ein eigenes Zertifikat gilt per Fingerabdruck.
 4. **Abrufen ändert nichts auf dem Server** (`EXAMINE`, `BODY.PEEK`). Geändert wird nur, was der Nutzer veranlasst.
@@ -282,8 +284,14 @@ Korrekturen. Was die **Oberfläche** betrifft, muss die Android-App neu richtig 
 8. Hintergrund Stufe 2, zuletzt Stufe 3.
 9. Vor dem Alltagseinsatz ein kritisches Review wie bei 1.4.0.
 
-Später: OpenPGP wie auf dem Desktop (dort seit Dezember 2026 zum Lesen, mit Bouncy Castle im Teil `pgp`; der Kern
-kennt nur `Envelope.Opener` und bleibt ohne fremden Code). S/MIME, nur mit einer geprüften Bibliothek.
+OpenPGP ist seit Dezember 2026 da wie auf dem Desktop: derselbe Teil `pgp` mit Bouncy Castle 1.87, hier als Quelltext
+mitübersetzt wie der Kern (`Keys` für alles, was mit Schlüsseln geschieht, `Seals` im Leseprozess). Die Schlüssel liegen
+in `keys.bin`, verschlüsselt wie die Mails; ihre Kennwörter im Speicher, den der Schlüssel im Android-Keystore schützt.
+In den abgeschotteten Leseprozess gehen sie nur mit einer Mail, die sie braucht (`Reader.OPEN_SEALED`). Der Kern kennt
+nur `Envelope.Opener` und `Envelope.Sealer` und bleibt ohne fremden Code. Tests fragen nie das Netz nach Schlüsseln
+(`carrier.keys=kept`). Gelernt: Androids reguläre Ausdrücke nehmen keine sehr großen Wiederholungszahlen.
+
+Später: S/MIME, nur mit einer geprüften Bibliothek.
 
 ## 9. Einrichten auf dem anderen Rechner
 

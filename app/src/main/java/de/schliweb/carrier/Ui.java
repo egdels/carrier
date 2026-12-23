@@ -234,6 +234,11 @@ final class Ui {
         return known == 0 ? folder.shown() : context.getString(known);
     }
 
+    /** A fingerprint in groups of four, as people read them to each other. */
+    static String fingerprint(String hex) {
+        return hex.replaceAll("(.{4})(?=.)", "$1 ");
+    }
+
     /** In words somebody can do something with, as far as that goes. */
     static String why(Exception reason) {
         if (reason == null) {

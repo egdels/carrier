@@ -528,6 +528,174 @@ public class ScreenTest {
         until("nothing left here", () -> kept() == 0);
     }
 
+    // ---- OpenPGP
+
+    private static byte[] file(String name) throws java.io.IOException {
+        try (var in = ScreenTest.class.getResourceAsStream("/" + name)) {
+            return in.readAllBytes();
+        }
+    }
+
+    private static byte[] fromKarl() throws java.io.IOException {
+        return ("From: Karl Beispiel <karl@example.org>\r\nTo: erika@example.org\r\nSubject: Vertraulich\r\n"
+                + "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"b\"\r\n\r\n"
+                + "--b\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n"
+                + "--b\r\nContent-Type: application/octet-stream; name=\"encrypted.asc\"\r\n\r\n"
+                + new String(file("to-erika-signed.asc"), java.nio.charset.StandardCharsets.UTF_8) + "\r\n--b--\r\n")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private String all() {
+        return onMain(() -> {
+            StringBuilder words = new StringBuilder();
+            collect(screen.findViewById(android.R.id.content), words);
+            return words.toString();
+        });
+    }
+
+    private boolean isChecked(String tag) {
+        return onMain(() -> view0(tag) instanceof android.widget.CheckBox box && box.isChecked() && box.isShown());
+    }
+
+    /**
+     * A letter that came encrypted and signed is opened with one's own key and says who signed it; the answer
+     * is encrypted and signed from the start, to keys that are kept or that the domain offers, and nothing of
+     * it goes out readable.
+     */
+    @Test
+    public void lettersAreOpenedAndSentWithOpenPgp() throws Exception {
+        post.box("Sent", "\\Sent");
+        post.put("INBOX", fromKarl(), "", java.time.Instant.now().plusSeconds(60));
+        Desk desk = Carrier.desk(app);
+        desk.put(withSender(), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 54);
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened", () -> "Vertraulich".equals(text("subject")));
+        // without a key it says so, and shows nothing of it
+        until("said", () -> app.getString(R.string.seal_nokey).equals(text("seal-lock")));
+        assertFalse(all(), all().contains("Geheim"));
+        by.runOnMainSync(() -> view0("back").performClick());
+        until("back", () -> rows() == 54);
+
+        // The keys are read in where the menu has them; the file is chosen in the system's own chooser, which no test can press.
+        click("menu");
+        until("asked", () -> Asking.last() != null);
+        by.runOnMainSync(() -> {
+            ListView items = Asking.last().getListView();
+            for (int i = 0; i < items.getCount(); i++) {
+                if (app.getString(R.string.keys_menu).equals(items.getItemAtPosition(i).toString())) {
+                    items.performItemClick(null, i, i);
+                }
+            }
+        });
+        until("keys", () -> view0("keys-own-take") != null && all().contains(app.getString(R.string.keys_own_none)));
+        MainActivity main = (MainActivity) screen;
+        byte[] mine = file("erika-secret.asc");
+        new Thread(() -> main.keepKey(mine, true, "")).start();
+        until("asked for its password", () -> Asking.last() != null && Asking.last().findViewById(android.R.id.content) != null
+                && Asking.last().getWindow().getDecorView().findViewWithTag("key-password") != null);
+        by.runOnMainSync(() -> ((EditText) Asking.last().getWindow().getDecorView().findViewWithTag("key-password")).setText("falsch"));
+        answer(android.content.DialogInterface.BUTTON_POSITIVE);
+        until("refused", () -> app.getString(R.string.keys_refused_wrong_password).equals(text("keys-said")));
+        new Thread(() -> main.keepKey(mine, true, "")).start();
+        until("asked again", () -> Asking.last() != null);
+        by.runOnMainSync(() -> ((EditText) Asking.last().getWindow().getDecorView().findViewWithTag("key-password")).setText("geheim-12345"));
+        answer(android.content.DialogInterface.BUTTON_POSITIVE);
+        until("taken", () -> app.getString(R.string.keys_own_taken).equals(text("keys-said")));
+        until("listed with its fingerprint", () -> all().contains("Erika Musterfrau <erika@example.org>")
+                && all().contains(Ui.fingerprint(desk.keys().ownKeys().get(0).fingerprint())));
+        byte[] karls = file("karl-public.asc");
+        byte[] notTheirs = file("karl-secret.asc");
+        new Thread(() -> main.keepKey(notTheirs, false, "")).start();
+        until("nobody's private key", () -> app.getString(R.string.keys_refused_private).equals(text("keys-said")));
+        new Thread(() -> main.keepKey(karls, false, "")).start();
+        until("taken as well", () -> app.getString(R.string.keys_taken).equals(text("keys-said")) && all().contains("karl@example.org"));
+        buildAnew(); // nothing of that is lost with the screen
+        assertEquals(1, desk.keys().otherKeys().size());
+
+        // Now it opens, and says who signed.
+        until("listed", () -> rows() == 54);
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened", () -> app.getString(R.string.seal_opened).equals(text("seal-lock")));
+        assertTrue(all(), all().contains("Geheim: Gr\u00fc\u00dfe aus K\u00f6ln."));
+        assertTrue(text("seal-proof"), text("seal-proof").contains("karl@example.org")
+                && text("seal-proof").contains(Ui.fingerprint(desk.keys().otherKeys().get(0).fingerprint())));
+
+        // The answer is protected from the start, and quotes.
+        click("answer");
+        until("writing", () -> view0("send") != null);
+        until("keys looked for", () -> isChecked("encrypt") && isChecked("sign"));
+        assertTrue(text("text"), text("text").contains("> Geheim: Gr\u00fc\u00dfe aus K\u00f6ln."));
+        // somebody there is no key for: said while writing, and nothing is sent
+        type("cc", "Fremd@example.org");
+        until("said", () -> text("sealed").startsWith(app.getString(R.string.write_nokey, "Fremd@example.org")));
+        click("send");
+        until("not sent", () -> text("status").contains(app.getString(R.string.write_nokey, "Fremd@example.org")));
+        assertEquals("nothing went out", 0, office.taken.size());
+        // their domain offers the key: it is fetched, kept, and said with its fingerprint
+        byte[] theirs = file("fremd-public.asc");
+        List<String> askedOf = new java.util.concurrent.CopyOnWriteArrayList<>();
+        desk.keys().setWeb(where -> {
+            askedOf.add(where.getHost());
+            return where.toString().contains("?l=Fremd") ? theirs : null;
+        });
+        type("cc", "Fremd@example.org ");
+        until("fetched", () -> text("sealed").equals(app.getString(R.string.write_key_found, "fremd@example.org", "example.org",
+                "3E7C A062 4737 A7D8 EAF1 14B0 04D7 E482 1A67 9D88")));
+        assertEquals(List.of("openpgpkey.example.org"), askedOf);
+        assertEquals("what is no longer true is not said any more", "", text("status"));
+        desk.keys().setWeb(where -> null);
+        buildAnew(); // the letter being written and what it is to be goes on
+        until("writing again", () -> view0("send") != null && isChecked("encrypt") && isChecked("sign"));
+        by.runOnMainSync(() -> ((EditText) view0("text")).getText().insert(0, "Danke, Karl!"));
+        click("send");
+        until("sent or said why not", () -> office.taken.size() == 1 || Asking.last() != null
+                || text("status") != null && text("status").startsWith(app.getString(R.string.write_failed, "").strip()));
+        assertEquals(text("status") + " / " + text("sealed") + " / asked: " + (Asking.last() != null), 1, office.taken.size());
+        byte[] raw = office.taken.get(0).raw();
+        String outer = raw(raw);
+        assertEquals(List.of("karl@example.org", "Fremd@example.org"), office.taken.get(0).to());
+        assertTrue(outer, outer.contains("Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\""));
+        assertFalse("nothing of it outside", outer.contains("Geheim") || outer.contains("Danke") || outer.contains("=C3"));
+        // Karl reads it with his key, and sees that it is Erika's
+        de.schliweb.carrier.core.Letter atKarl = de.schliweb.carrier.core.Letter.open(raw, new de.schliweb.carrier.pgp.Seals(
+                List.of(new de.schliweb.carrier.pgp.Seals.Own(file("karl-secret.asc"), new char[0])), file("erika-public.asc"))).letter();
+        assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, atKarl.seal().lock());
+        assertEquals(de.schliweb.carrier.core.Envelope.Proof.GOOD, atKarl.seal().proof());
+        String read = de.schliweb.carrier.core.Block.text(atKarl.blocks());
+        assertTrue(read, read.startsWith("Danke, Karl!") && read.contains("> Geheim: Gr\u00fc\u00dfe aus K\u00f6ln."));
+        // the copy one keeps is encrypted too
+        until("kept", () -> post.box("Sent").letters.size() == 1);
+        assertFalse(raw(post.box("Sent").letters.values().iterator().next().raw).contains("Danke"));
+    }
+
+    /** Without a key of one's own for the address that answers, nothing of a letter that came encrypted goes out with the answer. */
+    @Test
+    public void anAnswerThatCannotBeEncryptedQuotesNothing() throws Exception {
+        post.put("INBOX", fromKarl(), "", java.time.Instant.now().plusSeconds(60));
+        Desk desk = Carrier.desk(app);
+        // the letter opens with Erika's key, but this account writes as somebody else
+        desk.put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint())
+                .withSender(new Account.Sender("Erika Muster", "anders@example.org", "localhost", office.port(), post.fingerprint(), "Erika")), Post.PASSWORD);
+        desk.keys().keepOwnKey(file("erika-secret.asc"), "geheim-12345");
+        start();
+        until("listed", () -> rows() == 54);
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened", () -> app.getString(R.string.seal_opened).equals(text("seal-lock")));
+        assertTrue("who signed is not known here", text("seal-proof").startsWith(app.getString(R.string.seal_unknown_key, "").substring(0, 20)));
+        click("answer");
+        until("asked", () -> Asking.last() != null);
+        answer(android.content.DialogInterface.BUTTON_NEGATIVE);
+        assertTrue("not written then", view0("send") == null);
+        click("answer");
+        answer(android.content.DialogInterface.BUTTON_POSITIVE);
+        until("writing", () -> view0("send") != null);
+        assertEquals("Karl Beispiel <karl@example.org>", text("to"));
+        assertFalse(text("text"), text("text").contains("Geheim"));
+        until("nothing to protect it with", () -> view0("seals") != null && !view0("seals").isShown());
+    }
+
     /** What is marked on the screen, in the order it stands there. */
     private List<String> marked() {
         return onMain(() -> {

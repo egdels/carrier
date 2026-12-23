@@ -335,12 +335,72 @@ final class Workshop implements AutoCloseable, Digest.Maker {
         });
     }
 
+    /** Asked when a letter turns out to be encrypted or signed; may give null. What it gives is overwritten after use. */
+    private volatile java.util.function.Supplier<de.schliweb.carrier.pgp.Seals> keys = () -> null;
+
+    void setKeys(java.util.function.Supplier<de.schliweb.carrier.pgp.Seals> keys) {
+        this.keys = keys;
+    }
+
+    /** Whether the letter that is open was opened with the keys; then it is opened with them again if the process was lost. */
+    private boolean isOpenedSealed;
+
     /** Null if nothing can be made of it. */
     synchronized Letter open(byte[] raw) throws NoWorker {
         openedRaw = null;
+        isOpenedSealed = false;
         Letter letter = openNow(raw);
+        // Only a letter that needs them gets the keys into the process that reads it.
+        if (letter != null && (letter.seal().lock() == de.schliweb.carrier.core.Envelope.Lock.NO_KEY
+                || letter.seal().proof() == de.schliweb.carrier.core.Envelope.Proof.UNCHECKED)) {
+            Letter sealed = openSealed(raw);
+            if (sealed != null) {
+                letter = sealed;
+                isOpenedSealed = true;
+            }
+        }
         openedRaw = letter == null ? null : raw;
         return letter;
+    }
+
+    private Letter openSealed(byte[] raw) throws NoWorker {
+        de.schliweb.carrier.pgp.Seals known = keys.get();
+        if (known == null || known.own().isEmpty() && known.others().length == 0) {
+            return null;
+        }
+        List<byte[]> passwords = new ArrayList<>();
+        try {
+            for (de.schliweb.carrier.pgp.Seals.Own one : known.own()) {
+                java.nio.ByteBuffer encoded = java.nio.charset.StandardCharsets.UTF_8.encode(java.nio.CharBuffer.wrap(one.password()));
+                passwords.add(java.util.Arrays.copyOf(encoded.array(), encoded.limit())); // the buffer may be longer than what is in it
+                java.util.Arrays.fill(encoded.array(), (byte) 0);
+            }
+            start();
+            Line mine = line;
+            return within(patience, () -> {
+                mine.out.writeByte(Reader.OPEN_SEALED);
+                Wire.bytes(mine.out, raw);
+                mine.out.writeInt(known.own().size());
+                for (int i = 0; i < known.own().size(); i++) {
+                    Wire.bytes(mine.out, known.own().get(i).key());
+                    Wire.bytes(mine.out, passwords.get(i));
+                }
+                Wire.bytes(mine.out, known.others());
+                mine.out.flush();
+                return isYes(mine) ? Wire.letter(mine.in) : null;
+            });
+        } catch (IOException e) {
+            if (e instanceof NoWorker none) {
+                throw none;
+            }
+            return null;
+        } finally {
+            passwords.forEach(one -> java.util.Arrays.fill(one, (byte) 0));
+            for (de.schliweb.carrier.pgp.Seals.Own one : known.own()) {
+                java.util.Arrays.fill(one.key(), (byte) 0);
+                java.util.Arrays.fill(one.password(), (char) 0);
+            }
+        }
     }
 
     private Letter openNow(byte[] raw) throws NoWorker {
@@ -371,7 +431,7 @@ final class Workshop implements AutoCloseable, Digest.Maker {
             return false;
         }
         Line mine = line;
-        return mine != null && !mine.isLeft || openNow(openedRaw) != null;
+        return mine != null && !mine.isLeft || (isOpenedSealed ? openSealed(openedRaw) : openNow(openedRaw)) != null;
     }
 
     /** What is attached to the letter opened last; null if it cannot be had. */

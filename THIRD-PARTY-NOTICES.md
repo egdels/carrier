@@ -10,6 +10,9 @@ by the same author. The desktop packages contain, besides the app:
 | [Bouncy Castle](https://www.bouncycastle.org/java.html) 1.87 (`bcpg`, `bcprov`, `bcutil`), for OpenPGP | Bouncy Castle Licence (as the MIT licence) |
 | Microsoft C++ runtime files (Windows only, part of Java and JavaFX) | Microsoft Visual C++ Redistributable |
 
+The Android app contains Bouncy Castle 1.87 as well, and nothing else from outside; its licence is in the app
+as `META-INF/LICENSE.md`.
+
 The license texts are in the folder `legal` of the runtime. This software is based in part on the work of the
 Independent JPEG Group.
 

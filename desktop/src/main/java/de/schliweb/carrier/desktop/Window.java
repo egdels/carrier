@@ -1,5 +1,6 @@
 package de.schliweb.carrier.desktop;
 
+import de.schliweb.carrier.pgp.Keys;
 import static de.schliweb.carrier.desktop.Texts.text;
 
 import de.schliweb.carrier.core.Account;
@@ -1602,7 +1603,7 @@ final class Window {
             }
 
             @Override
-            public List<Desk.Found> findKeys(List<String> addresses) {
+            public List<Keys.Found> findKeys(List<String> addresses) {
                 return desk.findKeys(addresses);
             }
 

@@ -208,7 +208,9 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
 
     private static byte[] lines(byte[] armored) throws java.io.IOException {
         String text = new String(armored, StandardCharsets.US_ASCII).replace("\r\n", "\n").strip();
-        if (!text.startsWith("-----BEGIN PGP ") || !text.matches("[\\x20-\\x7e\\n]{1," + (200 << 20) + "}") || text.contains("\n--=_")) {
+        // Counted here and not by a pattern: Android's takes no number that large, and a long text overflows its stack.
+        boolean isPlain = !text.isEmpty() && text.length() <= 200 << 20 && text.chars().allMatch(c -> c == '\n' || c >= 0x20 && c <= 0x7e);
+        if (!text.startsWith("-----BEGIN PGP ") || !isPlain || text.contains("\n--=_")) {
             throw new java.io.IOException("not what a letter can carry");
         }
         return ascii(text.replace("\n", "\r\n") + "\r\n");

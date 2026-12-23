@@ -12,6 +12,7 @@ import android.os.Process;
 import de.schliweb.carrier.core.Digest;
 import de.schliweb.carrier.core.Letter;
 import de.schliweb.carrier.core.Wire;
+import de.schliweb.carrier.pgp.Seals;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
@@ -28,7 +29,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * it is handed. It is asked through one and answers through the other, as the desktop's does through its
  * standard input and output. See {@link Workshop} for the app's end.
  *
- * <p>Nothing of the app may be opened in this process: no file, no key.
+ * <p>Nothing of the app may be opened in this process: no file, no store. The OpenPGP keys come through the
+ * pipe, only with a letter that needs them, and are overwritten after it.
  */
 public final class Reader extends Service {
     static final int CONNECT = IBinder.FIRST_CALL_TRANSACTION;
@@ -38,6 +40,10 @@ public final class Reader extends Service {
     static final int OPEN = 2;
     static final int CONTENT = 3;
     static final int PICTURE = 4;
+    /** A letter that is encrypted or signed, with the keys for it. */
+    static final int OPEN_SEALED = 5;
+    static final int MOST_KEYS = 4 << 20;
+    static final int MOST_OWN = 50;
     static final int YES = 10;
     static final int NO = 11;
 
@@ -142,6 +148,39 @@ public final class Reader extends Service {
                         opened = Letter.open(raw);
                     } catch (RuntimeException | StackOverflowError e) {
                         // said below
+                    }
+                    out.writeByte(opened == null ? NO : YES);
+                    if (opened != null) {
+                        Wire.write(out, opened.letter());
+                    }
+                }
+                case OPEN_SEALED -> {
+                    opened = null;
+                    byte[] raw = Wire.bytes(in, MOST_BYTES);
+                    int count = in.readInt();
+                    if (count < 0 || count > MOST_OWN) {
+                        throw new IOException("too many keys");
+                    }
+                    List<Seals.Own> own = new ArrayList<>();
+                    for (int i = 0; i < count; i++) {
+                        byte[] key = Wire.bytes(in, MOST_KEYS);
+                        byte[] password = Wire.bytes(in, 1 << 12);
+                        java.nio.CharBuffer decoded = java.nio.charset.StandardCharsets.UTF_8.decode(ByteBuffer.wrap(password));
+                        own.add(new Seals.Own(key, java.util.Arrays.copyOf(decoded.array(), decoded.limit()))); // the buffer may be longer
+                        java.util.Arrays.fill(decoded.array(), (char) 0);
+                        java.util.Arrays.fill(password, (byte) 0);
+                    }
+                    byte[] others = Wire.bytes(in, MOST_KEYS);
+                    try {
+                        // What is opened is a letter from anybody again, and stays in this process.
+                        opened = Letter.open(raw, new Seals(own, others));
+                    } catch (RuntimeException | StackOverflowError e) {
+                        // said below
+                    } finally {
+                        for (Seals.Own one : own) {
+                            java.util.Arrays.fill(one.key(), (byte) 0);
+                            java.util.Arrays.fill(one.password(), (char) 0);
+                        }
                     }
                     out.writeByte(opened == null ? NO : YES);
                     if (opened != null) {

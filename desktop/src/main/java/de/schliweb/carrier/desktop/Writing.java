@@ -1,5 +1,6 @@
 package de.schliweb.carrier.desktop;
 
+import de.schliweb.carrier.pgp.Keys;
 import static de.schliweb.carrier.desktop.Texts.text;
 
 import de.schliweb.carrier.core.Address;
@@ -65,7 +66,7 @@ final class Writing {
         List<String> withoutKey(Draft draft) throws IOException;
 
         /** Asks the domains of these for their keys and keeps what they offer; waits for them. */
-        List<Desk.Found> findKeys(List<String> addresses);
+        List<Keys.Found> findKeys(List<String> addresses);
 
         /** It could not be sent or saved, and stays open. */
         void stays();
@@ -314,7 +315,7 @@ final class Writing {
             try {
                 List<String> missing = office.withoutKey(draft);
                 if (!missing.isEmpty() && isWritten && draft.canBeEncrypted()) {
-                    List<Desk.Found> offered = office.findKeys(missing);
+                    List<Keys.Found> offered = office.findKeys(missing);
                     if (!offered.isEmpty()) {
                         fetched.addAll(offered);
                         missing = office.withoutKey(draft);
@@ -344,7 +345,7 @@ final class Writing {
     }
 
     /** Keys fetched from the domains of those this letter goes to. */
-    private final List<Desk.Found> fetched = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<Keys.Found> fetched = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     /** The status says that a key is missing: no longer true once the letter is changed. */
     private boolean saysNoKey;

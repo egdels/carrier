@@ -1,5 +1,6 @@
 package de.schliweb.carrier.desktop;
 
+import de.schliweb.carrier.pgp.Keys;
 import static de.schliweb.carrier.desktop.Texts.text;
 
 import de.schliweb.carrier.core.Account;
@@ -287,7 +288,7 @@ class Dialogs {
                         try {
                             desk.keepOtherKeys(keyFile(chosen));
                             tell(said, text("keys.taken"), false);
-                        } catch (Desk.KeyRefused refused) {
+                        } catch (Keys.Refused refused) {
                             tell(said, refused(refused.problem), true);
                         } catch (IOException problem) {
                             tell(said, text("keys.problem", Show.problem(problem)), true);
@@ -305,7 +306,7 @@ class Dialogs {
         show(dialog);
     }
 
-    private static String refused(Desk.KeyProblem problem) {
+    private static String refused(Keys.Problem problem) {
         return switch (problem) {
             case NOT_A_KEY -> text("keys.refused.not_a_key");
             case NOT_PRIVATE -> text("keys.refused.not_private");
@@ -330,8 +331,8 @@ class Dialogs {
                 desk.keepOwnKey(keyFile(chosen), password);
                 tell(said, text("keys.own.taken"), false);
                 return;
-            } catch (Desk.KeyRefused refused) {
-                if (refused.problem == Desk.KeyProblem.WRONG_PASSWORD) {
+            } catch (Keys.Refused refused) {
+                if (refused.problem == Keys.Problem.WRONG_PASSWORD) {
                     Optional<String> typed = keyPassword();
                     if (typed.isPresent()) {
                         password = typed.get();

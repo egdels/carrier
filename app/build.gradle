@@ -25,8 +25,16 @@ android {
     // The core is compiled here once more instead of being a library: only so does lint notice what
     // the oldest Android does not have.
     sourceSets.main.java.directories.add('../core/src/main/java')
+    sourceSets.main.java.directories.add('../pgp/src/main/java') // OpenPGP, the same as on the computer
     sourceSets.androidTest.java.directories.add('../core/src/test/java')
     sourceSets.androidTest.java.directories.add('../core/src/testFixtures/java')
+    sourceSets.androidTest.java.directories.add('../pgp/src/test/java')
+    sourceSets.androidTest.resources.directories.add('../pgp/src/test/resources') // keys and letters made with GnuPG
+    packaging {
+        // What the three parts of Bouncy Castle each bring along under the same name; nothing of it is read.
+        resources.excludes += ['META-INF/versions/9/OSGI-INF/MANIFEST.MF', 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA']
+        resources.pickFirsts += ['META-INF/LICENSE.md', 'META-INF/NOTICE.md'] // the same in all three: its license goes along once
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -98,20 +106,30 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
     }
 }
 
-// The app has no dependencies, on purpose: nothing that sees letters and passwords comes from
-// outside this project and Android itself. JUnit only runs the tests and is not in the app.
-dependencies { androidTestImplementation 'junit:junit:4.13.2' }
+// The app has one dependency, on purpose: nothing else that sees letters and passwords comes from
+// outside this project and Android itself. OpenPGP is not written here but taken from Bouncy Castle, the
+// same version as on the computer; its checksums are in gradle/verification-metadata.xml. JUnit only runs
+// the tests and is not in the app.
+def bouncy = '1.87'
+dependencies {
+    implementation "org.bouncycastle:bcpg-jdk18on:$bouncy" // brings bcutil, which it needs
+    implementation "org.bouncycastle:bcprov-jdk18on:$bouncy"
+    androidTestImplementation 'junit:junit:4.13.2'
+}
 
-// Keeps it that way: the build fails if anything gets into the app.
+// Keeps it that way: the build fails if anything else gets into the app.
+def allowed = ['bcpg-jdk18on', 'bcprov-jdk18on', 'bcutil-jdk18on'].collect { "org.bouncycastle:$it:$bouncy".toString() }
 androidComponents.onVariants(androidComponents.selector().all()) { variant ->
     def runtime = variant.runtimeConfiguration
     def check = tasks.register("check${variant.name.capitalize()}HasNoDependencies") {
         // By the files, so that a .jar lying in the project counts as well.
         def found = runtime.incoming.artifacts.resolvedArtifacts
                 .map { it.collect { artifact -> artifact.id.displayName } }
+        def only = allowed
         doLast {
-            if (!found.get().isEmpty()) {
-                throw new GradleException("The app must not have dependencies: ${found.get()}")
+            def others = found.get().findAll { name -> !only.any { name.contains(it) } }
+            if (!others.isEmpty() || found.get().size() > only.size()) {
+                throw new GradleException("The app must not have dependencies but Bouncy Castle: ${found.get()}")
             }
         }
     }

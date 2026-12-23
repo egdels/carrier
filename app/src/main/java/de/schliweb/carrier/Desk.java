@@ -59,6 +59,8 @@ final class Desk implements AutoCloseable {
     private final byte[] key;
     private final FileChannel lockFile;
     private final Drafts drafts;
+    /** The OpenPGP keys, kept like the letters; their passwords are in the store the system's key protects. */
+    private final de.schliweb.carrier.pgp.Keys keys;
     private final Map<String, Collector> collectors = new LinkedHashMap<>();
     /** Accounts whose settings are not those their password was kept for. */
     private final Set<String> changedElsewhere = ConcurrentHashMap.newKeySet();
@@ -85,6 +87,23 @@ final class Desk implements AutoCloseable {
             }
             key = key();
             drafts = new Drafts(folder.resolve("drafts"), key);
+            keys = new de.schliweb.carrier.pgp.Keys(new de.schliweb.carrier.core.Keyring(folder.resolve("keys.bin"), key),
+                    new de.schliweb.carrier.pgp.Keys.Passwords() {
+                        @Override
+                        public String get(String name) {
+                            return secrets.get(name);
+                        }
+
+                        @Override
+                        public void put(String name, String value) throws IOException {
+                            secrets.put(name, value);
+                        }
+
+                        @Override
+                        public void remove(String name) throws IOException {
+                            secrets.remove(name);
+                        }
+                    });
             for (Account account : accounts()) {
                 open(account);
             }
@@ -247,6 +266,7 @@ final class Desk implements AutoCloseable {
                 listener.arrived(id, fresh);
             }
         });
+        collector.setSealer(keys.sealer());
         synchronized (this) {
             collectors.put(id, collector);
         }
@@ -294,6 +314,11 @@ final class Desk implements AutoCloseable {
             }
         }
         open(account);
+    }
+
+    /** The OpenPGP keys and what is done with them. */
+    de.schliweb.carrier.pgp.Keys keys() {
+        return keys;
     }
 
     /** What was written and is neither sent nor on the server. */

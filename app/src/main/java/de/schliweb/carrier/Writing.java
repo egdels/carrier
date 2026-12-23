@@ -56,6 +56,170 @@ final class Writing {
 
         /** Those one has written with whose name or address is like what was typed, the likeliest first. */
         List<Address> like(String typed);
+
+        /** Whether there is an OpenPGP key of one's own for the address this is written from. Not on the screen's thread. */
+        boolean canSeal();
+
+        /** Those of a draft there is no key for. */
+        List<String> withoutKey(Draft draft) throws IOException;
+
+        /** Asks the domains of these for their keys and keeps what they offer; waits for them. */
+        List<de.schliweb.carrier.pgp.Keys.Found> findKeys(List<String> addresses);
+    }
+
+    // ---- Signing and encrypting
+
+    private android.widget.CheckBox sign;
+    private android.widget.CheckBox encrypt;
+    private LinearLayout seals;
+    private TextView sealed;
+    private boolean isSigned;
+    private boolean isEncrypted;
+    /** Null until it is known whether there is a key of one's own to do it with. */
+    private Boolean canSeal;
+    private String sealedSaid = "";
+    private boolean isSealedFine;
+    private int askedKeys;
+    /** Keys fetched from the domains of those this letter goes to. */
+    private final List<de.schliweb.carrier.pgp.Keys.Found> fetched = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** Beside the keeping: other people's servers are waited for here. */
+    private final ExecutorService checking = Executors.newSingleThreadExecutor(run -> new Thread(run, "check keys"));
+    /** The status says that a key is missing: no longer true once the letter is changed. */
+    private boolean saysNoKey;
+
+    private void buildSeals(LinearLayout form) {
+        seals = new LinearLayout(screen);
+        seals.setTag("seals");
+        sign = new android.widget.CheckBox(screen);
+        sign.setText(R.string.write_sign);
+        sign.setTag("sign");
+        encrypt = new android.widget.CheckBox(screen);
+        encrypt.setText(R.string.write_encrypt);
+        encrypt.setTag("encrypt");
+        for (android.widget.CheckBox one : List.of(sign, encrypt)) {
+            one.setTextSize(16);
+            one.setMinHeight(Ui.dp(screen, 48));
+            one.setMinimumHeight(Ui.dp(screen, 48));
+            one.setPadding(Ui.dp(screen, 4), 0, Ui.dp(screen, 24), 0);
+            seals.addView(one);
+        }
+        sign.setChecked(isSigned);
+        encrypt.setChecked(isEncrypted);
+        sign.setOnCheckedChangeListener((box, is) -> {
+            isSigned = is;
+            changed();
+            checkKeys();
+        });
+        encrypt.setOnCheckedChangeListener((box, is) -> {
+            if (is == isEncrypted) {
+                return;
+            }
+            if (!is && begun.isEncrypted()) {
+                // What is quoted came encrypted: it does not go out readable without a word.
+                AlertDialog asked = new Asking(screen).setTitle(R.string.write_unprotect_title).setMessage(R.string.write_unprotect_words)
+                        .setNegativeButton(R.string.cancel, (dialog, which) -> encrypt.setChecked(true))
+                        .setPositiveButton(R.string.write_unprotect_yes, (dialog, which) -> {
+                            isEncrypted = false;
+                            changed();
+                            checkKeys();
+                        }).create();
+                asked.setOnCancelListener(dialog -> encrypt.setChecked(true));
+                asked.show();
+                return;
+            }
+            isEncrypted = is;
+            changed();
+            checkKeys();
+        });
+        form.addView(seals, Ui.wide());
+        sealed = Ui.aloud(Ui.text(screen, "", true));
+        sealed.setTag("sealed");
+        form.addView(sealed, Ui.wide());
+        showSeals();
+        if (canSeal == null) {
+            checking.execute(() -> {
+                boolean can;
+                try {
+                    can = office.canSeal();
+                } catch (RuntimeException e) {
+                    can = false;
+                }
+                boolean is = can;
+                MAIN.post(() -> {
+                    canSeal = is;
+                    showSeals();
+                    checkKeys();
+                });
+            });
+        }
+    }
+
+    /** The two are offered once there is a key to do it with; what was begun protected stays in sight without one. */
+    private void showSeals() {
+        boolean can = Boolean.TRUE.equals(canSeal);
+        seals.setVisibility(can || isSigned || isEncrypted ? View.VISIBLE : View.GONE);
+        if (Boolean.FALSE.equals(canSeal) && (isSigned || isEncrypted)) {
+            saySealed(screen.getString(R.string.write_nokey_own, begun.from().address()), false); // it stays as asked for, and is not sent
+        } else {
+            saySealed(sealedSaid, isSealedFine);
+        }
+    }
+
+    private void saySealed(String words, boolean isFine) {
+        sealedSaid = words;
+        isSealedFine = isFine;
+        sealed.setText(words);
+        sealed.setVisibility(words.isEmpty() ? View.GONE : View.VISIBLE);
+        // What was fetched is something to know, not something that is wrong.
+        Ui.bold(sealed, !isFine);
+        sealed.setTextColor(screen.getColor(isFine ? R.color.muted : R.color.error));
+    }
+
+    /** Says while writing whom there is no key for, and asks their domains for one; asked again whenever the draft is kept. */
+    private void checkKeys() {
+        int mine = ++askedKeys;
+        if (!Boolean.TRUE.equals(canSeal)) {
+            return;
+        }
+        if (!isEncrypted) {
+            saySealed("", false);
+            return;
+        }
+        Draft draft = draft();
+        // Once an address is written, and not for every letter of it.
+        boolean isWritten = !to.isFocused() && !cc.isFocused() && !bcc.isFocused();
+        android.content.Context words = screen.getApplicationContext();
+        checking.execute(() -> {
+            String said;
+            boolean isFine = false;
+            try {
+                List<String> without = office.withoutKey(draft);
+                if (!without.isEmpty() && isWritten && draft.canBeEncrypted()) {
+                    List<de.schliweb.carrier.pgp.Keys.Found> offered = office.findKeys(without);
+                    if (!offered.isEmpty()) {
+                        fetched.addAll(offered);
+                        without = office.withoutKey(draft);
+                    }
+                }
+                // What was fetched is said for as long as the letter goes to that address: one may want to compare it.
+                List<String> all = draft.recipients();
+                String taken = fetched.stream().filter(one -> all.stream().anyMatch(to -> to.equalsIgnoreCase(one.address())))
+                        .map(one -> words.getString(R.string.write_key_found, one.address(), one.address().substring(one.address().lastIndexOf('@') + 1),
+                                Ui.fingerprint(one.fingerprint()))).distinct().collect(java.util.stream.Collectors.joining("\n"));
+                isFine = draft.canBeEncrypted() && without.isEmpty();
+                said = !draft.canBeEncrypted() ? words.getString(R.string.write_bcc_encrypted)
+                        : without.isEmpty() ? taken : words.getString(R.string.write_nokey, String.join(", ", without)) + (taken.isEmpty() ? "" : "\n" + taken);
+            } catch (IOException | RuntimeException e) {
+                said = words.getString(R.string.write_nokey_own, draft.from().address());
+            }
+            String its = said;
+            boolean fine = isFine;
+            MAIN.post(() -> {
+                if (mine == askedKeys && isEncrypted && !isEnded) {
+                    saySealed(its, fine);
+                }
+            });
+        });
     }
 
     /** No more are offered: the keyboard leaves little room. */
@@ -128,6 +292,8 @@ final class Writing {
         this.isUnsure = isUnsure;
         id = before == null ? Draft.newId(begun.from()) : before;
         isChanged = before != null;
+        isSigned = begun.isSigned();
+        isEncrypted = begun.isEncrypted();
 
         for (Draft.File one : begun.files()) {
             take(one);
@@ -194,6 +360,7 @@ final class Writing {
         TextView from = Ui.text(screen, screen.getString(R.string.write_from) + ": " + begun.from(), true);
         from.setPadding(0, Ui.dp(screen, 4), 0, Ui.dp(screen, 8));
         form.addView(from, Ui.wide());
+        buildSeals(form);
         int people = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         to = field(form, R.string.write_to, written(now.to()), people, "to");
         cc = field(form, R.string.write_cc, written(now.cc()), people, "cc");
@@ -298,6 +465,7 @@ final class Writing {
             field.setOnFocusChangeListener((view, has) -> {
                 if (!has) {
                     offered.removeAllViews();
+                    checkKeys(); // the address is written: is there a key for it
                 }
             });
         }
@@ -368,6 +536,10 @@ final class Writing {
     // ---- Keeping
 
     private void changed() {
+        if (saysNoKey && !isSending) {
+            saysNoKey = false;
+            tell("", false);
+        }
         isChanged = true;
         if (!isKeepingSoon && !isEnded) {
             isKeepingSoon = true;
@@ -384,7 +556,7 @@ final class Writing {
     /** As it stands there now, finished or not. */
     private Draft draft() {
         return new Draft(begun.from(), read(to), read(cc), read(bcc), subject.getText().toString(), text.getText().toString(),
-                begun.answered(), begun.references(), List.copyOf(files));
+                begun.answered(), begun.references(), List.copyOf(files), isSigned, isEncrypted);
     }
 
     /** Gives what went wrong, or null if it is kept. */
@@ -392,6 +564,7 @@ final class Writing {
         MAIN.removeCallbacks(keepSoon);
         isKeepingSoon = false;
         Draft draft = draft();
+        checkKeys();
         return keeping.submit(() -> {
             try {
                 office.keep(draft, id, wasSending);
@@ -656,6 +829,10 @@ final class Writing {
             tell(screen.getString(R.string.write_badaddress, bad.get(0).toString()), true);
             return;
         }
+        if (isEncrypted && !read(bcc).isEmpty()) {
+            tell(screen.getString(R.string.write_bcc_encrypted), true);
+            return;
+        }
         if (!missing.isEmpty()) {
             new Asking(screen).setTitle(R.string.write_missing_title)
                     .setMessage(String.join("\n", missing) + "\n\n" + screen.getString(R.string.write_missing))
@@ -769,6 +946,10 @@ final class Writing {
             screen.say(screen.getString(R.string.write_unsure_title), screen.getString(R.string.write_unsure));
         } else if (problem instanceof Smtp.Stopped) {
             tell(screen.getString(R.string.write_stopped), false);
+        } else if (problem instanceof de.schliweb.carrier.core.Envelope.NoKey none) {
+            saysNoKey = true;
+            tell(screen.getString(R.string.write_failed, none.isOwn() ? screen.getString(R.string.write_nokey_own, begun.from().address())
+                    : screen.getString(R.string.write_nokey, String.join(", ", none.addresses()))), true);
         } else {
             tell(screen.getString(R.string.write_failed, problem instanceof Smtp.Refused refused && !refused.recipient().isEmpty()
                     ? screen.getString(R.string.write_refused, refused.recipient(), refused.getMessage())
@@ -789,6 +970,8 @@ final class Writing {
         }
         send.setEnabled(isOnItsWay ? !isStopping : is && loading == 0);
         send.setText(screen.getString(isOnItsWay ? R.string.write_stop : R.string.write_send));
+        sign.setEnabled(is);
+        encrypt.setEnabled(is);
         attach.setEnabled(is);
     }
 
