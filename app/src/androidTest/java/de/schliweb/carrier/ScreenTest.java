@@ -515,6 +515,73 @@ public class ScreenTest {
         until("nothing left here", () -> kept() == 0);
     }
 
+    private int offered(String tag) {
+        View all = view0(tag);
+        return all == null ? -1 : ((android.view.ViewGroup) all).getChildCount();
+    }
+
+    /**
+     * The system's own list for addresses filled every field that looked like one, and knew little. The fields
+     * are of no kind for it now, and the app offers those one has written with, for the field one types in.
+     */
+    @Test
+    public void addressesOneHasWrittenWithAreOfferedForTheFieldOneTypesIn() throws Exception {
+        Carrier.desk(app).put(withSender(), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        click("write");
+        until("writing", () -> view0("send") != null);
+        for (String tag : List.of("to", "cc", "bcc", "subject", "text")) {
+            assertEquals(tag, View.AUTOFILL_TYPE_NONE, view0(tag).getAutofillType());
+        }
+        EditText to = (EditText) view0("to");
+        // those one has written with are gathered beside the screen: typed again until they are there
+        until("offered", () -> { // asked on the screen's thread
+            if (offered("offers-to") >= 1) {
+                return true;
+            }
+            to.requestFocus();
+            to.setText("ann");
+            to.setSelection(3);
+            return false;
+        });
+        StringBuilder words = new StringBuilder();
+        collect(((android.view.ViewGroup) view0("offers-to")).getChildAt(0), words);
+        assertTrue("the name and the whole address: " + words, words.toString().contains("Anna") && words.toString().contains("anna@example.org"));
+        assertTrue(offered("offers-to") <= 4);
+        by.runOnMainSync(() -> ((android.view.ViewGroup) view0("offers-to")).getChildAt(0).performClick());
+        assertEquals("Anna <anna@example.org>, ", text("to"));
+        assertEquals("only the field one typed in", "", text("cc"));
+        assertEquals("", text("bcc"));
+        assertEquals(0, offered("offers-to"));
+        // a second one behind it; one's own address and a whole address are not offered
+        by.runOnMainSync(() -> {
+            to.append("an");
+            to.setSelection(to.length());
+        });
+        until("offered again", () -> offered("offers-to") >= 1);
+        by.runOnMainSync(() -> ((android.view.ViewGroup) view0("offers-to")).getChildAt(0).performClick());
+        assertEquals("Anna <anna@example.org>, Anna <anna@example.org>, ", text("to"));
+        by.runOnMainSync(() -> {
+            to.setText("erika");
+            to.setSelection(5);
+        });
+        by.waitForIdleSync();
+        assertEquals("not oneself", 0, offered("offers-to"));
+        // in another field, for that one
+        EditText cc = (EditText) view0("cc");
+        by.runOnMainSync(() -> {
+            cc.requestFocus();
+            cc.setText("ann");
+            cc.setSelection(3);
+        });
+        until("offered there", () -> offered("offers-cc") >= 1);
+        assertEquals("what is left behind offers nothing", 0, offered("offers-to"));
+        by.runOnMainSync(() -> ((android.view.ViewGroup) view0("offers-cc")).getChildAt(0).performClick());
+        assertEquals("Anna <anna@example.org>, ", text("cc"));
+        assertEquals("erika", text("to"));
+    }
+
     /** Nobody knows whether it went: it is said, kept as such, and not sent again without a question. */
     @Test
     public void whatMayHaveBeenSentIsNotSentAgainByItself() throws Exception {

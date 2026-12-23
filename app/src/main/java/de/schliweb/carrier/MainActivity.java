@@ -1704,7 +1704,29 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         private final Drafts.Spot replaced;
         private final String noAccount;
 
+        /** Those one has written with; null until they are gathered, which is not done on the screen's thread. */
+        private volatile de.schliweb.carrier.core.Contacts contacts;
+
+        @Override
+        public List<Address> like(String typed) {
+            de.schliweb.carrier.core.Contacts known = contacts;
+            return known == null ? List.of() : known.like(typed, 8);
+        }
+
         Counter(Desk from, Account account, String key, Drafts.Spot answered, Drafts.Spot replaced, String noAccount) {
+            List<String> own = from.collectors().stream().map(one -> one.account().sender()).filter(java.util.Objects::nonNull)
+                    .map(Account.Sender::address).toList();
+            List<de.schliweb.carrier.core.Shelf> shelves = from.collectors().stream().map(Collector::shelf).toList();
+            Thread gathering = new Thread(() -> {
+                try {
+                    contacts = new de.schliweb.carrier.core.Contacts(shelves, own);
+                } catch (RuntimeException e) {
+                    // then nothing is offered
+                }
+            }, "contacts");
+            gathering.setDaemon(true);
+            gathering.setPriority(Thread.MIN_PRIORITY);
+            gathering.start();
             this.from = from;
             this.account = account;
             this.key = key;

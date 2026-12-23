@@ -33,6 +33,16 @@ final class Ui {
         }
     }
 
+    /** What the theme has under this name, e.g. the answer of a row to a finger. */
+    static int resource(Context context, int attribute) {
+        TypedArray found = context.obtainStyledAttributes(new int[] {attribute});
+        try {
+            return found.getResourceId(0, 0);
+        } finally {
+            found.recycle();
+        }
+    }
+
     static TextView text(Context context, CharSequence words, boolean isSmall) {
         TextView view = new TextView(context);
         view.setTextSize(isSmall ? 14 : 16);
@@ -172,9 +182,18 @@ final class Ui {
         return how;
     }
 
-    /** A field whose words the keyboard shall not keep, and that no other app fills in. */
+    /**
+     * A field whose words the keyboard shall not keep, and that no other app fills in. Saying that it is not
+     * important for filling in is not enough: newer systems offer their own lists all the same, for anything that
+     * looks like an address, and fill every such field at once. A field of no kind is left alone.
+     */
     static android.widget.EditText input(Context context) {
-        android.widget.EditText field = new android.widget.EditText(context);
+        android.widget.EditText field = new android.widget.EditText(context) {
+            @Override
+            public int getAutofillType() {
+                return View.AUTOFILL_TYPE_NONE;
+            }
+        };
         field.setImeOptions(field.getImeOptions() | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         return field;

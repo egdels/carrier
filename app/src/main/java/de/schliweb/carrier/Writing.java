@@ -53,7 +53,15 @@ final class Writing {
 
         /** Into the folder for drafts. */
         void toServer(Draft draft, String id) throws IOException;
+
+        /** Those one has written with whose name or address is like what was typed, the likeliest first. */
+        List<Address> like(String typed);
     }
+
+    /** No more are offered: the keyboard leaves little room. */
+    private static final int MOST_OFFERS = 4;
+    /** Under each field for addresses, what is offered for it. */
+    private final java.util.Map<EditText, LinearLayout> offers = new java.util.HashMap<>();
 
     private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
 
@@ -270,7 +278,91 @@ final class Writing {
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         field.setText(value);
         field.setTag(tag);
+        if ((type & InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS) != 0) {
+            LinearLayout offered = Ui.column(screen);
+            offered.setTag("offers-" + tag);
+            form.addView(offered, Ui.wide());
+            offers.put(field, offered);
+            field.addTextChangedListener(new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence was, int start, int count, int after) {}
+
+                @Override
+                public void onTextChanged(CharSequence is, int start, int before, int count) {}
+
+                @Override
+                public void afterTextChanged(Editable is) {
+                    field.post(() -> offer(field)); // once the caret has moved as well
+                }
+            });
+            field.setOnFocusChangeListener((view, has) -> {
+                if (!has) {
+                    offered.removeAllViews();
+                }
+            });
+        }
         return field;
+    }
+
+    // ---- Addresses one has written with before
+
+    /** Where the address begins that the caret is in; commas within quotes are part of a name. */
+    private static int start(EditText field) {
+        int start = 0;
+        boolean isQuoted = false;
+        String text = field.getText().toString();
+        for (int i = 0; i < Math.min(Math.max(field.getSelectionEnd(), 0), text.length()); i++) {
+            isQuoted ^= text.charAt(i) == '"';
+            start = text.charAt(i) == ',' && !isQuoted ? i + 1 : start;
+        }
+        return start;
+    }
+
+    private void offer(EditText field) {
+        LinearLayout offered = offers.get(field);
+        offered.removeAllViews();
+        if (!field.isFocused() || !field.isEnabled()) {
+            return;
+        }
+        String text = field.getText().toString();
+        int start = start(field);
+        String typed = text.substring(start, Math.min(Math.max(field.getSelectionEnd(), start), text.length())).strip();
+        // A whole address needs no offer, and the only ones left would be longer ones that begin like it.
+        List<Address> whole = Draft.addresses(typed);
+        if (typed.length() < 2 || typed.contains(">") || whole.size() == 1 && Draft.isGood(whole.get(0))) {
+            return;
+        }
+        office.like(typed).stream().filter(one -> !one.address().equalsIgnoreCase(typed)).limit(MOST_OFFERS).forEach(one -> {
+            // The name and, always and whole, the address: a name can be anything.
+            LinearLayout row = Ui.column(screen);
+            row.setMinimumHeight(Ui.dp(screen, 56));
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(Ui.dp(screen, 72), Ui.dp(screen, 8), 0, Ui.dp(screen, 8)); // under the field, not under what it is called
+            row.setBackgroundResource(Ui.resource(screen, android.R.attr.selectableItemBackground));
+            row.setTag("offer");
+            row.setFocusable(true);
+            row.setContentDescription(Draft.written(List.of(one)));
+            if (!one.name().isEmpty()) {
+                row.addView(Ui.text(screen, one.name(), false), Ui.wide());
+            }
+            row.addView(Ui.text(screen, one.address(), !one.name().isEmpty()), Ui.wide());
+            row.setOnClickListener(view -> take(field, one));
+            offered.addView(row, Ui.wide());
+        });
+    }
+
+    /** In place of what was typed of it; what stands behind the caret up to the next comma belongs to it. */
+    private void take(EditText field, Address one) {
+        Editable text = field.getText();
+        int start = start(field);
+        int end = Math.max(start, Math.min(Math.max(field.getSelectionEnd(), 0), text.length()));
+        while (end < text.length() && text.charAt(end) != ',') {
+            end++;
+        }
+        String its = (start == 0 ? "" : " ") + Draft.written(List.of(one)) + (end == text.length() ? ", " : "");
+        text.replace(start, end, its);
+        field.setSelection(Math.min(start + its.length(), field.length()));
+        offers.get(field).removeAllViews();
     }
 
     // ---- Keeping
