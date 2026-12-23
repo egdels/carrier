@@ -1,0 +1,62 @@
+# Builds and tests on all systems. The installers are not signed. The actions are fixed to one state
+# each, so that nobody can slip in another one under the same name.
+name: Build
+on:
+  push:
+    branches: ['**'] # a tag is tested by the release itself
+  pull_request:
+  workflow_dispatch:
+  schedule: # also without any change: newer versions of Java and the systems may break something
+    - cron: '17 4 1 * *'
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          check-latest: true
+          verify-signature: true
+      - uses: ./.github/actions/maven-central-mirror
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fakeroot xvfb libgtk-3-0
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a ./gradlew :core:build :pgp:build :desktop:build :desktop:installer -Ptrial=${{ github.workspace }}/build/trial
+      - if: runner.os == 'Windows'
+        run: ./gradlew :core:build :pgp:build :desktop:build :desktop:installer -Ptrial=${{ github.workspace }}/build/trial
+      - if: runner.os == 'macOS'
+        run: ./gradlew :core:build :pgp:build :desktop:build :desktop:installer
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.os }}
+          path: |
+            desktop/build/installer
+            build/trial
+            */build/reports/tests
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          check-latest: true
+          verify-signature: true
+      - uses: ./.github/actions/maven-central-mirror
+      - run: ./gradlew :core:build :pgp:build :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest

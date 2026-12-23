@@ -91,6 +91,17 @@ JDK 25.0.5.1 or newer. JavaFX is the only foreign code in the app, and Bouncy Ca
     ./gradlew :desktop:appImage         # desktop/build/app
     ./gradlew :desktop:installer        # .dmg, .msi or .deb
 
+**Releases.** Pushing a tag such as `v1.4.0` builds the packages for Android, Windows, Linux and macOS and puts
+them on GitHub, see `.github/workflows/release.yml`; `v1.4.0-rc1` makes a pre-release. The key for signing the
+Android app is in the environment `release` and never in the same job as the build. Only what is on `main` gets
+signed, and only with the certificate in `app/certificate.sha256`. Every release has `SHA256SUMS` and a proof that
+GitHub built the files from this repository:
+
+    gh attestation verify <file> --repo egdels/carrier \
+        --signer-workflow egdels/carrier/.github/workflows/release.yml --source-ref refs/tags/v<version>
+
+What to do if something goes wrong with a release is in `SECURITY.md`.
+
 `-Ptrial=<folder>` puts pictures of the window there; `:core:test --tests '*measure' -Pmeasure -i` measures the search.
 `-Dcarrier.data=<folder>` keeps the data elsewhere, `-Dcarrier.passwords=memory` leaves the keychain alone.
 

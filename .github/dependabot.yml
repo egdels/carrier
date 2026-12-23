@@ -1,0 +1,12 @@
+# Only suggestions: what is new is looked at before it is taken over. For Gradle the checksums in
+# gradle/verification-metadata.xml have to be renewed by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: monthly

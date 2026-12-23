@@ -1,0 +1,165 @@
+# A tag such as v1.0.0 makes a release with packages for Android, Windows, Linux and macOS; one with
+# a dash, such as v1.0.0-rc1, a pre-release. Started by hand it only builds and signs, to try that out.
+#
+# The signing key is only in the job "sign", which runs nothing from the project or its build tools.
+# It belongs to the environment "release", which only main and tags may use, after being asked; see
+# SECURITY.md.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Only what is on main gets signed
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||
+            { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+      - if: github.ref_type == 'tag'
+        name: The tag has to fit the version in gradle.properties
+        run: |
+          version=$(sed -n 's/^appVersion=//p' gradle.properties)
+          tag=${GITHUB_REF_NAME#v}
+          test "${tag%%-*}" = "$version" || { echo "::error::$GITHUB_REF_NAME is not $version"; exit 1; }
+  desktop:
+    needs: version
+    strategy:
+      fail-fast: false # one that fails can be started again without the others
+      matrix:
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          check-latest: true
+          verify-signature: true
+      - uses: ./.github/actions/maven-central-mirror
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fakeroot xvfb libgtk-3-0
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a ./gradlew :core:build :pgp:build :desktop:build :desktop:installer
+      - if: runner.os != 'Linux'
+        run: ./gradlew :core:build :pgp:build :desktop:build :desktop:installer
+      - shell: bash
+        run: |
+          mkdir packages
+          cp desktop/build/installer/* packages/
+          ls -l packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.os }}
+          path: packages
+          if-no-files-found: error
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          check-latest: true
+          verify-signature: true
+      - uses: ./.github/actions/maven-central-mirror
+      - run: ./gradlew :core:build :pgp:build :app:lintRelease :app:assembleRelease
+      - run: |
+          version=$(sed -n 's/^appVersion=//p' gradle.properties)
+          mkdir unsigned
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "unsigned/Carrier-$version.apk"
+          # Which certificate it has to be.
+          cp app/certificate.sha256 unsigned/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: unsigned
+          if-no-files-found: error
+  sign:
+    needs: android
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: apk
+      - name: Sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+        run: |
+          key=$RUNNER_TEMP/key
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          printf %s "$KEYSTORE_BASE64" | base64 --decode > "$key"
+          tools=$ANDROID_HOME/build-tools
+          signer=$tools/$(ls "$tools" | grep -E '^[0-9.]+$' | sort -V | tail -1)/apksigner
+          test -x "$signer"
+          for apk in apk/*.apk; do
+            "$signer" sign --ks "$key" --ks-key-alias "$SIGNING_KEY_ALIAS" \
+              --ks-pass env:SIGNING_STORE_PASSWORD --key-pass env:SIGNING_KEY_PASSWORD "$apk"
+            "$signer" verify --print-certs "$apk" > certificate
+            cat certificate
+            found=$(sed -n 's/^.*certificate SHA-256 digest: //p' certificate | sort -u)
+            expected=$(tr -d '[:space:]' < apk/certificate.sha256)
+            if [ "$found" != "$expected" ]; then
+              message="The certificate is $found, but app/certificate.sha256 says '$expected'"
+              if [ -n "$expected" ] || [ "$GITHUB_REF_TYPE" = tag ]; then
+                echo "::error::$message"
+                exit 1
+              fi
+              echo "::warning::$message"
+            fi
+          done
+          rm -f apk/certificate.sha256
+          rm -f apk/*.idsig
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-android
+          path: apk
+          if-no-files-found: error
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [desktop, sign]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write # for the proof of origin
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: packages
+      - name: Checksums
+        run: cd packages && sha256sum * > ../SHA256SUMS && mv ../SHA256SUMS . && cat SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: packages/SHA256SUMS
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          kind=$(case "$GITHUB_REF_NAME" in *-*) echo --prerelease;; esac)
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --generate-notes $kind packages/*

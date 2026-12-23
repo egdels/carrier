@@ -1,0 +1,13 @@
+name: Use a mirror of Maven Central
+description: >-
+  Lets Gradle ask Google's mirror of Maven Central first, which turns away build computers now and
+  then, as they share their addresses with many others. What the mirror does not have still comes from
+  Maven Central, and everything needs the checksum in gradle/verification-metadata.xml all the same.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        mkdir -p ~/.gradle/init.d
+        cp "$GITHUB_ACTION_PATH/mirror.gradle" ~/.gradle/init.d/
