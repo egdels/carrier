@@ -127,6 +127,9 @@
     <string name="write_subject">Subject</string>
     <string name="write_send">Send</string>
     <string name="write_detach">Remove “%1$s” again</string>
+    <string name="write_stop">Stop</string>
+    <string name="write_stopping">Stopping …</string>
+    <string name="write_stopped">Stopped. The letter was not sent.</string>
     <string name="write_sending">Sending …</string>
     <string name="write_wait">The letter is being sent. One moment, please.</string>
     <string name="write_sent">Sent</string>

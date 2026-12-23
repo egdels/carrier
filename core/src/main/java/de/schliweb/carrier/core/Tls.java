@@ -116,6 +116,15 @@ public final class Tls {
 
     /** @param pin the fingerprint of the certificate the user has accepted, or empty */
     static SSLSocket connect(String host, int port, String pin, int timeout) throws IOException {
+        return connect(host, port, pin, timeout, below -> { });
+    }
+
+    /**
+     * @param below is given the connection underneath, before anything is said: closing that one ends
+     *     at once whatever waits, also a write that the encrypted one would wait for
+     */
+    static SSLSocket connect(String host, int port, String pin, int timeout, java.util.function.Consumer<Socket> below)
+            throws IOException {
         Trust trust = new Trust(pin);
         SSLContext context;
         try {
@@ -125,6 +134,7 @@ public final class Tls {
             throw new IOException(e);
         }
         Socket plain = new Socket();
+        below.accept(plain);
         try {
             plain.connect(new InetSocketAddress(host, port), timeout);
             plain.setSoTimeout(timeout);

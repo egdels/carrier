@@ -541,6 +541,36 @@ public class ScreenTest {
         assertEquals(tried, office.commands.stream().filter(one -> one.startsWith("MAIL FROM")).count());
     }
 
+    /** A server that takes nothing any more: the button to send is the one to stop, and it is said honestly what became of the letter. */
+    @Test
+    public void sendingCanBeStopped() throws Exception {
+        post.box("Sent", "\\Sent");
+        office.takesNothing = true;
+        try {
+            Carrier.desk(app).put(withSender(), Post.PASSWORD);
+            start();
+            until("listed", () -> rows() == 53);
+            click("write");
+            until("writing", () -> view0("send") != null);
+            assertEquals(app.getString(R.string.write_send), text("send"));
+            type("to", "karl@example.org");
+            type("subject", "Halt");
+            click("send");
+            until("on its way", () -> office.commands.contains("DATA") && app.getString(R.string.write_stop).equals(text("send")));
+            Thread.sleep(300);
+            assertEquals(app.getString(R.string.write_sending), text("status"));
+            click("send");
+            // So small a letter was handed over whole before the server fell silent: nobody knows then, and that is said.
+            until("said", () -> app.getString(R.string.write_unsure_short).equals(text("status")));
+            answer(android.content.DialogInterface.BUTTON_POSITIVE);
+            assertEquals("the button sends again", app.getString(R.string.write_send), text("send"));
+            assertEquals(0, office.taken.size());
+            assertTrue(post.box("Sent").letters.isEmpty());
+        } finally {
+            office.takesNothing = false;
+        }
+    }
+
     /** What is written is kept while it is written, offered after the app was ended, and can go to the server's drafts. */
     @Test
     public void whatIsWrittenSurvivesAndGoesToTheDrafts() throws Exception {

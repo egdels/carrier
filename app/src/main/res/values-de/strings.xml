@@ -126,6 +126,9 @@
     <string name="write_subject">Betreff</string>
     <string name="write_send">Senden</string>
     <string name="write_detach">„%1$s“ wieder entfernen</string>
+    <string name="write_stop">Abbrechen</string>
+    <string name="write_stopping">Wird abgebrochen …</string>
+    <string name="write_stopped">Abgebrochen. Die Mail wurde nicht gesendet.</string>
     <string name="write_sending">Wird gesendet …</string>
     <string name="write_wait">Die Mail wird gerade gesendet. Bitte einen Moment.</string>
     <string name="write_sent">Gesendet</string>

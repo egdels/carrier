@@ -39,6 +39,8 @@ Anybody can send a letter, so every letter is taken for hostile.
 - **To all or to nobody**: if the server refuses one address, the letter is not handed over, and the app names it.
 - **Never twice by itself**: if the connection breaks after the whole letter was handed over, nobody can know whether
   it was sent. The app says just that and leaves the choice to you. Another try has the same `Message-ID`.
+- **Sending can be stopped**, and a server that takes nothing for a minute is left. Before the whole letter is handed
+  over that means "not sent"; after it, nobody can know, and the app says that instead.
 - **Answers** go where the letter asks for (`Reply-To`). If that is another address, it is said above the letter, and
   the full address stands in the window before anything is sent.
 - **Nobody is left out silently**: what cannot be read for sure in the fields for addresses, a missing comma for

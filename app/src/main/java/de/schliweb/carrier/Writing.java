@@ -39,6 +39,9 @@ final class Writing {
     interface Office {
         void send(Draft draft, String id) throws IOException;
 
+        /** Ends a sending that is under way; does not wait. {@link #send} then fails, with what became of the letter. */
+        void stop(String id);
+
         /** Once more, after {@link Collector.NoCopy}. */
         void copy(Draft draft, String id) throws IOException;
 
@@ -96,6 +99,9 @@ final class Writing {
     /** The same however often it is tried: many servers then notice a letter that comes twice. */
     private final String id;
     private boolean isSending;
+    /** The letter is on its way to the server: the button to send is the one to stop it. */
+    private boolean isOnItsWay;
+    private boolean isStopping;
     private int loading;
     private final List<String> missing = new ArrayList<>();
     private boolean isChanged;
@@ -493,6 +499,17 @@ final class Writing {
     // ---- Sending
 
     private void send() {
+        if (isOnItsWay) {
+            if (!isStopping) {
+                isStopping = true;
+                enable(false);
+                tell(screen.getString(R.string.write_stopping), false);
+                Thread stopping = new Thread(() -> office.stop(id), "stop sending");
+                stopping.setDaemon(true);
+                stopping.start();
+            }
+            return;
+        }
         if (isSending || loading > 0 || isEnded) {
             return;
         }
@@ -554,6 +571,8 @@ final class Writing {
         Draft draft = draft();
         Future<Exception> kept = keep(true); // if the app ends now, nobody knows whether it was sent
         isSending = true;
+        isOnItsWay = true;
+        isStopping = false;
         enable(false);
         tell(screen.getString(R.string.write_sending), false);
         // Once, and never again by itself. Not a daemon: a letter on its way is not cut off.
@@ -596,6 +615,10 @@ final class Writing {
     }
 
     private void sent(Draft draft, Exception problem) {
+        if (isOnItsWay) { // what comes now, the copy, is after the sending
+            isOnItsWay = false;
+            enable(false);
+        }
         if (problem != null && !isShown()) {
             // Nobody is there to be told or asked. It stays as it is, marked as being sent if nobody knows,
             // and is said when a screen comes; if the app ends before, it is offered above the list.
@@ -632,6 +655,8 @@ final class Writing {
         if (problem instanceof Smtp.Unsure) {
             tell(screen.getString(R.string.write_unsure_short), true);
             screen.say(screen.getString(R.string.write_unsure_title), screen.getString(R.string.write_unsure));
+        } else if (problem instanceof Smtp.Stopped) {
+            tell(screen.getString(R.string.write_stopped), false);
         } else {
             tell(screen.getString(R.string.write_failed, problem instanceof Smtp.Refused refused && !refused.recipient().isEmpty()
                     ? screen.getString(R.string.write_refused, refused.recipient(), refused.getMessage())
@@ -650,7 +675,8 @@ final class Writing {
         for (int i = 0; i < attached.getChildCount(); i++) {
             attached.getChildAt(i).setEnabled(is);
         }
-        send.setEnabled(is && loading == 0);
+        send.setEnabled(isOnItsWay ? !isStopping : is && loading == 0);
+        send.setText(screen.getString(isOnItsWay ? R.string.write_stop : R.string.write_send));
         attach.setEnabled(is);
     }
 

@@ -1494,6 +1494,14 @@ final class Window {
                 sent(collector);
             }
 
+            @Override
+            public void stop(String id) {
+                Collector collector = desk == null ? null : desk.collector(account.id());
+                if (collector != null) {
+                    collector.stopSending(id);
+                }
+            }
+
             private volatile boolean isDone;
 
             @Override

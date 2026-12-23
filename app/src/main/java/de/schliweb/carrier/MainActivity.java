@@ -1705,6 +1705,14 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         }
 
         @Override
+        public void stop(String id) {
+            Collector collector = from.collector(account.id());
+            if (collector != null) {
+                collector.stopSending(id);
+            }
+        }
+
+        @Override
         public void send(Draft draft, String id) throws IOException {
             Collector collector = collector();
             try {

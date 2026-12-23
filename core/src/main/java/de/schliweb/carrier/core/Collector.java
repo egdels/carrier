@@ -1377,7 +1377,18 @@ public final class Collector implements Closeable {
             throw new IOException("no password");
         }
         java.time.Instant now = java.time.Instant.now();
-        Smtp.send(account, new String(secret), draft.recipients(), draft.message(id, now, false));
+        stopped.remove(id);
+        try {
+            Smtp.send(account, new String(secret), draft.recipients(), draft.message(id, now, false), smtp -> {
+                sending.put(id, smtp);
+                if (stopped.contains(id)) {
+                    smtp.stop(); // said while the connection was being made
+                }
+            });
+        } finally {
+            sending.remove(id);
+            stopped.remove(id);
+        }
         if (folder("sent") == null) {
             throw new NoCopy(null);
         }
@@ -1388,6 +1399,22 @@ public final class Collector implements Closeable {
         } catch (RuntimeException | OutOfMemoryError e) {
             // It is sent. Said as "not sent", it would be sent again.
             throw new NoCopy(new IOException(e));
+        }
+    }
+
+    private final java.util.Map<String, Smtp> sending = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> stopped = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Ends the sending of this letter, from another thread; does not wait. {@link #send} then fails with
+     * {@link Smtp.Stopped} if the letter was not handed over whole, and with {@link Smtp.Unsure} if it was.
+     * Once it is sent, nothing happens.
+     */
+    public void stopSending(String id) {
+        stopped.add(id);
+        Smtp smtp = sending.get(id);
+        if (smtp != null) {
+            smtp.stop();
         }
     }
 

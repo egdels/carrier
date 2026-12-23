@@ -62,6 +62,15 @@ public final class Smtp implements Closeable {
         }
     }
 
+    /** Somebody said stop before everything was handed over. Nothing was sent. */
+    public static final class Stopped extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        Stopped(Throwable cause) {
+            super("stopped, nothing was sent", cause);
+        }
+    }
+
     record Reply(int code, List<String> lines) {}
 
     private static final int MOST_LINES = 200;
@@ -71,7 +80,14 @@ public final class Smtp implements Closeable {
     /** After a letter a server may look at it for a while. */
     static volatile int timeoutForLetter = 5 * 60_000;
 
+    /** A letter is handed over in pieces of this size, so that it can be seen whether it still moves. */
+    private static final int PIECE = 1 << 16;
+
     private final SSLSocket socket;
+    private volatile java.net.Socket below;
+    private volatile boolean isStopped;
+    private volatile boolean isStuck;
+    private volatile long moved;
     private final InputStream in;
     private final OutputStream out;
     private final Set<String> can = new TreeSet<>();
@@ -79,7 +95,7 @@ public final class Smtp implements Closeable {
 
     Smtp(Account account, String password) throws IOException {
         Account.Sender sender = account.sender();
-        socket = Tls.connect(sender.host(), sender.port(), sender.pin(), 20_000);
+        socket = Tls.connect(sender.host(), sender.port(), sender.pin(), 20_000, plain -> below = plain);
         try {
             socket.setSoTimeout(timeout);
             in = new BufferedInputStream(socket.getInputStream());
@@ -108,9 +124,88 @@ public final class Smtp implements Closeable {
     }
 
     static void send(Account account, String password, List<String> recipients, byte[] message) throws IOException {
+        send(account, password, recipients, message, smtp -> { });
+    }
+
+    /** @param opened is given the connection once one is in, so that {@link #stop} can be called from elsewhere */
+    static void send(Account account, String password, List<String> recipients, byte[] message,
+            java.util.function.Consumer<Smtp> opened) throws IOException {
         try (Smtp smtp = new Smtp(account, password)) {
+            opened.accept(smtp);
             smtp.send(Draft.exact(account.sender().address()), recipients, message);
             smtp.leave();
+        }
+    }
+
+    /**
+     * Ends it from another thread, at once. Before everything is handed over the server throws away what it
+     * has, and sending fails with {@link Stopped}; after that with {@link Unsure}, as nobody can know.
+     */
+    void stop() {
+        isStopped = true;
+        cut();
+    }
+
+    private void cut() {
+        try {
+            java.net.Socket plain = below;
+            if (plain != null) {
+                plain.close(); // the encrypted one would wait for the write that hangs
+            }
+        } catch (IOException e) {
+            // closed is closed
+        }
+    }
+
+    /** The letter itself. A write does not end by itself when nobody takes it: somebody has to watch. */
+    private void hand(byte[] message) throws IOException {
+        moved = System.nanoTime();
+        Thread guard = new Thread(() -> {
+            try {
+                while (true) {
+                    Thread.sleep(Math.max(10, Math.min(1000, timeout / 4)));
+                    if (System.nanoTime() - moved > timeout * 1_000_000L) {
+                        isStuck = true;
+                        cut();
+                        return;
+                    }
+                }
+            } catch (InterruptedException e) {
+                // done
+            }
+        }, "sending guard");
+        guard.setDaemon(true);
+        guard.start();
+        try {
+            // A dot alone in a line is the end, so one at a line's beginning is doubled.
+            int start = 0;
+            for (int i = 0; i < message.length; i++) {
+                if (message[i] == '.' && (i == 0 || message[i - 1] == '\n')) {
+                    put(message, start, i);
+                    out.write('.');
+                    start = i;
+                }
+            }
+            put(message, start, message.length);
+            if (message.length < 2 || message[message.length - 1] != '\n') {
+                out.write('\r');
+                out.write('\n');
+            }
+            out.flush(); // if the line breaks until here, the server throws away what it has
+        } catch (IOException e) {
+            if (isStuck) {
+                throw (IOException) new java.net.SocketTimeoutException("the server does not take the letter").initCause(e);
+            }
+            throw e;
+        } finally {
+            guard.interrupt();
+        }
+    }
+
+    private void put(byte[] message, int from, int to) throws IOException {
+        for (int at = from; at < to; at += PIECE) {
+            out.write(message, at, Math.min(PIECE, to - at));
+            moved = System.nanoTime();
         }
     }
 
@@ -137,6 +232,19 @@ public final class Smtp implements Closeable {
     }
 
     private void send(String from, List<String> recipients, byte[] message) throws IOException {
+        try {
+            begin(from, recipients, message);
+            hand(message);
+        } catch (IOException e) {
+            if (isStopped) {
+                throw new Stopped(e);
+            }
+            throw e;
+        }
+        end();
+    }
+
+    private void begin(String from, List<String> recipients, byte[] message) throws IOException {
         if (from.isEmpty() || recipients.isEmpty() || recipients.contains("")) {
             throw new IOException("a wrong address");
         }
@@ -156,21 +264,10 @@ public final class Smtp implements Closeable {
             }
         }
         expect(ask("DATA"), 354, "");
-        // A dot alone in a line is the end, so one at a line's beginning is doubled.
-        int start = 0;
-        for (int i = 0; i < message.length; i++) {
-            if (message[i] == '.' && (i == 0 || message[i - 1] == '\n')) {
-                out.write(message, start, i - start);
-                out.write('.');
-                start = i;
-            }
-        }
-        out.write(message, start, message.length - start);
-        if (message.length < 2 || message[message.length - 1] != '\n') {
-            out.write('\r');
-            out.write('\n');
-        }
-        out.flush(); // if the line breaks until here, the server throws away what it has
+    }
+
+    private void end() throws IOException {
+        Reply reply;
         try {
             socket.setSoTimeout(timeoutForLetter);
             reply = ask(".");

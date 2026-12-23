@@ -219,6 +219,78 @@ public class SendTest {
         assertEquals(1, office.taken.size());
     }
 
+    /** A write has no end of its own: without somebody watching, the app would say "sending" for ever. */
+    @Test
+    public void aServerThatTakesNothingAnyMoreIsLeft() throws Exception {
+        byte[] message = new byte[30_000_000]; // more than the system keeps on the way, and not too much for a phone
+        java.util.Arrays.fill(message, (byte) 'x');
+        office.abilities = "AUTH PLAIN";
+        office.takesNothing = true;
+        int before = Smtp.timeout;
+        Smtp.timeout = 400;
+        try {
+            long start = System.nanoTime();
+            IOException e = assertThrows(IOException.class, () -> Smtp.send(account(), Post.PASSWORD, List.of("a@b"), message));
+            assertTrue(e.toString(), e instanceof java.net.SocketTimeoutException);
+            assertTrue("soon", System.nanoTime() - start < 20_000_000_000L);
+            assertEquals(0, office.taken.size());
+        } finally {
+            Smtp.timeout = before;
+            office.takesNothing = false;
+        }
+    }
+
+    @Test
+    public void sendingCanBeStopped() throws Exception {
+        post.box("Sent Items");
+        office.abilities = "AUTH PLAIN";
+        office.takesNothing = true;
+        try (Collector collector = new Collector(account(), Post.PASSWORD, folder.newFolder().toPath(), new byte[32],
+                letters -> letters.stream().map(Digest::of).toList(), new Collector.Listener() {
+                    @Override
+                    public void state(Collector.State state) {}
+
+                    @Override
+                    public void changed() {}
+                })) {
+            collector.start();
+            until(() -> collector.state().doing() == Collector.Doing.WAITING);
+            byte[] content = new byte[20_000_000];
+            Draft draft = draft("a@example.org", "x", "x", new Draft.File("a.bin", "application/octet-stream", content));
+            String id = Draft.newId(ME);
+            java.util.concurrent.atomic.AtomicReference<Throwable> said = new java.util.concurrent.atomic.AtomicReference<>();
+            Thread sender = new Thread(() -> {
+                try {
+                    collector.send(draft, id);
+                    said.set(new AssertionError("sent"));
+                } catch (Throwable e) {
+                    said.set(e);
+                }
+            });
+            sender.start();
+            until(() -> office.commands.contains("DATA"));
+            Thread.sleep(300); // it hangs in the letter by now
+            assertTrue(sender.isAlive());
+            collector.stopSending("another one"); // means nothing to this one
+            Thread.sleep(100);
+            assertTrue(sender.isAlive());
+            long start = System.nanoTime();
+            collector.stopSending(id);
+            sender.join(10_000);
+            assertFalse("it ends at once", sender.isAlive());
+            assertTrue("did not wait", System.nanoTime() - start < 5_000_000_000L);
+            assertTrue(String.valueOf(said.get()), said.get() instanceof Smtp.Stopped);
+            assertEquals(0, office.taken.size());
+            assertEquals("no copy of what was not sent", 0, post.commands.stream().filter(c -> c.startsWith("APPEND")).count());
+            // and the same letter goes afterwards
+            office.takesNothing = false;
+            collector.send(draft("a@example.org", "x", "x"), id);
+            assertEquals(1, office.taken.size());
+        } finally {
+            office.takesNothing = false;
+        }
+    }
+
     @Test
     public void onlyTheAcceptedCertificateIsGoodForSendingToo() throws Exception {
         Account strange = account().withSender(account().sender().withPin(""));

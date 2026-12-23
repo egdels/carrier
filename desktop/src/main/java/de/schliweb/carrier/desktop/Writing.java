@@ -41,6 +41,9 @@ final class Writing {
     interface Office {
         void send(Draft draft, String id) throws IOException;
 
+        /** Ends a sending that is under way; does not wait. {@link #send} then fails, with what became of the letter. */
+        void stop(String id);
+
         /** Once more, after {@link Collector.NoCopy}. */
         void copy(Draft draft, String id) throws IOException;
 
@@ -80,6 +83,8 @@ final class Writing {
     final Label lost = new Label();
     final Button send = new Button(text("write.send"));
     final Button attach = new Button(text("write.attach"));
+    /** Only there while a letter is on its way. */
+    final Button stop = new Button(text("write.stop"));
     private final BorderPane root = new BorderPane();
     private final GridPane head = new GridPane();
     private final Dialogs dialogs;
@@ -160,7 +165,17 @@ final class Writing {
         status.setWrapText(true);
         status.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(status, Priority.ALWAYS);
-        HBox bottom = new HBox(10, status, attach, send);
+        stop.setVisible(false);
+        stop.managedProperty().bind(stop.visibleProperty());
+        stop.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
+        stop.setOnAction(e -> {
+            stop.setDisable(true);
+            tell(text("write.stopping"), false);
+            Thread stopping = new Thread(() -> office.stop(id), "stop sending");
+            stopping.setDaemon(true);
+            stopping.start();
+        });
+        HBox bottom = new HBox(10, status, stop, attach, send);
         bottom.setAlignment(Pos.CENTER_RIGHT);
         bottom.setPadding(new Insets(8, 12, 8, 12));
         lost.setWrapText(true);
@@ -467,6 +482,8 @@ final class Writing {
         isSending = true;
         enable(false);
         tell(text("write.sending"), false);
+        stop.setDisable(false);
+        stop.setVisible(true);
         // Not a daemon: a letter on its way is not cut off.
         new Thread(() -> {
             Exception problem = null;
@@ -506,6 +523,7 @@ final class Writing {
     }
 
     private void sent(Draft draft, Exception problem) {
+        stop.setVisible(false); // what comes now, the copy, is after the sending
         if (problem instanceof Collector.NoCopy copy) {
             // The text is only here now: it goes when somebody says so.
             if (dialogs.copy(copy.hasNoFolder() ? text("write.nofolder") : text("write.nocopy", Show.problem((Exception) copy.getCause())))) {
@@ -527,6 +545,8 @@ final class Writing {
         if (problem instanceof Smtp.Unsure) {
             tell(text("write.unsure.short"), true);
             dialogs.message(text("write.unsure.title"), text("write.unsure"));
+        } else if (problem instanceof Smtp.Stopped) {
+            tell(text("write.stopped"), false);
         } else {
             tell(text("write.failed", problem instanceof Smtp.Refused refused && !refused.recipient().isEmpty()
                     ? text("write.refused", refused.recipient(), refused.getMessage())

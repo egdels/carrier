@@ -714,6 +714,43 @@ public class WindowTrial {
         until("marked", () -> post.box("INBOX").letters.get(41L).flags.equals("\\Flagged \\Seen \\Answered"));
     }
 
+    /** Over a line that died in the middle of a large letter the window said "sending" without an end. */
+    @Test
+    public void sendingCanBeStoppedAndTheLetterStays() throws Exception {
+        withSender();
+        office.abilities = "AUTH PLAIN";
+        office.takesNothing = true;
+        try {
+            run(window.write::fire);
+            Writing writing = writing();
+            assertFalse("only while it is sent", get(writing.stop::isVisible));
+            java.io.File large = temporary.newFile("large.bin");
+            java.nio.file.Files.write(large.toPath(), new byte[40_000_000]);
+            chosen = List.of(large);
+            run(writing.attach::fire);
+            until("attached", () -> writing.attached.getChildren().size() == 1);
+            run(() -> {
+                writing.to.setText("karl@example.org");
+                writing.subject.setText("Groß");
+                writing.text.setText("Text");
+                writing.send.fire();
+            });
+            until("on its way", () -> office.commands.contains("DATA") && get(writing.stop::isVisible));
+            Thread.sleep(300);
+            assertTrue(get(writing.status::getText), get(writing.status::getText).contains("Wird gesendet"));
+            picture("stop", writing);
+            run(writing.stop::fire);
+            until("stopped", () -> get(writing.status::getText).contains("Abgebrochen"));
+            assertFalse(get(writing.stop::isVisible));
+            assertEquals(0, office.taken.size());
+            assertEquals("Text", get(writing.text::getText));
+            assertFalse("can be sent again", get(writing.send::isDisabled));
+            assertFalse("and is no letter that may have been sent", get(writing.status::getText).contains("Unklar"));
+        } finally {
+            office.takesNothing = false;
+        }
+    }
+
     @Test
     public void whatFailsIsNotLost() throws Exception {
         withSender();

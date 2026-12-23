@@ -30,6 +30,8 @@ public final class Office implements Closeable {
     public volatile String abilities = "SIZE 1000000|AUTH PLAIN LOGIN|8BITMIME";
     /** Takes the letter, and is gone before it says so. */
     public volatile boolean hangsUpAtTheEnd;
+    /** Says "go on" and then takes nothing any more, until this is false again. */
+    public volatile boolean takesNothing;
     /** Is gone in the middle of the letter. */
     public volatile boolean hangsUpInBetween;
 
@@ -126,6 +128,13 @@ public final class Office implements Closeable {
                 }
                 case "DATA" -> {
                     say(out, "354 go on");
+                    while (takesNothing) {
+                        try {
+                            Thread.sleep(20);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
                     if (hangsUpInBetween) {
                         line(in);
                         return;
