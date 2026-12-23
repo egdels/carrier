@@ -63,6 +63,46 @@ public class ShelfTest {
         return shelf.find(terms, () -> false);
     }
 
+    /** A window asks for folders and numbers with every notice: it must not stand still while letters are written. */
+    @Test
+    public void foldersAndNumbersAreHadWhileSomethingIsWritten() throws Exception {
+        try (Shelf shelf = filled(folder.newFolder().toPath())) {
+            int inbox = shelf.folders().get(0).number();
+            int count = shelf.count(inbox);
+            int unread = shelf.unread(inbox);
+            assertTrue(count > 0 && unread > 0);
+            java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            Thread writer = new Thread(() -> {
+                synchronized (shelf) { // as a long change holds it
+                    held.countDown();
+                    try {
+                        done.await();
+                    } catch (InterruptedException e) {
+                        // over
+                    }
+                }
+            });
+            writer.start();
+            held.await();
+            java.util.concurrent.atomic.AtomicReference<String> got = new java.util.concurrent.atomic.AtomicReference<>();
+            Thread window = new Thread(() -> got.set(shelf.folders().size() + " " + shelf.folder(inbox).name() + " "
+                    + shelf.count(inbox) + " " + shelf.unread(inbox)));
+            window.start();
+            window.join(5000);
+            boolean waited = window.isAlive();
+            done.countDown();
+            writer.join();
+            assertFalse("it waited for the change", waited);
+            assertEquals("2 INBOX " + count + " " + unread, got.get());
+            // and what changes is seen at once by who changed it
+            shelf.mark(inbox, List.of(shelf.list(inbox).get(0).uid()), Entry.SEEN);
+            assertEquals(unread - 1, shelf.unread(inbox));
+            shelf.remove(inbox, List.of(shelf.list(inbox).get(0).uid()));
+            assertEquals(count - 1, shelf.count(inbox));
+        }
+    }
+
     /** As with every letter that is typed. */
     @Test
     public void aSearchGivenUpHarmsNothing() throws Exception {

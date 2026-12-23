@@ -226,6 +226,7 @@ public final class Shelf implements Closeable {
                 default -> throw new IOException("unknown " + what);
             }
         }
+        show();
     }
 
     private void put(Entry entry) throws IOException {
@@ -305,12 +306,28 @@ public final class Shelf implements Closeable {
 
     // ---- Folders
 
-    public synchronized List<Folder> folders() {
-        return List.copyOf(folders.values());
+    /**
+     * What a window asks for again and again, as it was after the last change. It is read without waiting:
+     * while many letters are written, whoever draws the window must not stand still for them.
+     */
+    private record Seen(List<Folder> folders, Map<Integer, Folder> byNumber, Map<Integer, Integer> unread, Map<Integer, Integer> counts) {}
+
+    private volatile Seen seen = new Seen(List.of(), Map.of(), Map.of(), Map.of());
+
+    private void show() {
+        Map<Integer, Integer> counts = new HashMap<>();
+        entries.forEach((folder, all) -> counts.put(folder, all.size()));
+        seen = new Seen(List.copyOf(folders.values()), Map.copyOf(folders), Map.copyOf(unread), Map.copyOf(counts));
     }
 
-    public synchronized int unread(int folder) {
-        return unread.getOrDefault(folder, 0);
+    /** Does not wait for a change that is under way. */
+    public List<Folder> folders() {
+        return seen.folders();
+    }
+
+    /** Does not wait for a change that is under way. */
+    public int unread(int folder) {
+        return seen.unread().getOrDefault(folder, 0);
     }
 
     /** Takes over the server's folders: new ones are added, those that are gone go with their letters. */
@@ -380,8 +397,9 @@ public final class Shelf implements Closeable {
         return folder;
     }
 
-    public synchronized Folder folder(int number) {
-        return folders.get(number);
+    /** Does not wait for a change that is under way. */
+    public Folder folder(int number) {
+        return seen.byNumber().get(number);
     }
 
     // ---- Letters
@@ -397,8 +415,9 @@ public final class Shelf implements Closeable {
         return all;
     }
 
-    public synchronized int count(int folder) {
-        return entries.getOrDefault(folder, new TreeMap<>()).size();
+    /** Does not wait for a change that is under way. */
+    public int count(int folder) {
+        return seen.counts().getOrDefault(folder, 0);
     }
 
     static final Comparator<Entry> NEWEST_FIRST = Comparator.comparingLong(Entry::arrived).reversed()
