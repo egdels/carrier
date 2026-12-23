@@ -125,7 +125,7 @@ final class Writing {
         keepSoon.setOnFinished(e -> keep(this.isUnsure));
         head.setHgap(10);
         head.setVgap(6);
-        head.setPadding(new Insets(10, 12, 8, 12));
+        head.setPadding(new Insets(16, 16, 10, 16));
         Label from = new Label(begun.from().toString());
         from.setMinWidth(0);
         head.addRow(0, label("write.from"), from);
@@ -146,8 +146,9 @@ final class Writing {
         text.setWrapText(true);
         text.setAccessibleText(text("write.text"));
         text.getStyleClass().add("writing");
+        send.getStyleClass().add("filled"); // what the window is for; not the default: Return belongs to the text
         begun.files().forEach(this::add);
-        attached.setPadding(new Insets(0, 12, 8, 12));
+        attached.setPadding(new Insets(0, 16, 10, 16));
         attached.managedProperty().bind(javafx.beans.binding.Bindings.isNotEmpty(attached.getChildren()));
         for (TextField field : fields) {
             field.textProperty().addListener((o, was, is) -> changed());
@@ -177,10 +178,10 @@ final class Writing {
         });
         HBox bottom = new HBox(10, status, stop, attach, send);
         bottom.setAlignment(Pos.CENTER_RIGHT);
-        bottom.setPadding(new Insets(8, 12, 8, 12));
+        bottom.setPadding(new Insets(12, 16, 12, 16));
         lost.setWrapText(true);
         lost.setMinHeight(Region.USE_PREF_SIZE);
-        lost.setPadding(new Insets(0, 12, 8, 12));
+        lost.setPadding(new Insets(0, 16, 10, 16));
         lost.getStyleClass().add("warning");
         lost.managedProperty().bind(lost.textProperty().isNotEmpty());
         root.setTop(new VBox(head, attached, lost));

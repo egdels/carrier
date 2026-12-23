@@ -1,25 +1,94 @@
 /* The size of the type is set by the app on every window (View menu); all others follow it in em. */
-.root { -paper: white; -ink: #1d1d1f; -soft: #6b6f76; -mark: #2f6fab; -line: #d9dce1;
-    -bar: #fff3d6; -bad: #b3261e; -hit: #b45309; -fx-accent: #2f6fab; -fx-focus-color: #2f6fab; }
-.dark { -fx-base: #2b2d31; -fx-background: #232529; -fx-control-inner-background: #1e2023; -paper: #1e2023; -ink: #e8e8ea;
-    -soft: #a0a5ad; -mark: #7db4e6; -line: #3c3f45; -bar: #4a3d1d; -bad: #ff9a8f; -hit: #ffb84d; }
-.quiet { -fx-text-fill: -soft; }
+.root { -paper: #ffffff; -screen: #fafaf7; -ink: #1b1b1f; -soft: #5f6368; -mark: #2f6fab; -on-mark: #ffffff;
+    -line: #8a8d91; -hair: #e4e5e0; -note: #e9f0f7; -bar: #fff3d6; -bad: #b3261e; -hit: #b45309;
+    -fx-base: #ececE8; -fx-background: -screen; -fx-control-inner-background: -paper;
+    -fx-accent: -mark; -fx-selection-bar: -mark; -fx-focus-color: -mark; -fx-faint-focus-color: transparent;
+    -fx-default-button: -mark; -fx-background-color: -screen; }
+.dark { -paper: #1e1e21; -screen: #141416; -ink: #e6e6e9; -soft: #a9acb1; -mark: #8ab8e6; -on-mark: #0e2233;
+    -line: #7a7d82; -hair: #2e2f33; -note: #1f2a36; -bar: #4a3d1d; -bad: #f2b8b5; -hit: #ffb84d;
+    -fx-base: #2a2a2e; }
+.root .label { -fx-text-fill: -ink; }
+.root .quiet { -fx-text-fill: -soft; }
 .strong, .from { -fx-font-weight: bold; }
-.warning { -fx-text-fill: -bad; -fx-font-weight: bold; }
+.root .warning { -fx-text-fill: -bad; -fx-font-weight: bold; }
 .mono { -fx-font-family: monospace; }
 .host { -fx-font-size: 1.31em; -fx-font-weight: bold; }
-.bar { -fx-background-color: -bar; -fx-padding: 7 12 7 12; }
+
+/* What can be pressed: flat, with a line around it; the one a window is for is filled. */
+.button, .toggle-button, .menu-button, .choice-box, .combo-box { -fx-background-color: -line, -paper; -fx-background-insets: 0, 1;
+    -fx-background-radius: 6, 5; -fx-text-fill: -ink; }
+.button, .toggle-button { -fx-padding: 0.46em 1.08em; }
+.menu-button > .label { -fx-padding: 0.46em 0.3em 0.46em 1.08em; -fx-text-fill: -ink; }
+.menu-button > .arrow-button { -fx-padding: 0.46em 0.9em 0.46em 0.3em; }
+.menu-button > .arrow-button > .arrow, .choice-box > .open-button > .arrow, .combo-box .arrow { -fx-background-color: -soft; }
+.button:hover, .toggle-button:hover, .menu-button:hover, .choice-box:hover, .combo-box:hover { -fx-background-color: -line, -note; }
+.button:focused, .toggle-button:focused, .menu-button:focused, .choice-box:focused, .combo-box:focused { -fx-background-color: -mark, -paper;
+    -fx-background-insets: -1, 1; }
+.button:default, .button.filled { -fx-background-color: -mark, -mark; -fx-text-fill: -on-mark; -fx-font-weight: bold; }
+.button:default:focused, .button.filled:focused { -fx-background-color: -ink, -mark; -fx-background-insets: -1, 1; }
+.toggle-button:selected { -fx-background-color: -mark, -note; }
+.button:disabled, .toggle-button:disabled, .menu-button:disabled { -fx-opacity: 0.45; }
+.text-field { -fx-background-color: -line, -paper; -fx-background-insets: 0, 1; -fx-background-radius: 6, 5;
+    -fx-padding: 0.46em 0.7em; -fx-text-fill: -ink; }
+.text-field:focused { -fx-background-color: -mark, -paper; -fx-background-insets: -1, 1; }
+.text-input { -fx-prompt-text-fill: -soft; }
+.check-box > .box { -fx-background-color: -line, -paper; -fx-background-insets: 0, 1; -fx-background-radius: 4, 3; }
+.check-box:focused > .box { -fx-background-color: -mark, -paper; -fx-background-insets: -1, 1; }
+.check-box:selected > .box > .mark { -fx-background-color: -mark; }
+
+/* The window: what is around the letters is quiet, the letters lie on paper. */
+.top { -fx-padding: 0.92em 0.92em 0.62em 0.92em; }
+.middle { -fx-padding: 0 0.62em 0.62em 0.62em; }
+.above { -fx-padding: 0.31em 0.15em 0.62em 0.62em; }
+.status { -fx-padding: 0.31em 1em 0.46em 1em; }
+.bar { -fx-background-color: -bar; -fx-background-radius: 8; -fx-background-insets: 0 0.92em 0.46em 0.92em;
+    -fx-padding: 0.62em 1.85em 1.08em 1.85em; }
+.split-pane { -fx-padding: 0; -fx-background-insets: 0; -fx-background-color: transparent; }
+.split-pane > .split-pane-divider { -fx-padding: 0 0.5; -fx-background-color: -hair; }
+.scroll-pane, .scroll-pane > .viewport { -fx-background-color: transparent; }
+.scroll-bar { -fx-background-color: transparent; }
+.scroll-bar:vertical { -fx-pref-width: 0.85em; }
+.scroll-bar:horizontal { -fx-pref-height: 0.85em; }
+.scroll-bar > .thumb { -fx-background-color: -line; -fx-opacity: 0.55; -fx-background-radius: 1em; -fx-background-insets: 2; }
+.scroll-bar > .track, .scroll-bar > .track-background { -fx-background-color: transparent; }
+.scroll-bar > .increment-button, .scroll-bar > .decrement-button { -fx-padding: 0; -fx-background-color: transparent; }
+.scroll-bar > .increment-button > .increment-arrow, .scroll-bar > .decrement-button > .decrement-arrow { -fx-padding: 0; -fx-shape: null; }
+
+/* Folders and the list: no lines between the rows; what is chosen is a rounded field. */
+.list-view, .tree-view { -fx-background-insets: 0; -fx-padding: 0.31em; -fx-background-radius: 8;
+    -fx-border-color: transparent; -fx-border-width: 2; -fx-border-radius: 8; }
+.list-view { -fx-background-color: -paper; }
+.tree-view { -fx-background-color: transparent; }
+.list-cell, .tree-cell { -fx-background-color: transparent; -fx-background-radius: 6; -fx-border-width: 0; -fx-background-insets: 0;
+    -fx-text-fill: -ink; }
+.tree-cell { -fx-padding: 0.38em 0.46em; }
+.tree-cell > .tree-disclosure-node > .arrow { -fx-background-color: -soft; }
+.item { -fx-padding: 0.62em 0.92em; }
+.item .new .label { -fx-font-weight: bold; }
+.item .new .quiet { -fx-font-weight: normal; }
+.unread { -fx-text-fill: -mark; -fx-font-weight: bold; -fx-font-size: 0.923em; }
+/* Chosen, but the keyboard is elsewhere: soft. Where the keyboard is: full. */
+.item:filled:selected, .tree-cell:filled:selected { -fx-background-color: -note; }
+.list-view:focused .item:filled:selected, .tree-view:focused .tree-cell:filled:selected { -fx-background-color: -mark; }
+.root .list-view:focused .item:filled:selected .label, .root .tree-view:focused .tree-cell:filled:selected .label { -fx-text-fill: -on-mark; }
+.tree-view:focused .tree-cell:filled:selected > .tree-disclosure-node > .arrow { -fx-background-color: -on-mark; }
+.tree-cell.target { -fx-background-color: -note; -fx-border-color: -mark; -fx-border-width: 1; -fx-border-radius: 6; }
+/* Where the keyboard is: seen in all three parts, light and dark. */
+.list-view:focused, .tree-view:focused, #letter:focused, .text-area:focused { -fx-border-color: -mark; -fx-border-width: 2; -fx-border-insets: 0; }
+#letter { -fx-border-color: transparent; -fx-border-width: 2; }
+
+/* A letter. */
 .paper { -fx-background-color: -paper; }
 .paper .label { -fx-text-fill: -ink; }
 .paper .quiet { -fx-text-fill: -soft; }
-.head { -fx-border-color: transparent transparent -line transparent; }
-.subject { -fx-font-size: 1.385em; -fx-font-weight: bold; }
-.note { -fx-background-color: derive(-paper, -4%); -fx-background-radius: 4; -fx-padding: 5 9 5 9; }
-.dark .note { -fx-background-color: derive(-paper, 25%); }
+.head { -fx-border-color: transparent transparent -hair transparent; }
+.subject { -fx-font-size: 1.54em; -fx-font-weight: bold; }
+.note { -fx-background-color: -note; -fx-background-radius: 6; -fx-padding: 0.54em 0.92em; }
 .paper .note.bad { -fx-text-fill: -bad; }
 .paper .scroll-pane, .paper .scroll-pane > .viewport, .paper .scroll-pane > .viewport > * { -fx-background-color: -paper; }
 .paper .scroll-pane { -fx-background-insets: 0; -fx-padding: 0; }
 .paper .text-area, .paper .text-area .content { -fx-background-color: -paper; -fx-background-insets: 0; -fx-background-radius: 0; }
+.paper .text-area .content { -fx-padding: 14 18 24 18; }
 .run { -fx-fill: -ink; -fx-font-size: 1.077em; }
 .run.bold { -fx-font-weight: bold; }
 .run.italic { -fx-font-style: italic; }
@@ -28,34 +97,25 @@
 .run.link { -fx-fill: -mark; -fx-cursor: hand; }
 .run.hit { -fx-fill: -hit; -fx-font-weight: bold; }
 .quote { -fx-border-color: transparent transparent transparent -mark; -fx-border-width: 0 0 0 2; -fx-padding: 0 0 0 10; }
-.table { -fx-border-color: -line transparent transparent -line; }
-.cell { -fx-border-color: transparent -line -line transparent; -fx-padding: 4 8 4 8; }
+.table { -fx-border-color: -hair transparent transparent -hair; }
+.cell { -fx-border-color: transparent -hair -hair transparent; -fx-padding: 4 8 4 8; }
 .table .cell { -fx-background-color: transparent; }
-.item { -fx-padding: 6 10 6 10; }
-.item .new .label { -fx-font-weight: bold; }
-.item .new .quiet { -fx-font-weight: normal; }
-.item:filled:selected .label, .tree-cell:filled:selected .label { -fx-text-fill: white; }
-.list-view:focused .item:filled:selected, .item:filled:selected { -fx-background-color: -fx-accent; }
-.tree-cell:filled:selected { -fx-background-color: -fx-accent; }
-.unread { -fx-text-fill: -mark; -fx-font-weight: bold; -fx-font-size: 0.923em; }
-.split-pane { -fx-padding: 0; -fx-background-insets: 0; }
-.list-view, .tree-view { -fx-background-insets: 0; -fx-padding: 0; }
-.list-cell:empty, .tree-cell:empty { -fx-background-color: transparent; -fx-border-width: 0; }
-.item:filled:odd { -fx-background-color: -fx-control-inner-background; }
-.item:filled { -fx-border-color: transparent transparent -line transparent; -fx-background-insets: 0; }
-.item:filled:odd:selected { -fx-background-color: -fx-accent; }
-.tree-cell { -fx-border-width: 0; -fx-background-insets: 0; }
-.text-input { -fx-prompt-text-fill: -soft; }
+
+/* Writing one. */
 .writing, .writing .content { -fx-background-color: -paper; -fx-background-insets: 0; -fx-background-radius: 0; }
-.writing { -fx-font-size: 1.077em; -fx-text-fill: -ink; -fx-border-color: -line transparent -line transparent; }
-.paper .text-area .content { -fx-padding: 14 18 24 18; }
-.tree-cell.target { -fx-background-color: derive(-fx-accent, 60%); }
-.suggest { -fx-border-color: -line; -fx-background-color: -fx-control-inner-background; }
+.writing .content { -fx-padding: 1em 1.23em 1.23em 1.23em; }
+.writing { -fx-font-size: 1.077em; -fx-text-fill: -ink; -fx-border-color: -hair transparent -hair transparent; }
+.suggest { -fx-border-color: -line; -fx-border-radius: 6; -fx-background-radius: 6; -fx-background-color: -fx-control-inner-background; }
 .suggest .list-cell { -fx-padding: 4 8 4 8; }
 
-/* Where the keyboard is: seen in all three parts, light and dark. */
-.list-view:focused, .tree-view:focused, #letter:focused, .text-area:focused { -fx-border-color: -fx-focus-color; -fx-border-width: 2; -fx-border-insets: 0; }
-.list-view, .tree-view, #letter { -fx-border-color: transparent; -fx-border-width: 2; }
-.item:filled:selected { -fx-background-color: derive(-fx-accent, 35%); }
-.list-view:focused .item:filled:selected, .list-view:focused .item:filled:odd:selected { -fx-background-color: -fx-accent; }
-.dark { -fx-focus-color: #7db4e6; -fx-faint-focus-color: #7db4e633; }
+/* Questions. */
+.dialog-pane { -fx-background-color: -screen; -fx-padding: 0.46em; }
+.dialog-pane > .content { -fx-padding: 1.23em 1.23em 0.62em 1.23em; }
+.dialog-pane > .button-bar > .container { -fx-padding: 0.62em 1.23em 1.08em 1.23em; }
+.dialog-pane > .header-panel { -fx-background-color: -screen; }
+.dialog-pane > .header-panel .label { -fx-font-size: 1.23em; -fx-font-weight: bold; }
+.context-menu { -fx-background-color: -line, -paper; -fx-background-insets: 0, 1; -fx-background-radius: 8, 7; -fx-padding: 0.31em; }
+.menu-item { -fx-background-radius: 5; -fx-padding: 0.42em 0.92em; }
+.menu-item:focused { -fx-background-color: -note; }
+.menu-item:focused > .label { -fx-text-fill: -ink; }
+.tooltip { -fx-background-color: -ink; -fx-text-fill: -paper; -fx-background-radius: 6; -fx-padding: 0.46em 0.77em; -fx-font-size: 0.923em; }

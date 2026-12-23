@@ -120,9 +120,9 @@ final class Paper extends BorderPane {
         second.getChildren().setAll(from, date);
         sender.getChildren().setAll(second);
         head = new VBox(6, first, sender, people, answers, notes, attachments);
-        head.setPadding(new Insets(14, 18, 10, 18));
+        head.setPadding(new Insets(20, 24, 14, 24));
         head.getStyleClass().add("head");
-        body.setPadding(new Insets(14, 18, 24, 18));
+        body.setPadding(new Insets(18, 24, 28, 24));
         body.setMaxWidth(WIDEST);
         scroll.setFitToWidth(true);
         scroll.setId("letter");

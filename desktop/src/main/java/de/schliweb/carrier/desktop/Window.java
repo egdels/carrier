@@ -191,8 +191,9 @@ final class Window {
         write.setOnAction(e -> writeTo(List.of(), ""));
         write.setTooltip(new Tooltip(text("write.new.tip")));
         write.setDisable(true);
+        write.getStyleClass().add("filled"); // what the window is for besides reading
         HBox top = new HBox(8, write, search, refresh, accounts);
-        top.setPadding(new Insets(8));
+        top.getStyleClass().add("top");
         top.setAlignment(Pos.CENTER);
         for (Region one : List.of(write, refresh, accounts)) {
             one.setMinWidth(Region.USE_PREF_SIZE);
@@ -210,7 +211,7 @@ final class Window {
             }
         });
         list.setCellFactory(view -> new ItemCell());
-        list.setFixedCellSize(68);
+        list.setFixedCellSize(ROW);
         nothing.getStyleClass().add("quiet");
         nothing.setWrapText(true);
         nothing.setPadding(new Insets(20));
@@ -261,9 +262,10 @@ final class Window {
         move.setMinWidth(Region.USE_PREF_SIZE);
         HBox above = new HBox(6, count, remove, move);
         above.setAlignment(Pos.CENTER_LEFT);
-        above.setPadding(new Insets(4, 6, 4, 10));
+        above.getStyleClass().add("above");
         fillTargets();
         VBox middle = new VBox(above, list);
+        middle.getStyleClass().add("middle");
         VBox.setVgrow(list, Priority.ALWAYS);
 
         SplitPane split = new SplitPane(places, middle, paper);
@@ -272,7 +274,7 @@ final class Window {
         SplitPane.setResizableWithParent(middle, false);
         places.setMinWidth(130);
         middle.setMinWidth(220);
-        status.setPadding(new Insets(4, 10, 4, 10));
+        status.getStyleClass().add("status");
         status.setTextOverrun(OverrunStyle.ELLIPSIS);
         status.getStyleClass().add("quiet");
         root.setTop(new VBox(menus(asRead, asUnread), top, bars));
@@ -318,6 +320,9 @@ final class Window {
 
     /** The size of the type in all windows, in pixels; 13 is the usual one. */
     static final double USUAL = 13;
+
+    /** How high a row of the list is in the usual type: three lines and room around them. */
+    private static final double ROW = 78;
     static volatile double type = USUAL;
 
     static String typed() {
@@ -340,7 +345,7 @@ final class Window {
     private void setType(double wanted) {
         type = Math.max(10, Math.min(2 * USUAL, wanted));
         root.setStyle(typed());
-        list.setFixedCellSize(Math.ceil(68 * type / USUAL));
+        list.setFixedCellSize(Math.ceil(ROW * type / USUAL));
         paper.large(type > 1.3 * USUAL);
         open.values().forEach(one -> one.writing().stage.getScene().getRoot().setStyle(typed()));
     }
