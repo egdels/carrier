@@ -165,6 +165,72 @@ public class MeasureTest {
         }
     }
 
+    /**
+     * The process that reads alone, without a server and without the shelf: how many letters a second, and how many
+     * bytes? This is what limits fetching on a phone, where the server is another machine.
+     */
+    @Test
+    public void readingAlone() throws Exception {
+        Random random = new Random(1);
+        String[] words = new String[20_000];
+        for (int i = 0; i < words.length; i++) {
+            StringBuilder word = new StringBuilder();
+            for (int k = 3 + random.nextInt(9); k > 0; k--) {
+                word.append((char) ('a' + random.nextInt(26)));
+            }
+            words[i] = word.toString();
+        }
+        String attached = java.util.Base64.getMimeEncoder().encodeToString(new byte[300_000]);
+        // As letters are: a head of many lines, a plain and a marked-up text of some size, now and then something attached.
+        List<byte[]> all = new java.util.ArrayList<>();
+        long bytes = 0;
+        for (int i = 1; i <= letters; i++) {
+            StringBuilder plain = new StringBuilder();
+            StringBuilder marked = new StringBuilder("<html><head><style>p{margin:0}</style></head><body><table><tr><td>");
+            while (marked.length() < 30_000) {
+                marked.append("<p style=\"color:#333\">");
+                for (int k = 0; k < 40; k++) {
+                    String word = words[random.nextInt(words.length)];
+                    plain.append(word).append(' ');
+                    marked.append(k % 13 == 0 ? "<a href=\"https://example.org/" + word + "\">" + word + "</a>" : word).append(' ');
+                }
+                plain.append("\n");
+                marked.append("</p>\n");
+            }
+            marked.append("</td></tr></table></body></html>");
+            StringBuilder head = new StringBuilder();
+            for (int k = 0; k < 6; k++) {
+                head.append("Received: from a").append(k).append(".example.org by b.example.org; Tue, 14 Nov 2023 22:13:20 +0000\n");
+            }
+            head.append("Subject: =?utf-8?Q?").append(words[random.nextInt(words.length)]).append("_K=C3=B6ln?= ").append(i)
+                    .append("\nFrom: Absender ").append(i % 300).append(" <a").append(i % 300)
+                    .append("@example.org>\nTo: erika@example.org\nDate: Tue, 14 Nov 2023 22:13:20 +0000\nMessage-ID: <").append(i)
+                    .append("@example.org>\nMIME-Version: 1.0\n");
+            String two = "--y\nContent-Type: text/plain; charset=utf-8\n\n" + plain + "\n--y\nContent-Type: text/html; charset=utf-8\n\n"
+                    + marked + "\n--y--\n";
+            String raw = i % 20 != 0 ? head + "Content-Type: multipart/alternative; boundary=y\n\n" + two
+                    : head + "Content-Type: multipart/mixed; boundary=x\n\n--x\nContent-Type: multipart/alternative; boundary=y\n\n" + two
+                            + "\n--x\nContent-Type: application/octet-stream\nContent-Disposition: attachment; filename=a.bin\n"
+                            + "Content-Transfer-Encoding: base64\n\n" + attached + "\n--x--\n";
+            byte[] one = raw.getBytes(StandardCharsets.UTF_8);
+            bytes += one.length;
+            all.add(one);
+        }
+        try (Workshop arriving = new Workshop(CoreOnAndroid.app, "measure")) {
+            arriving.digest(all.subList(0, 20)); // the process is started and has seen its code once
+            for (int round = 1; round <= 3; round++) {
+                long start = System.nanoTime();
+                int read = 0;
+                for (int at = 0; at < all.size(); at += 100) {
+                    read += arriving.digest(all.subList(at, Math.min(all.size(), at + 100))).size();
+                }
+                double took = (System.nanoTime() - start) / 1e9;
+                say("reading alone, round %d: %d letters of %d MB in %.1f s (%.0f letters, %.1f MB a second)", round, read, bytes >> 20,
+                        took, read / took, bytes / took / (1 << 20));
+            }
+        }
+    }
+
     /** Whole letters lie in the memory, here and in the process that reads them: how large may one be? */
     @Test
     public void largeLetters() throws Exception {

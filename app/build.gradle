@@ -17,6 +17,11 @@ android {
     lint {
         abortOnError true
     }
+    // -PnotDebuggable: the debug build as Android runs an app that is released, for measuring (see MeasureTest).
+    // A debuggable app is run without much of what makes Java fast.
+    buildTypes {
+        debug { debuggable !project.hasProperty('notDebuggable') }
+    }
     // The core is compiled here once more instead of being a library: only so does lint notice what
     // the oldest Android does not have.
     sourceSets.main.java.directories.add('../core/src/main/java')
