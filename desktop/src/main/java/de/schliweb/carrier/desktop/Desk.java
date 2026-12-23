@@ -105,7 +105,7 @@ final class Desk implements AutoCloseable {
                 open(account);
             }
             isOpen = true;
-            keepMarks();
+            keepMarks(true);
         } catch (IOException | RuntimeException e) {
             close();
             throw e;
@@ -225,6 +225,14 @@ final class Desk implements AutoCloseable {
     }
 
     private void keepMarks() {
+        keepMarks(false);
+    }
+
+    /**
+     * At the start nothing is written that says what is kept already: macOS asks the user about every time its
+     * keychain is touched by an app it does not know yet, and one question is enough for a start.
+     */
+    private void keepMarks(boolean isStart) {
         if (hasNoMarks) {
             return;
         }
@@ -233,6 +241,10 @@ final class Desk implements AutoCloseable {
             collectors().forEach(one -> all.append("shelf.").append(one.account().id()).append('=').append(one.mark()).append('\n'));
             drafts.times().forEach((key, time) -> all.append("draft.").append(key).append('=')
                     .append(!isOld(key, time) ? time : Long.parseLong(marks.getProperty("draft." + key, String.valueOf(time + 1)))).append('\n'));
+            String kept = isStart ? secrets.get("marks") : null;
+            if (kept != null && kept.startsWith("time=") && kept.substring(kept.indexOf('\n') + 1).equals(all.substring(all.indexOf("\n") + 1))) {
+                return; // only the time would be new, and the one of the last closing says the same about drafts
+            }
             secrets.put("marks", all.toString());
         } catch (IOException | RuntimeException e) {
             System.getLogger("Desk").log(System.Logger.Level.WARNING, "marks not kept", e);

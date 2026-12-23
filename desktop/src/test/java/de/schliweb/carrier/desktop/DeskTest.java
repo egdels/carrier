@@ -220,6 +220,7 @@ public class DeskTest {
         boolean refusesReading;
         boolean refusesWriting;
         boolean forgetsWriting;
+        int written;
 
         @Override
         public String get(String id) {
@@ -235,10 +236,31 @@ public class DeskTest {
             if (refusesWriting) {
                 throw new java.io.UncheckedIOException(new IOException("not allowed"));
             }
+            written++;
             if (!forgetsWriting) {
                 super.put(id, password);
             }
         }
+    }
+
+    /** macOS asks about every time the keychain is touched: a start reads it once, and writes nothing. */
+    @Test
+    public void aStartReadsTheKeychainOnceAndWritesNothing() throws Exception {
+        Path folder = temporary.newFolder().toPath();
+        Counting system = new Counting();
+        try (Desk desk = new Desk(folder, new Secrets.Together(system, "all"), NOBODY)) {
+            assertFalse(desk.hasOwnKey("erika@example.org"));
+        }
+        String kept = new Secrets.Together(system, "all").get("marks");
+        system.read.clear();
+        system.written = 0;
+        Desk desk = new Desk(folder, new Secrets.Together(system, "all"), NOBODY);
+        assertEquals(List.of("all"), system.read.stream().filter("all"::equals).toList());
+        assertEquals("nothing written at the start", 0, system.written);
+        Thread.sleep(5);
+        desk.close();
+        assertEquals("closing says when", 1, system.written);
+        assertFalse(kept.equals(new Secrets.Together(system, "all").get("marks")));
     }
 
     /** macOS asks about every entry of the keychain on its own: there is to be one. */
