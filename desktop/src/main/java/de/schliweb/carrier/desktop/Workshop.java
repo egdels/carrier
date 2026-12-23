@@ -147,7 +147,7 @@ class Workshop implements AutoCloseable, Digest.Maker {
         }
     }
 
-    private static boolean canBeShutIn() {
+    static boolean canBeShutIn() {
         synchronized (Workshop.class) {
             if (canShutIn == null) {
                 canShutIn = false;
