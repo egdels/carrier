@@ -300,6 +300,22 @@ public class WindowTrial {
         idle();
     }
 
+    /** The parts of the window are put into it when it is laid out first, which no test without a screen does on its own. */
+    private void laidOut() {
+        for (int i = 0; i < 2; i++) {
+            run(() -> {
+                window.stage.getScene().getRoot().applyCss();
+                window.stage.getScene().getRoot().layout();
+            });
+        }
+        assertNotNull("the letter is in the window", get(window.paper.scroll::getScene));
+    }
+
+    private javafx.scene.control.ScrollBar letterBar() {
+        return window.paper.scroll.getChildrenUnmodifiable().stream().filter(javafx.scene.control.ScrollBar.class::isInstance)
+                .map(javafx.scene.control.ScrollBar.class::cast).filter(bar -> bar.getOrientation() == javafx.geometry.Orientation.VERTICAL).findFirst().orElseThrow();
+    }
+
     private String shown() {
         return get(window.paper.plain::getText);
     }
@@ -383,6 +399,13 @@ public class WindowTrial {
         assertEquals(1, (int) get(() -> window.paper.attachments.getChildren().size()));
         assertTrue("the picture", get(() -> all(window.paper.body).stream()
                 .anyMatch(n -> n instanceof javafx.scene.image.ImageView v && v.getImage() != null && v.getImage().getWidth() == 320)));
+        // the bar of a letter longer than its room is seen, and its room is the same for every letter
+        laidOut();
+        assertEquals(1.0, get(() -> letterBar().getOpacity()), 0);
+        double room = get(() -> window.paper.scroll.getViewportBounds().getWidth());
+        assertTrue(room < get(window.paper.scroll::getWidth) - 5);
+        select(0);
+        assertEquals("Ihre Stromrechnung", get(window.paper.subject::getText));
         picture("letter");
         run(() -> window.dark(true));
         picture("letter-dark");
@@ -795,6 +818,10 @@ public class WindowTrial {
         assertTrue(notes().get(0), notes().get(0).contains("kam verschl\u00fcsselt"));
         assertTrue(notes().get(1), notes().get(1).startsWith("Signiert von Karl Beispiel <karl@example.org>"));
         assertTrue(shownText(), shownText().contains("Geheim: Gr\u00fc\u00dfe aus K\u00f6ln."));
+        // nothing to scroll: no bar to see, but its room is kept, so that a letter is as wide with it as without
+        laidOut();
+        assertEquals(0.0, get(() -> letterBar().getOpacity()), 0);
+        assertTrue(get(() -> window.paper.scroll.getViewportBounds().getWidth()) < get(window.paper.scroll::getWidth) - 5);
         picture("pgp-opened");
         run(() -> window.dark(true));
         picture("pgp-opened-dark");

@@ -125,6 +125,17 @@ final class Paper extends BorderPane {
         body.setPadding(new Insets(18, 24, 28, 24));
         body.setMaxWidth(WIDEST);
         scroll.setFitToWidth(true);
+        // Its bar always has its room: a picture as wide as the letter made the letter too long for the room with
+        // the bar away and short enough with the bar there, and the letter went to and fro between the two.
+        scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.ALWAYS);
+        scroll.skinProperty().addListener((it, old, skin) -> scroll.getChildrenUnmodifiable().forEach(node -> {
+            if (node instanceof javafx.scene.control.ScrollBar bar && bar.getOrientation() == javafx.geometry.Orientation.VERTICAL) {
+                // seen only while there is something to scroll
+                bar.opacityProperty().bind(javafx.beans.binding.Bindings.createDoubleBinding(
+                        () -> bar.getVisibleAmount() < bar.getMax() - bar.getMin() ? 1.0 : 0.0,
+                        bar.visibleAmountProperty(), bar.maxProperty(), bar.minProperty()));
+            }
+        }));
         scroll.setId("letter");
         // Reached with Tab and moved with the arrows, also without a mouse.
         scroll.setFocusTraversable(true);
