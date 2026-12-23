@@ -1331,7 +1331,7 @@ public final class Collector implements Closeable {
         if (password == null) {
             throw new IOException("no password");
         }
-        append("drafts", draft.message(id, java.time.Instant.now(), true));
+        append("drafts", draft.message(id, java.time.Instant.now(), true, sealer, true));
         dropDraft(replaced);
         refresh();
     }
@@ -1350,6 +1350,13 @@ public final class Collector implements Closeable {
     }
 
     // ---- Sending
+
+    /** Signs and encrypts what is sent and kept, where a draft asks for it; without one such a draft fails. */
+    private volatile Envelope.Sealer sealer;
+
+    public void setSealer(Envelope.Sealer sealer) {
+        this.sealer = sealer;
+    }
 
     /** The letter was sent, but there is no copy of it in the folder for sent ones. */
     public static final class NoCopy extends IOException {
@@ -1378,8 +1385,9 @@ public final class Collector implements Closeable {
         }
         java.time.Instant now = java.time.Instant.now();
         stopped.remove(id);
+        byte[] message = draft.message(id, now, false, sealer, false); // fails before any connection if it cannot be protected
         try {
-            Smtp.send(account, new String(secret), draft.recipients(), draft.message(id, now, false), smtp -> {
+            Smtp.send(account, new String(secret), draft.recipients(), message, smtp -> {
                 sending.put(id, smtp);
                 if (stopped.contains(id)) {
                     smtp.stop(); // said while the connection was being made
@@ -1420,7 +1428,7 @@ public final class Collector implements Closeable {
 
     /** Puts the copy of a letter that was sent into the folder for that, and makes one if there is none. */
     public void copy(Draft draft, String id) throws IOException {
-        append("sent", draft.message(id, java.time.Instant.now(), true));
+        append("sent", draft.message(id, java.time.Instant.now(), true, sealer, false));
         refresh();
     }
 

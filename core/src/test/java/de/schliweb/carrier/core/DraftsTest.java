@@ -42,7 +42,7 @@ public class DraftsTest {
         Draft.File one = new Draft.File("a.txt", "text/plain", "eins".getBytes(StandardCharsets.UTF_8));
         Draft.File two = new Draft.File("b.bin", null, new byte[0]);
         drafts.save(kept(KEY, draft("erst"), 1));
-        drafts.save(kept(KEY, draft("Geheimer Text", one, two), 2));
+        drafts.save(kept(KEY, draft("Geheimer Text", one, two).sealed(false, true), 2));
         drafts.save(kept(KEY.replace('1', '2'), draft("anderer"), 3));
         for (Path file : files()) {
             assertFalse(new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).matches("(?s).*(Geheim|eins|karl).*"));
@@ -51,6 +51,10 @@ public class DraftsTest {
         assertEquals(List.of(3L, 2L), all.stream().map(Drafts.Kept::time).toList());
         Drafts.Kept again = all.get(1);
         assertEquals("Geheimer Text", again.draft().text());
+        // What was to be encrypted stays so: else it would be sent readable after going on with it.
+        assertTrue(again.draft().isEncrypted());
+        assertFalse(again.draft().isSigned());
+        assertFalse(all.get(0).draft().isEncrypted());
         assertEquals("karl@example.org, eri", Draft.written(again.draft().to()));
         assertEquals("Böll, J.", again.draft().bcc().get(0).name());
         assertEquals(new Drafts.Spot("INBOX", 7, 8), again.answered());

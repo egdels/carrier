@@ -51,7 +51,9 @@ public final class Pgp {
         WRONG_PASSWORD,
         /** Encrypted in the old way that does not notice changes: what it shows could have been arranged by an attacker. */
         NOT_PROTECTED_AGAINST_CHANGES,
-        TOO_LARGE
+        TOO_LARGE,
+        /** A key that was to sign or to be encrypted to is not there, or cannot do that (any more). */
+        NO_USABLE_KEY
     }
 
     public static final class Refused extends Exception {
@@ -75,9 +77,12 @@ public final class Pgp {
      * @param users as the key names them, e.g. "Erika <erika@example.org>"; only those the key itself still vouches for
      * @param isSecret the private part is there too
      * @param isLocked the private part needs a password
+     * @param canDecrypt it has a part for encryption that is valid now: letters can be encrypted to it
+     * @param canSign it has a part for signing that is valid now
      * @param expires null if never
      */
-    public record Key(String fingerprint, List<String> users, boolean isSecret, boolean isLocked, boolean canDecrypt, Instant expires) {}
+    public record Key(String fingerprint, List<String> users, boolean isSecret, boolean isLocked, boolean canDecrypt,
+            boolean canSign, Instant expires) {}
 
     /** What a signature is worth. */
     public enum Proof {
@@ -120,7 +125,7 @@ public final class Pgp {
             }
             Date expires = one.getExpirationTime();
             result.add(new Key(hex(one.getFingerprint()), users(one), one.isSecretKey(), isLocked,
-                    !one.getEncryptionKeys().isEmpty(), expires == null ? null : expires.toInstant()));
+                    !one.getEncryptionKeys().isEmpty(), !one.getSigningKeys().isEmpty(), expires == null ? null : expires.toInstant()));
         }
         if (result.isEmpty()) {
             throw new Refused(Reason.DAMAGED, null);
@@ -174,6 +179,101 @@ public final class Pgp {
             throw new Refused(Reason.DAMAGED, e);
         }
         return text.toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    }
+
+    // ---- Signing and encrypting
+
+    /**
+     * @param armored the signature beside what was signed, in the form with letters
+     * @param micalg what a letter has to say about it, e.g. "pgp-sha512" (RFC 3156)
+     */
+    public record Signature(byte[] armored, String micalg) {}
+
+    private static OpenPGPKey signer(byte[] secretKey, char[] password) throws Refused {
+        if (!opens(secretKey, password)) {
+            throw new Refused(password == null ? Reason.PASSWORD_NEEDED : Reason.WRONG_PASSWORD, null);
+        }
+        for (OpenPGPCertificate one : read(secretKey)) {
+            if (one instanceof OpenPGPKey key && !key.getSigningKeys().isEmpty()) {
+                return key;
+            }
+        }
+        throw new Refused(Reason.NO_USABLE_KEY, null);
+    }
+
+    /**
+     * Signs with one's own key, beside the data: these stay as they are.
+     *
+     * @param secretKey as {@link #keys} takes it
+     * @param password may be null
+     */
+    public static Signature sign(byte[] data, byte[] secretKey, char[] password) throws Refused {
+        OpenPGPKey key = signer(secretKey, password);
+        try {
+            var generator = api().createDetachedSignature();
+            if (password != null) {
+                generator.addKeyPassphrase(password);
+            }
+            List<OpenPGPDocumentSignature> made = generator.addSigningKey(key).sign(new ByteArrayInputStream(data));
+            if (made.size() != 1) {
+                throw new Refused(Reason.NO_USABLE_KEY, null);
+            }
+            String hash = switch (made.get(0).getSignature().getHashAlgorithm()) {
+                case org.bouncycastle.bcpg.HashAlgorithmTags.SHA256 -> "pgp-sha256";
+                case org.bouncycastle.bcpg.HashAlgorithmTags.SHA384 -> "pgp-sha384";
+                case org.bouncycastle.bcpg.HashAlgorithmTags.SHA512 -> "pgp-sha512";
+                case org.bouncycastle.bcpg.HashAlgorithmTags.SHA224 -> "pgp-sha224";
+                case org.bouncycastle.bcpg.HashAlgorithmTags.SHA3_256 -> "pgp-sha3-256";
+                case org.bouncycastle.bcpg.HashAlgorithmTags.SHA3_512 -> "pgp-sha3-512";
+                default -> throw new Refused(Reason.NO_USABLE_KEY, null);
+            };
+            return new Signature(made.get(0).toAsciiArmoredString().getBytes(java.nio.charset.StandardCharsets.US_ASCII), hash);
+        } catch (IOException | org.bouncycastle.openpgp.PGPException | RuntimeException e) {
+            throw new Refused(Reason.NO_USABLE_KEY, e);
+        }
+    }
+
+    /**
+     * Encrypts to keys, and signs inside if a key for that is given. Only the kinds of encryption that notice
+     * changes are made.
+     *
+     * @param certificates keys as {@link #keys} takes them; private parts among them are not used
+     * @param fingerprints those of them to encrypt to, as {@link Key#fingerprint} gives them; each has to be there
+     * @param secretKey to sign with, or null
+     * @param password for it; may be null
+     * @return the message in the form with letters
+     */
+    public static byte[] encrypt(byte[] data, byte[] certificates, List<String> fingerprints, byte[] secretKey, char[] password)
+            throws Refused {
+        List<OpenPGPCertificate> all = read(certificates);
+        if (fingerprints.isEmpty()) {
+            throw new Refused(Reason.NO_USABLE_KEY, null);
+        }
+        try {
+            var generator = api().signAndOrEncryptMessage().setArmored(true);
+            for (String wanted : new java.util.LinkedHashSet<>(fingerprints)) {
+                OpenPGPCertificate found = all.stream().filter(one -> hex(one.getFingerprint()).equals(wanted)).findFirst()
+                        .orElseThrow(() -> new Refused(Reason.NO_USABLE_KEY, null));
+                if (found.getEncryptionKeys().isEmpty()) {
+                    throw new Refused(Reason.NO_USABLE_KEY, null);
+                }
+                generator.addEncryptionCertificate(found instanceof OpenPGPKey key ? key.toCertificate() : found);
+            }
+            if (secretKey != null) {
+                OpenPGPKey key = signer(secretKey, password);
+                if (password != null) {
+                    generator.addKeyPassphrase(password);
+                }
+                generator.addSigningKey(key);
+            }
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            try (var stream = generator.open(out)) {
+                stream.write(data);
+            }
+            return out.toByteArray();
+        } catch (IOException | org.bouncycastle.openpgp.PGPException | RuntimeException e) {
+            throw new Refused(Reason.NO_USABLE_KEY, e);
+        }
     }
 
     private static List<OpenPGPCertificate> read(byte[] data) throws Refused {

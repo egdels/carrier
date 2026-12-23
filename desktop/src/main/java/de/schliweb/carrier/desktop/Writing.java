@@ -58,6 +58,12 @@ final class Writing {
 
         List<Address> like(String typed);
 
+        /** Whether what is sent from here can be signed and encrypted: there is a key of one's own for the sender. */
+        boolean canSeal();
+
+        /** Those of a draft there is no key for. */
+        List<String> withoutKey(Draft draft) throws IOException;
+
         /** It could not be sent or saved, and stays open. */
         void stays();
 
@@ -83,6 +89,12 @@ final class Writing {
     final Label lost = new Label();
     final Button send = new Button(text("write.send"));
     final Button attach = new Button(text("write.attach"));
+    /** Only there if there is a key of one's own for the sender. */
+    final javafx.scene.control.ToggleButton sign = new javafx.scene.control.ToggleButton(text("write.sign"));
+    final javafx.scene.control.ToggleButton encrypt = new javafx.scene.control.ToggleButton(text("write.encrypt"));
+    /** Why it would not be sent encrypted as it stands. */
+    final Label sealed = new Label();
+    private int asked;
     /** Only there while a letter is on its way. */
     final Button stop = new Button(text("write.stop"));
     private final BorderPane root = new BorderPane();
@@ -176,9 +188,49 @@ final class Writing {
             stopping.setDaemon(true);
             stopping.start();
         });
-        HBox bottom = new HBox(10, status, stop, attach, send);
+        HBox bottom = new HBox(10, sign, encrypt, status, stop, attach, send);
         bottom.setAlignment(Pos.CENTER_RIGHT);
         bottom.setPadding(new Insets(12, 16, 12, 16));
+        for (var one : List.of(sign, encrypt)) {
+            one.setVisible(false);
+            one.managedProperty().bind(one.visibleProperty());
+            one.setMinWidth(Region.USE_PREF_SIZE);
+        }
+        sign.setTooltip(new Tooltip(text("write.sign.tip")));
+        encrypt.setTooltip(new Tooltip(text("write.encrypt.tip")));
+        sign.setSelected(begun.isSigned());
+        encrypt.setSelected(begun.isEncrypted());
+        sign.selectedProperty().addListener((o, was, is) -> changed());
+        encrypt.selectedProperty().addListener((o, was, is) -> {
+            // What was quoted from an encrypted letter would go out readable: only if somebody says so.
+            if (!is && begun.isEncrypted() && !isAsking) {
+                isAsking = true;
+                boolean isMeant = this.dialogs.unprotect();
+                isAsking = false;
+                if (!isMeant) {
+                    encrypt.setSelected(true);
+                    return;
+                }
+            }
+            changed();
+            checkKeys();
+        });
+        sealed.setWrapText(true);
+        sealed.setMinHeight(Region.USE_PREF_SIZE);
+        sealed.setPadding(new Insets(8, 16, 0, 16));
+        sealed.getStyleClass().add("warning");
+        sealed.managedProperty().bind(sealed.textProperty().isNotEmpty());
+        keeping.submit(() -> {
+            boolean can = office.canSeal();
+            Platform.runLater(() -> {
+                sign.setVisible(can);
+                encrypt.setVisible(can);
+                if (!can && (begun.isSigned() || begun.isEncrypted())) {
+                    sealed.setText(text("write.nokey.own", begun.from().address())); // it stays as asked for, and is not sent
+                }
+                checkKeys();
+            });
+        });
         lost.setWrapText(true);
         lost.setMinHeight(Region.USE_PREF_SIZE);
         lost.setPadding(new Insets(0, 16, 10, 16));
@@ -186,7 +238,7 @@ final class Writing {
         lost.managedProperty().bind(lost.textProperty().isNotEmpty());
         root.setTop(new VBox(head, attached, lost));
         root.setCenter(text);
-        root.setBottom(bottom);
+        root.setBottom(new VBox(sealed, bottom));
         if (isDark) {
             root.getStyleClass().add("dark");
         }
@@ -234,7 +286,44 @@ final class Writing {
 
     // ---- Keeping
 
+    private boolean isAsking;
+
+    /** Says while writing whom there is no key for; asked again whenever the draft is kept. */
+    private void checkKeys() {
+        int mine = ++asked;
+        if (!encrypt.isSelected()) {
+            if (encrypt.isVisible()) {
+                sealed.setText("");
+            }
+            return;
+        }
+        Draft draft = draft();
+        keeping.submit(() -> {
+            String words;
+            try {
+                List<String> missing = office.withoutKey(draft);
+                words = !draft.canBeEncrypted() ? text("write.bcc.encrypted")
+                        : missing.isEmpty() ? "" : text("write.nokey", String.join(", ", missing));
+            } catch (IOException | RuntimeException e) {
+                words = text("write.nokey.own", draft.from().address());
+            }
+            String said = words;
+            Platform.runLater(() -> {
+                if (mine == asked && encrypt.isSelected()) {
+                    sealed.setText(said);
+                }
+            });
+        });
+    }
+
+    /** The status says that a key is missing: no longer true once the letter is changed. */
+    private boolean saysNoKey;
+
     private void changed() {
+        if (saysNoKey && !isSending) {
+            saysNoKey = false;
+            tell("", false);
+        }
         isChanged = true;
         if (keepSoon.getStatus() != javafx.animation.Animation.Status.RUNNING) {
             keepSoon.playFromStart();
@@ -244,13 +333,15 @@ final class Writing {
     /** As it stands there now, finished or not. */
     private Draft draft() {
         return new Draft(begun.from(), to.read(), cc.read(), bcc.read(),
-                subject.getText(), text.getText(), begun.answered(), begun.references(), List.copyOf(files));
+                subject.getText(), text.getText(), begun.answered(), begun.references(), List.copyOf(files),
+                sign.isSelected(), encrypt.isSelected());
     }
 
     /** Gives what went wrong, or null if it is kept. */
     java.util.concurrent.Future<Exception> keep(boolean wasSending) {
         keepSoon.stop();
         Draft draft = draft();
+        checkKeys();
         return keeping.submit(() -> {
             try {
                 office.keep(draft, id, wasSending);
@@ -479,6 +570,10 @@ final class Writing {
             return;
         }
         Draft draft = draft();
+        if (draft.isEncrypted() && !draft.canBeEncrypted()) {
+            tell(text("write.bcc.encrypted"), true);
+            return;
+        }
         var kept = keep(true); // if the app ends now, nobody knows whether it was sent
         isSending = true;
         enable(false);
@@ -549,6 +644,7 @@ final class Writing {
         } else if (problem instanceof Smtp.Stopped) {
             tell(text("write.stopped"), false);
         } else {
+            saysNoKey = problem instanceof de.schliweb.carrier.core.Envelope.NoKey;
             tell(text("write.failed", problem instanceof Smtp.Refused refused && !refused.recipient().isEmpty()
                     ? text("write.refused", refused.recipient(), refused.getMessage())
                     : problem instanceof Smtp.TooLarge large ? text("write.toolarge", Show.size(large.most() * 7 / 10))

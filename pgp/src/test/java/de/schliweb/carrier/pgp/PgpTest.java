@@ -36,6 +36,59 @@ public class PgpTest {
         return other;
     }
 
+    private static byte[] all(String... names) throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        for (String name : names) {
+            out.writeBytes(file(name));
+            out.write('\n');
+        }
+        return out.toByteArray();
+    }
+
+    /** What is made here is read here again; that GnuPG reads it too is tried by hand, see README. */
+    @Test
+    public void whatIsSignedAndEncryptedHereIsReadAgain() throws Exception {
+        byte[] data = "Content-Type: text/plain\r\n\r\nGr\u00fc\u00dfe\r\n".getBytes(StandardCharsets.UTF_8);
+        Pgp.Signature signature = Pgp.sign(data, file("erika-secret.asc"), PASSWORD);
+        assertTrue(signature.micalg(), signature.micalg().matches("pgp-sha(256|384|512)"));
+        assertTrue(new String(signature.armored(), StandardCharsets.US_ASCII).startsWith("-----BEGIN PGP SIGNATURE-----"));
+        Pgp.Signer signer = Pgp.verify(data, signature.armored(), file("erika-public.asc"));
+        assertEquals(Proof.GOOD, signer.proof());
+        assertEquals(ERIKA, signer.fingerprint());
+        byte[] other = data.clone();
+        other[other.length - 4]++;
+        assertEquals(Proof.BAD, Pgp.verify(other, signature.armored(), file("erika-public.asc")).proof());
+        assertEquals(Reason.WRONG_PASSWORD, refused(() -> Pgp.sign(data, file("erika-secret.asc"), "falsch".toCharArray())));
+        assertEquals(Reason.PASSWORD_NEEDED, refused(() -> Pgp.sign(data, file("erika-secret.asc"), null)));
+        assertEquals(Reason.NO_USABLE_KEY, refused(() -> Pgp.sign(data, file("erika-public.asc"), null)));
+
+        // to Karl and to oneself, signed inside
+        byte[] known = all("erika-secret.asc", "karl-public.asc", "anna-public.asc");
+        byte[] message = Pgp.encrypt(data, known, List.of(KARL, ERIKA), file("erika-secret.asc"), PASSWORD);
+        String text = new String(message, StandardCharsets.US_ASCII);
+        assertTrue(text.startsWith("-----BEGIN PGP MESSAGE-----"));
+        assertFalse(text.contains("Content-Type"));
+        Pgp.Opened atKarl = Pgp.decrypt(message, file("karl-secret.asc"), null, file("erika-public.asc"));
+        assertArrayEquals(data, atKarl.content());
+        assertTrue(atKarl.isEncrypted());
+        assertEquals(Proof.GOOD, atKarl.signer().proof());
+        assertEquals(ERIKA, atKarl.signer().fingerprint());
+        assertArrayEquals("one's own copy opens too", data, Pgp.decrypt(message, file("erika-secret.asc"), PASSWORD, new byte[0]).content());
+        assertEquals("and nobody else's", Reason.NOT_FOR_THESE_KEYS, refused(() -> Pgp.decrypt(message, file("anna-secret.asc"), null, new byte[0])));
+        byte[] touched = message.clone(); // in the middle of the data; there is no checksum line in what is made here
+        int at = text.indexOf("-----END") - 70;
+        touched[at] = (byte) (touched[at] == 'A' ? 'B' : 'A');
+        assertEquals(Reason.DAMAGED, refused(() -> Pgp.decrypt(touched, file("karl-secret.asc"), null, new byte[0])));
+
+        // without a signature
+        byte[] plainly = Pgp.encrypt(data, known, List.of(KARL), null, null);
+        assertEquals(Proof.NONE, Pgp.decrypt(plainly, file("karl-secret.asc"), null, new byte[0]).signer().proof());
+        // Never to fewer than were asked for: a key that is missing ends it.
+        assertEquals(Reason.NO_USABLE_KEY, refused(() -> Pgp.encrypt(data, file("karl-public.asc"), List.of(KARL, ERIKA), null, null)));
+        assertEquals(Reason.NO_USABLE_KEY, refused(() -> Pgp.encrypt(data, known, List.of(), null, null)));
+        assertEquals(Reason.WRONG_PASSWORD, refused(() -> Pgp.encrypt(data, known, List.of(KARL), file("erika-secret.asc"), "falsch".toCharArray())));
+    }
+
     @Test
     public void keysAreNamed() throws Exception {
         List<Pgp.Key> secret = Pgp.keys(file("erika-secret.asc"));

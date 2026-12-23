@@ -46,7 +46,7 @@ public final class Drafts {
             long time) {}
 
     /** Since 2 with what is attached named by its SHA-256, so that no older one can be put in its place. */
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
 
     private final Path directory;
     private final byte[] secret;
@@ -121,6 +121,8 @@ public final class Drafts {
         }
         out.writeBoolean(kept.wasSending());
         out.writeLong(kept.time());
+        out.writeBoolean(draft.isSigned());
+        out.writeBoolean(draft.isEncrypted());
         out.writeInt(draft.files().size());
         for (Draft.File one : draft.files()) {
             string(out, one.name());
@@ -218,6 +220,8 @@ public final class Drafts {
         Spot replaced = new Spot(string(in), in.readLong(), in.readLong());
         boolean wasSending = in.readBoolean();
         long time = in.readLong();
+        boolean isSigned = version >= 3 && in.readBoolean();
+        boolean isEncrypted = version >= 3 && in.readBoolean();
         List<Draft.File> files = new ArrayList<>();
         Map<byte[], Integer> known = new IdentityHashMap<>();
         for (int n = withFiles ? in.readInt() : 0; n > 0; n--) {
@@ -236,7 +240,7 @@ public final class Drafts {
             written.put(key, known);
         }
         return new Kept(key, texts[0], texts[1], new Draft(new Address(texts[2], texts[3]), people.get(0), people.get(1),
-                people.get(2), texts[4], texts[5], texts[6], references, files), answered, replaced, wasSending, time);
+                people.get(2), texts[4], texts[5], texts[6], references, files, isSigned, isEncrypted), answered, replaced, wasSending, time);
     }
 
     private static byte[] hash(byte[] content) {

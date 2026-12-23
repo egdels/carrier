@@ -68,4 +68,48 @@ public final class Envelope {
         /** @param signed exactly the bytes the signature was made of */
         State check(byte[] signed, byte[] signature);
     }
+
+    /**
+     * @param armored the signature in the form with letters
+     * @param micalg what the letter says about it, e.g. "pgp-sha512"
+     */
+    public record Signature(byte[] armored, String micalg) {}
+
+    /** Somebody has no key that could be used: nothing is sent then, rather than sent less protected. */
+    public static final class NoKey extends java.io.IOException {
+        private static final long serialVersionUID = 1L;
+        private final java.util.ArrayList<String> addresses;
+        private final boolean isOwn;
+
+        public NoKey(List<String> addresses, boolean isOwn) {
+            super("no key for " + addresses.size() + " of them");
+            this.addresses = new java.util.ArrayList<>(addresses);
+            this.isOwn = isOwn;
+        }
+
+        /** Whom there is no key for. */
+        public List<String> addresses() {
+            return List.copyOf(addresses);
+        }
+
+        /** It is the sender's own key that is missing, or cannot be used: its password may be wrong. */
+        public boolean isOwn() {
+            return isOwn;
+        }
+    }
+
+    /** Signs and encrypts what is sent. What it is given is one part of a letter, head and content, ready to go. */
+    public interface Sealer {
+        /** With the key of the sender, beside the part. */
+        Signature sign(Address from, byte[] part) throws java.io.IOException;
+
+        /**
+         * To the keys of all of them and to the sender's own, so that the copy one keeps can be read.
+         *
+         * @param to their addresses; none for a draft, which is for oneself
+         * @param isSigned with the sender's key, inside
+         * @return the message in the form with letters
+         */
+        byte[] encrypt(Address from, List<String> to, boolean isSigned, byte[] part) throws java.io.IOException;
+    }
 }

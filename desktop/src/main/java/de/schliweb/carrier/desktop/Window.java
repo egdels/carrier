@@ -1592,6 +1592,16 @@ final class Window {
             }
 
             @Override
+            public boolean canSeal() {
+                return account.sender() != null && desk.hasOwnKey(account.sender().from().address());
+            }
+
+            @Override
+            public List<String> withoutKey(Draft draft) throws IOException {
+                return desk.withoutKey(draft);
+            }
+
+            @Override
             public void stays() {
                 isLeaving = false;
             }
@@ -1688,8 +1698,12 @@ final class Window {
             other.stage.toFront(); // two would replace each other
             return;
         }
-        // Nothing can be sent encrypted yet: what was protected on its way here must not go out readable.
-        boolean wasEncrypted = !isResumed && letter.seal().lock() == de.schliweb.carrier.core.Envelope.Lock.OPENED;
+        // What was protected on its way here must not go out readable. With a key of one's own for the address
+        // that answers, the answer is encrypted too; without one nothing of the letter is quoted.
+        boolean cameEncrypted = !isResumed && letter.seal().lock() == de.schliweb.carrier.core.Envelope.Lock.OPENED;
+        boolean isSealed = cameEncrypted && now != null && now.account().sender() != null
+                && desk.hasOwnKey(now.account().sender().from().address());
+        boolean wasEncrypted = cameEncrypted && !isSealed;
         if (wasEncrypted && !dialogs.unprotected()) {
             return;
         }
@@ -1704,7 +1718,7 @@ final class Window {
                 ? Draft.resumed(letter, account.sender().from()) : (isAnswer
                 ? Draft.answer(quoted, account.sender().from(), kind == Paper.Answer.ALL, text("write.intro", Show.full(arrived), from))
                 : Draft.forward(quoted, account.sender().from(), text("write.forwarded", from, Show.full(arrived), letter.subject(),
-                        Draft.written(letter.to())))).signed(account.sender().signature()), writing -> {
+                        Draft.written(letter.to())))).signed(account.sender().signature()).sealed(isSealed, isSealed), writing -> {
             if (isAnswer || wasEncrypted) {
                 return;
             }

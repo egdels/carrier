@@ -63,6 +63,10 @@ final class Show {
         if (e == null) {
             return "";
         }
+        if (e instanceof de.schliweb.carrier.core.Envelope.NoKey none) {
+            return none.isOwn() ? text("write.nokey.own", String.join(", ", none.addresses()))
+                    : text("write.nokey", String.join(", ", none.addresses()));
+        }
         if (Collector.isLoginRefused(e)) {
             return text("state.refused");
         }

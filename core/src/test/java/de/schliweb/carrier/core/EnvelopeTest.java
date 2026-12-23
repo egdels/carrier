@@ -2,6 +2,8 @@ package de.schliweb.carrier.core;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import de.schliweb.carrier.core.Envelope.Lock;
@@ -138,6 +140,127 @@ public class EnvelopeTest {
         assertEquals(Proof.UNKNOWN, letter.seal().proof());
         assertArrayEquals(bytes(SIGNED_PART), opener.asked.get(1));
         assertTrue(text(letter).startsWith("Gr\u00fc\u00dfe, unterschrieben."));
+    }
+
+    /** Plays signing and encrypting, and remembers what it was given. */
+    private static final class Sealing implements Envelope.Sealer {
+        byte[] signed;
+        byte[] encrypted;
+        List<String> to;
+        boolean wasSignedInside;
+
+        @Override
+        public Envelope.Signature sign(Address from, byte[] part) {
+            signed = part;
+            return new Envelope.Signature(bytes("-----BEGIN PGP SIGNATURE-----\n\nabc\n-----END PGP SIGNATURE-----\n"), "pgp-sha512");
+        }
+
+        @Override
+        public byte[] encrypt(Address from, List<String> to, boolean isSigned, byte[] part) {
+            encrypted = part;
+            this.to = to;
+            wasSignedInside = isSigned;
+            return bytes("-----BEGIN PGP MESSAGE-----\n\nxyz\n-----END PGP MESSAGE-----\n");
+        }
+    }
+
+    private static Draft draft(List<Draft.File> files) {
+        return new Draft(new Address("Erika", "erika@example.org"), List.of(new Address("Karl", "karl@example.org")),
+                List.of(new Address("", "anna@example.org")), List.of(), "Gr\u00fc\u00dfe", "Hallo Karl,\n\nbis morgen.  \nFrom hier\n", "",
+                List.of(), files);
+    }
+
+    /** What is signed when sending is what is checked when reading, byte for byte. */
+    @Test
+    public void aSignedLetterIsBuiltAsItIsRead() throws Exception {
+        for (List<Draft.File> files : List.of(List.<Draft.File>of(), List.of(new Draft.File("a.txt", "text/plain", bytes("Inhalt\n"))))) {
+            Sealing sealing = new Sealing();
+            byte[] raw = draft(files).sealed(true, false).message("<1@example.org>", java.time.Instant.now(), false, sealing, false);
+            String text = new String(raw, StandardCharsets.US_ASCII);
+            assertTrue(text, text.contains("Content-Type: multipart/signed; micalg=pgp-sha512;\r\n protocol=\"application/pgp-signature\""));
+            assertFalse("only line ends as letters have them", text.replace("\r\n", "").contains("\n"));
+            Played opener = new Played(null, state(Lock.NONE, Proof.GOOD));
+            Letter letter = Letter.open(raw, opener).letter();
+            assertArrayEquals(sealing.signed, opener.asked.get(0));
+            assertTrue(new String(opener.asked.get(1), StandardCharsets.US_ASCII).startsWith("-----BEGIN PGP SIGNATURE-----\r\n\r\nabc\r\n"));
+            assertEquals(Proof.GOOD, letter.seal().proof());
+            assertTrue(text(letter), text(letter).startsWith("Hallo Karl,"));
+            assertEquals(files.size(), letter.attachments().size());
+            assertEquals("Gr\u00fc\u00dfe", letter.subject());
+        }
+    }
+
+    @Test
+    public void anEncryptedLetterIsBuiltAsItIsRead() throws Exception {
+        Sealing sealing = new Sealing();
+        Draft draft = draft(List.of(new Draft.File("a.txt", "text/plain", bytes("Inhalt\n")))).sealed(true, true);
+        byte[] raw = draft.message("<1@example.org>", java.time.Instant.now(), false, sealing, false);
+        String text = new String(raw, StandardCharsets.US_ASCII);
+        assertTrue(text, text.contains("Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\""));
+        assertFalse("nothing of the text or the files outside", text.contains("Hallo") || text.contains("a.txt") || text.contains("SW5oYWx0"));
+        assertEquals(List.of("karl@example.org", "anna@example.org"), sealing.to);
+        assertTrue(sealing.wasSignedInside);
+        assertEquals("signed inside, in one: no signature of its own", null, sealing.signed);
+        // what was encrypted is a letter's part: read as if it had been opened
+        Played opener = new Played(new String(sealing.encrypted, StandardCharsets.US_ASCII), state(Lock.OPENED, Proof.GOOD));
+        Letter letter = Letter.open(raw, opener).letter();
+        assertTrue(new String(opener.asked.get(0), StandardCharsets.US_ASCII).startsWith("-----BEGIN PGP MESSAGE-----\r\n"));
+        assertTrue(text(letter), text(letter).startsWith("Hallo Karl,"));
+        assertEquals("a.txt", letter.attachments().get(0).name());
+        assertEquals(Lock.OPENED, letter.seal().lock());
+
+        // A draft that is kept is for oneself; and what was encrypted goes on encrypted.
+        Sealing own = new Sealing();
+        byte[] kept = draft.message("<1@example.org>", java.time.Instant.now(), true, own, true);
+        assertEquals(List.of(), own.to);
+        Letter again = Letter.open(kept, new Played(new String(own.encrypted, StandardCharsets.US_ASCII), state(Lock.OPENED, Proof.GOOD))).letter();
+        Draft resumed = Draft.resumed(again, draft.from());
+        assertTrue(resumed.isEncrypted());
+        assertTrue(resumed.isSigned());
+        assertEquals(draft.to(), resumed.to());
+        assertFalse(Draft.resumed(Letter.open(draft(List.of()).message("<1@example.org>", java.time.Instant.now(), true)).letter(), draft.from()).isEncrypted());
+    }
+
+    /** Never less protected than asked for. */
+    @Test
+    public void whatCannotBeProtectedIsNotBuilt() throws Exception {
+        java.time.Instant now = java.time.Instant.now();
+        Draft draft = draft(List.of());
+        assertThrows(java.io.IOException.class, () -> draft.sealed(true, false).message("<1@example.org>", now, false, null, false));
+        assertThrows(java.io.IOException.class, () -> draft.sealed(false, true).message("<1@example.org>", now, false, null, false));
+        assertThrows(IllegalStateException.class, () -> draft.sealed(false, true).message("<1@example.org>", now, false));
+        Envelope.Sealer failing = new Envelope.Sealer() {
+            @Override
+            public Envelope.Signature sign(Address from, byte[] part) throws java.io.IOException {
+                throw new Envelope.NoKey(List.of(from.address()), true);
+            }
+
+            @Override
+            public byte[] encrypt(Address from, List<String> to, boolean isSigned, byte[] part) throws java.io.IOException {
+                throw new Envelope.NoKey(to, false);
+            }
+        };
+        assertTrue(assertThrows(Envelope.NoKey.class, () -> draft.sealed(true, false).message("<1@example.org>", now, false, failing, false)).isOwn());
+        assertEquals(List.of("karl@example.org", "anna@example.org"),
+                assertThrows(Envelope.NoKey.class, () -> draft.sealed(false, true).message("<1@example.org>", now, false, failing, false)).addresses());
+        // who gets a blind copy would be named by the keys
+        Draft blind = new Draft(draft.from(), draft.to(), List.of(), List.of(new Address("", "geheim@example.org")), "x", "y", "", List.of(), List.of(), false, true);
+        assertFalse(blind.canBeEncrypted());
+        assertThrows(java.io.IOException.class, () -> blind.message("<1@example.org>", now, false, new Sealing(), false));
+        // what does not look like OpenPGP is not put into a letter
+        Envelope.Sealer odd = new Envelope.Sealer() {
+            @Override
+            public Envelope.Signature sign(Address from, byte[] part) {
+                return new Envelope.Signature(bytes("-----BEGIN PGP SIGNATURE-----\nabc"), "pgp-sha512\r\nBcc: x@example.org");
+            }
+
+            @Override
+            public byte[] encrypt(Address from, List<String> to, boolean isSigned, byte[] part) {
+                return part; // the text itself
+            }
+        };
+        assertThrows(java.io.IOException.class, () -> draft.sealed(true, false).message("<1@example.org>", now, false, odd, false));
+        assertThrows(java.io.IOException.class, () -> draft.sealed(false, true).message("<1@example.org>", now, false, odd, false));
     }
 
     @Test

@@ -64,12 +64,16 @@ apps into a letter, mail told at once (that would need a notice shown all the ti
 - Only the first 256 KB of a letter are searched; text usually stands there, before what is attached.
   Attachments are not searched.
 - Folders other than the inbox are looked into every ten minutes, or with *Check*.
-- OpenPGP (PGP/MIME) is there for reading on the computer: letters encrypted to one of one's own keys are opened (every address may
+- OpenPGP (PGP/MIME) is there on the computer. Writing: a letter is signed with the key of the address it is from, and
+  encrypted to the keys of all it goes to and to one's own, if one says so; an answer to a letter that came encrypted
+  is encrypted from the start. If a key is missing the letter is not sent at all, never less protected than asked for.
+  Drafts of such letters and the copies kept are encrypted in the same way. The subject and the addresses stay
+  readable, as with every OpenPGP letter without protected headers; a letter with blind copies is not sent encrypted.
+  Reading: letters encrypted to one of one's own keys are opened (every address may
   have its own, each with its own password), signatures
-  are checked against keys one has read in, and the letter says which of that is the case. Not yet: sending encrypted
-  or signed, OpenPGP inside the text of a letter instead of PGP/MIME, looking for keys anywhere. Not tried: keys that
-  have expired or were revoked. An answer to a letter that came encrypted quotes nothing of
-  it, because it would go out readable. Encrypted letters are not found by searching their text. Not on Android yet.
+  are checked against keys one has read in, and the letter says which of that is the case. Not yet: OpenPGP inside the text of a letter instead of PGP/MIME, looking for keys anywhere. Not tried: keys that
+  have expired or were revoked. Without a key of one's own for the address that answers, an answer to a letter
+  that came encrypted quotes nothing of it, because it would go out readable. Encrypted letters are not found by searching their text. Not on Android yet.
 - S/MIME is not there: such letters show their encrypted or signed parts as attachments.
 - The packages are not signed by Apple or Microsoft.
 
@@ -86,10 +90,10 @@ JDK 25.0.5.1 or newer. JavaFX is the only foreign code in the app, and Bouncy Ca
 `-Ptrial=<folder>` puts pictures of the window there; `:core:test --tests '*measure' -Pmeasure -i` measures the search.
 `-Dcarrier.data=<folder>` keeps the data elsewhere, `-Dcarrier.passwords=memory` leaves the keychain alone.
 
-On macOS the package is signed ad hoc. macOS knows such an app by its very bytes: after every new build it asks again
+On macOS the package is signed ad hoc. macOS knows such an app by its very bytes: after every new build it asks once
 whether Carrier may read its entry in the keychain. `-PmacSign=<name>` signs with a certificate for code signing of
-that name from the keychain instead, a self-made one will do; then the answer given once stays. Whoever has that
-certificate's private key can make a program that reads Carrier's entry without being asked.
+that name from the keychain instead. Only one issued by Apple (Developer ID) spares the question: a self-made one was
+tried and does not, because the keychain also goes by a "partition" that only knows Apple's team ids.
 
 `core` is plain Java 17 without a window. `desktop` is the JavaFX app, `app` the one for Android; it is built only
 if `local.properties` names an Android SDK (`sdk.dir=…`), so that the desktop builds without one.

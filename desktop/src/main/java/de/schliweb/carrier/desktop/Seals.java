@@ -47,7 +47,7 @@ record Seals(List<Own> own, byte[] others) implements Envelope.Opener {
                 case NOT_FOR_THESE_KEYS -> Lock.NOT_FOR_US;
                 case PASSWORD_NEEDED, WRONG_PASSWORD -> Lock.PASSWORD;
                 case NOT_PROTECTED_AGAINST_CHANGES -> Lock.UNSAFE;
-                case DAMAGED, TOO_LARGE -> Lock.DAMAGED;
+                case DAMAGED, TOO_LARGE, NO_USABLE_KEY -> Lock.DAMAGED;
             });
         } catch (RuntimeException | StackOverflowError e) {
             return closed(Lock.DAMAGED);

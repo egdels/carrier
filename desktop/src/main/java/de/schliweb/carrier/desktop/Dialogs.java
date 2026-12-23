@@ -173,6 +173,11 @@ class Dialogs {
         return ask(text("seal.answer.title"), text("seal.answer.yes"), words(text("seal.answer.words")));
     }
 
+    /** Before the encryption is taken from a letter that quotes one that came encrypted. */
+    boolean unprotect() {
+        return ask(text("write.unprotect.title"), text("write.unprotect.yes"), words(text("write.unprotect.words")));
+    }
+
     boolean remove(Account account) {
         return ask(text("account.remove"), text("account.remove.yes"),
                 words(text("account.remove.words", account.name())));
@@ -192,11 +197,15 @@ class Dialogs {
         return show(dialog);
     }
 
-    /** A file to read; null if none was chosen. The tests answer here. */
-    File pick(String title) {
+    /**
+     * A file to read; null if none was chosen. The tests answer here.
+     *
+     * @param over the window that asks: the chooser belongs to it, or it would open behind a dialog and wait there unseen
+     */
+    File pick(String title, Window over) {
         FileChooser chooser = new FileChooser();
         chooser.setTitle(title);
-        return chooser.showOpenDialog(owner);
+        return chooser.showOpenDialog(over == null ? owner : over);
     }
 
     private Optional<String> keyPassword() {
@@ -246,7 +255,7 @@ class Dialogs {
                 Button take = new Button(text(own.isEmpty() ? "keys.own.take" : "keys.own.more"));
                 take.setId("keys-own");
                 take.setOnAction(e -> {
-                    File chosen = pick(text("keys.own.take"));
+                    File chosen = pick(text("keys.own.take"), dialog.getDialogPane().getScene().getWindow());
                     if (chosen != null) {
                         takeOwn(desk, chosen, said);
                         fill[0].run();
@@ -273,7 +282,7 @@ class Dialogs {
                 Button add = new Button(text("keys.others.take"));
                 add.setId("keys-others");
                 add.setOnAction(e -> {
-                    File chosen = pick(text("keys.others.take"));
+                    File chosen = pick(text("keys.others.take"), dialog.getDialogPane().getScene().getWindow());
                     if (chosen != null) {
                         try {
                             desk.keepOtherKeys(keyFile(chosen));

@@ -230,7 +230,7 @@ def register = { String name, String type, String folder ->
                 MachO.ownUuid(new File(app, 'Contents/MacOS/Carrier'), uuid)
                 // The change broke the signature jpackage gave: sign anew. Ad hoc, or with -PmacSign=<name> by a
                 // certificate in the keychain. macOS knows an app signed ad hoc by its very bytes, and asks about
-                // the keychain again after every build; one signed by a certificate it knows by that.
+                // the keychain again after every build; one signed with a Developer ID it knows by Apple's team id.
                 execute.run(['codesign', '--force', '--sign', identity, app.toString()])
             }
         }

@@ -26,7 +26,7 @@
     -fx-background-insets: -1, 1; }
 .button:default, .button.filled { -fx-background-color: -mark, -mark; -fx-text-fill: -on-mark; -fx-font-weight: bold; }
 .button:default:focused, .button.filled:focused { -fx-background-color: -ink, -mark; -fx-background-insets: -1, 1; }
-.toggle-button:selected { -fx-background-color: -mark, -note; }
+.toggle-button:selected { -fx-background-color: -mark; -fx-text-fill: -on-mark; }
 .button:disabled, .toggle-button:disabled, .menu-button:disabled { -fx-opacity: 0.45; }
 .text-field { -fx-background-color: -line, -paper; -fx-background-insets: 0, 1; -fx-background-radius: 6, 5;
     -fx-padding: 0.46em 0.7em; -fx-text-fill: -ink; }

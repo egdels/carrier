@@ -22,9 +22,20 @@ import java.util.regex.Pattern;
  *
  * @param answered the {@code Message-ID} of the letter this answers, or empty
  * @param references those of the whole conversation
+ * @param isSigned it is to be signed with the sender's OpenPGP key
+ * @param isEncrypted it is to be encrypted to the OpenPGP keys of all it goes to; it is never sent otherwise then
  */
 public record Draft(Address from, List<Address> to, List<Address> cc, List<Address> bcc, String subject, String text,
-        String answered, List<String> references, List<File> files) {
+        String answered, List<String> references, List<File> files, boolean isSigned, boolean isEncrypted) {
+
+    public Draft(Address from, List<Address> to, List<Address> cc, List<Address> bcc, String subject, String text,
+            String answered, List<String> references, List<File> files) {
+        this(from, to, cc, bcc, subject, text, answered, references, files, false, false);
+    }
+
+    public Draft sealed(boolean signed, boolean encrypted) {
+        return new Draft(from, to, cc, bcc, subject, text, answered, references, files, signed, encrypted);
+    }
 
     /** Something attached, as it was when it was attached. */
     public record File(String name, String type, byte[] content) {}
@@ -146,14 +157,16 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
     public static Draft resumed(Letter letter, Address me) {
         String answered = letter.references().isEmpty() ? "" : letter.references().get(letter.references().size() - 1);
         String text = (letter.plain().isEmpty() ? Block.text(letter.blocks(), true) : letter.plain()).stripTrailing();
+        // as it was kept: what was encrypted goes on encrypted
         return new Draft(me, letter.to(), letter.cc(), letter.bcc(), letter.subject(), text,
-                answered, letter.references(), List.of());
+                answered, letter.references(), List.of(), letter.seal().proof() == Envelope.Proof.GOOD,
+                letter.seal().lock() == Envelope.Lock.OPENED);
     }
 
     /** With the signature under what will be written, and before what is quoted. */
     public Draft signed(String signature) {
         return signature.isBlank() ? this : new Draft(from, to, cc, bcc, subject, "\n\n-- \n" + signature.strip() + "\n" + text,
-                answered, references, files);
+                answered, references, files, isSigned, isEncrypted);
     }
 
     private static String quotable(Letter letter) {
@@ -179,8 +192,40 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
         return '<' + HexFormat.of().formatHex(random) + '@' + address.substring(address.lastIndexOf('@') + 1) + '>';
     }
 
-    /** @param withBcc only for the copy one keeps */
+    /** One that is neither signed nor encrypted. */
     byte[] message(String id, Instant when, boolean withBcc) {
+        try {
+            return message(id, when, withBcc, null, false);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Whether it can be encrypted at all: who gets a blind copy would be named by the key it is encrypted to. */
+    public boolean canBeEncrypted() {
+        return bcc.isEmpty();
+    }
+
+    private static byte[] lines(byte[] armored) throws java.io.IOException {
+        String text = new String(armored, StandardCharsets.US_ASCII).replace("\r\n", "\n").strip();
+        if (!text.startsWith("-----BEGIN PGP ") || !text.matches("[\\x20-\\x7e\\n]{1," + (200 << 20) + "}") || text.contains("\n--=_")) {
+            throw new java.io.IOException("not what a letter can carry");
+        }
+        return ascii(text.replace("\n", "\r\n") + "\r\n");
+    }
+
+    /**
+     * @param withBcc only for the copy one keeps
+     * @param sealer signs and encrypts; needed if the draft is to be either, and it fails rather than leave one out
+     * @param isForOneself a draft that is kept: encrypted to the sender only
+     */
+    byte[] message(String id, Instant when, boolean withBcc, Envelope.Sealer sealer, boolean isForOneself) throws java.io.IOException {
+        if ((isSigned || isEncrypted) && sealer == null) {
+            throw new java.io.IOException("nothing here signs or encrypts");
+        }
+        if (isEncrypted && !isForOneself && !canBeEncrypted()) {
+            throw new java.io.IOException("not encrypted with blind copies");
+        }
         StringBuilder head = new StringBuilder();
         head.append("Date: ").append(DATE.format(when)).append("\r\n");
         people(head, "From", List.of(from));
@@ -205,17 +250,55 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
             head.append("References: ").append(String.join("\r\n ", before)).append("\r\n");
         }
         head.append("MIME-Version: 1.0\r\n");
+        byte[] part = part();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes(ascii(head.toString()));
+        if (isEncrypted) {
+            // Signed inside what is encrypted, in one: who signed is then not seen from outside.
+            byte[] message = lines(sealer.encrypt(from, isForOneself ? List.of() : recipients(), isSigned, part));
+            String boundary = boundary();
+            out.writeBytes(ascii("Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\";\r\n boundary=\"" + boundary
+                    + "\"\r\n\r\n--" + boundary + "\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n\r\n--" + boundary
+                    + "\r\nContent-Type: application/octet-stream; name=\"encrypted.asc\"\r\n"
+                    + "Content-Disposition: inline; filename=\"encrypted.asc\"\r\n\r\n"));
+            out.writeBytes(message);
+            out.writeBytes(ascii("\r\n--" + boundary + "--\r\n"));
+        } else if (isSigned) {
+            Envelope.Signature signature = sealer.sign(from, part);
+            if (!signature.micalg().matches("pgp-[a-z0-9-]{3,12}")) {
+                throw new java.io.IOException("not what a letter can carry");
+            }
+            String boundary = boundary();
+            out.writeBytes(ascii("Content-Type: multipart/signed; micalg=" + signature.micalg()
+                    + ";\r\n protocol=\"application/pgp-signature\"; boundary=\"" + boundary + "\"\r\n\r\n--" + boundary + "\r\n"));
+            out.writeBytes(part); // exactly what was signed; the line end before the boundary is the boundary's
+            out.writeBytes(ascii("\r\n--" + boundary + "\r\nContent-Type: application/pgp-signature; name=\"signature.asc\"\r\n"
+                    + "Content-Disposition: attachment; filename=\"signature.asc\"\r\n\r\n"));
+            out.writeBytes(lines(signature.armored()));
+            out.writeBytes(ascii("\r\n--" + boundary + "--\r\n"));
+        } else {
+            out.writeBytes(part);
+        }
+        return out.toByteArray();
+    }
+
+    private static String boundary() {
+        byte[] random = new byte[12];
+        RANDOM.nextBytes(random);
+        return "=_" + HexFormat.of().formatHex(random); // "=_" is in no quoted-printable, no base64 and no OpenPGP message
+    }
+
+    /** The text and the files: what a signature is about, and what is encrypted. ASCII, lines ending as letters do. */
+    private byte[] part() {
         String body = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
                 + quotedPrintable(text);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         if (files.isEmpty()) {
-            out.writeBytes(ascii(head + body));
+            out.writeBytes(ascii(body));
             return out.toByteArray();
         }
-        byte[] random = new byte[12];
-        RANDOM.nextBytes(random);
-        String boundary = "=_" + HexFormat.of().formatHex(random); // "=_" is in no quoted-printable and no base64
-        out.writeBytes(ascii(head + "Content-Type: multipart/mixed; boundary=\"" + boundary + "\"\r\n\r\n--" + boundary + "\r\n" + body));
+        String boundary = boundary();
+        out.writeBytes(ascii("Content-Type: multipart/mixed; boundary=\"" + boundary + "\"\r\n\r\n--" + boundary + "\r\n" + body));
         for (File file : files) {
             String type = file.type() != null && file.type().matches("[a-zA-Z0-9.+-]{1,60}/[a-zA-Z0-9.+-]{1,100}")
                     && !file.type().toLowerCase(Locale.ROOT).startsWith("multipart/")

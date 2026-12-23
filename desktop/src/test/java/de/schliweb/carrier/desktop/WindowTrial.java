@@ -127,7 +127,7 @@ public class WindowTrial {
                 }
 
                 @Override
-                File pick(String title) {
+                File pick(String title, javafx.stage.Window over) {
                     return picked;
                 }
             };
@@ -799,19 +799,123 @@ public class WindowTrial {
         picture("pgp-opened-dark");
         run(() -> window.dark(false));
 
-        // What came encrypted does not go out readable: asked first, and then nothing of it is quoted.
+        // With a key of one's own for the address that answers, the answer is encrypted and signed, and quotes.
+        run(window.paper.answer::fire);
+        Writing writing = writing();
+        until("keys looked for", () -> writing.encrypt.isVisible());
+        assertTrue(get(writing.encrypt::isSelected));
+        assertTrue(get(writing.sign::isSelected));
+        assertEquals("Karl Beispiel <karl@example.org>", get(writing.to::getText));
+        assertTrue(get(writing.text::getText), get(writing.text::getText).contains("> Geheim: Gr\u00fc\u00dfe aus K\u00f6ln."));
+        // switching it off is asked about: what is quoted would go out readable
+        fillers.add(dialog -> {
+            says(dialog, "verschl\u00fcsselt begonnen");
+            picture("pgp-unprotect", dialog);
+            return false;
+        });
+        run(() -> writing.encrypt.setSelected(false));
+        assertTrue("stays on after a no", get(writing.encrypt::isSelected));
+        // somebody there is no key for: said while writing, and nothing is sent
+        run(() -> writing.cc.setText("fremd@example.org"));
+        until("said", () -> get(writing.sealed::getText).contains("Kein OpenPGP-Schl\u00fcssel f\u00fcr: fremd@example.org"));
+        picture("pgp-writing", writing);
+        run(writing.send::fire);
+        until("not sent", () -> get(writing.status::getText).contains("Kein OpenPGP-Schl\u00fcssel f\u00fcr: fremd@example.org"));
+        assertEquals("nothing went out", 0, office.taken.size());
+        run(() -> writing.cc.setText(""));
+        until("fine again", () -> get(writing.sealed::getText).isEmpty());
+        assertEquals("what is no longer true is not said any more", "", get(writing.status::getText));
+        run(() -> writing.text.insertText(0, "Danke, Karl!"));
+        picture("pgp-writing-fine", writing);
+        run(writing.send::fire);
+        sent(1);
+        byte[] raw = office.taken.get(0).raw();
+        String outer = new String(raw, StandardCharsets.US_ASCII);
+        assertTrue(outer, outer.contains("Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\""));
+        assertFalse("nothing of it outside", outer.contains("Geheim") || outer.contains("Danke") || outer.contains("=C3"));
+        assertTrue("the subject stays readable", outer.contains("Subject: Re: ..."));
+        // Karl reads it with his key, and sees that it is Erika's
+        Letter atKarl = Letter.open(raw, new Seals(List.of(new Seals.Own(resource("karl-secret.asc").getBytes(StandardCharsets.US_ASCII), new char[0])),
+                resource("erika-public.asc").getBytes(StandardCharsets.US_ASCII))).letter();
+        assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, atKarl.seal().lock());
+        assertEquals(de.schliweb.carrier.core.Envelope.Proof.GOOD, atKarl.seal().proof());
+        assertEquals("C1564E50F77CAF336FEE13507E98D22DCD6423E3", atKarl.seal().fingerprint());
+        String read = de.schliweb.carrier.core.Block.text(atKarl.blocks());
+        assertTrue(read, read.startsWith("Danke, Karl!") && read.contains("> Geheim: Gr\u00fc\u00dfe aus K\u00f6ln."));
+        // the copy one keeps is encrypted too, and one's own key opens it
+        until("kept", () -> post.box("Sent").letters.size() == 2);
+        byte[] copy = post.box("Sent").letters.lastEntry().getValue().raw;
+        assertFalse(new String(copy, StandardCharsets.US_ASCII).contains("Danke"));
+        Letter mine = window.desk.reading().open(copy);
+        assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, mine.seal().lock());
+        assertEquals(de.schliweb.carrier.core.Envelope.Proof.GOOD, mine.seal().proof());
+
+        // A new letter: neither at first; signed only, it stays readable and says whose it is.
+        run(window.write::fire);
+        until("another window", () -> writings.size() == 2);
+        Writing fresh = writing();
+        until("keys looked for", () -> fresh.sign.isVisible());
+        assertFalse(get(fresh.sign::isSelected) || get(fresh.encrypt::isSelected));
+        run(() -> {
+            fresh.to.setText("karl@example.org");
+            fresh.subject.setText("Nur signiert");
+            fresh.text.setText("Hallo Karl,\n\nbis morgen.  \nFrom hier.\n");
+            fresh.sign.setSelected(true);
+        });
+        run(fresh.send::fire);
+        sent(2);
+        byte[] plain = office.taken.get(1).raw();
+        until("kept as well", () -> post.box("Sent").letters.size() == 3);
+        assertTrue(new String(plain, StandardCharsets.US_ASCII).contains("Content-Type: multipart/signed; micalg=pgp-sha512;"));
+        if (System.getProperty("trial") != null) { // to be tried with GnuPG by hand
+            java.nio.file.Files.write(Path.of(System.getProperty("trial"), "sent-encrypted.eml"), raw);
+            java.nio.file.Files.write(Path.of(System.getProperty("trial"), "sent-signed.eml"), plain);
+        }
+        Letter signed = Letter.open(plain, new Seals(List.of(), resource("erika-public.asc").getBytes(StandardCharsets.US_ASCII))).letter();
+        assertEquals(de.schliweb.carrier.core.Envelope.Proof.GOOD, signed.seal().proof());
+        assertTrue(de.schliweb.carrier.core.Block.text(signed.blocks()).startsWith("Hallo Karl,"));
+        assertEquals("without the key it is still a letter", de.schliweb.carrier.core.Envelope.Proof.UNCHECKED, Letter.open(plain).letter().seal().proof());
+
+        // A draft that is to be encrypted is not kept readable on the server either.
+        run(window.write::fire);
+        until("a third window", () -> writings.size() == 3);
+        Writing begun = writing();
+        until("keys looked for", () -> begun.encrypt.isVisible());
+        run(() -> {
+            begun.to.setText("karl@example.org");
+            begun.subject.setText("Entwurf");
+            begun.text.setText("Noch nicht fertig, aber geheim.");
+            begun.encrypt.setSelected(true);
+        });
+        nextLeave(Dialogs.Leave.SAVE);
+        run(begun::close);
+        until("saved", () -> post.boxes.containsKey("Drafts") && count("Drafts") == 1);
+        byte[] draft = post.box("Drafts").letters.lastEntry().getValue().raw;
+        String kept = new String(draft, StandardCharsets.US_ASCII);
+        assertTrue(kept.contains("multipart/encrypted") && !kept.contains("Noch nicht") && !kept.contains("geheim"));
+        Letter resumed = window.desk.reading().open(draft);
+        assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, resumed.seal().lock());
+        assertTrue(de.schliweb.carrier.core.Draft.resumed(resumed, new de.schliweb.carrier.core.Address("", "erika@example.org")).isEncrypted());
+        assertEquals("for oneself only", de.schliweb.carrier.core.Envelope.Lock.NOT_FOR_US, Letter.open(draft, new Seals(
+                List.of(new Seals.Own(resource("karl-secret.asc").getBytes(StandardCharsets.US_ASCII), new char[0])), new byte[0])).letter().seal().lock());
+
+        // Without a key of one's own nothing can be sent encrypted: asked first, and then nothing is quoted.
+        window.desk.forgetOwnKey("C1564E50F77CAF336FEE13507E98D22DCD6423E3");
+        select(0);
         nextNo();
         run(window.paper.answer::fire);
         idle();
-        assertEquals("no without a window", 0, writings.size());
+        assertEquals("no without a window", 3, writings.size());
         next(dialog -> {
-            says(dialog, "noch nicht verschl\u00fcsselt senden");
+            says(dialog, "kein eigener OpenPGP-Schl\u00fcssel");
             picture("pgp-answer", dialog);
         });
         run(window.paper.answer::fire);
-        Writing writing = writing();
-        assertEquals("Karl Beispiel <karl@example.org>", get(writing.to::getText));
-        assertFalse(get(writing.text::getText), get(writing.text::getText).contains("Geheim"));
+        until("a fourth window", () -> writings.size() == 4);
+        Writing bare = writing();
+        assertFalse(get(bare.text::getText), get(bare.text::getText).contains("Geheim"));
+        idle();
+        assertFalse(get(bare.encrypt::isVisible) || get(bare.encrypt::isSelected));
     }
 
     private String shownText() {
