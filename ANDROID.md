@@ -282,7 +282,8 @@ Korrekturen. Was die **Oberfläche** betrifft, muss die Android-App neu richtig 
 8. Hintergrund Stufe 2, zuletzt Stufe 3.
 9. Vor dem Alltagseinsatz ein kritisches Review wie bei 1.4.0.
 
-Später, wie auf dem Desktop: OpenPGP und S/MIME, nur mit einer geprüften Bibliothek.
+Später: OpenPGP wie auf dem Desktop (dort seit Dezember 2026 zum Lesen, mit Bouncy Castle im Teil `pgp`; der Kern
+kennt nur `Envelope.Opener` und bleibt ohne fremden Code). S/MIME, nur mit einer geprüften Bibliothek.
 
 ## 9. Einrichten auf dem anderen Rechner
 

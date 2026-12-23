@@ -1,0 +1,71 @@
+package de.schliweb.carrier.core;
+
+import java.util.List;
+
+/**
+ * A letter that was encrypted or signed (OpenPGP, as RFC 3156 puts it into a letter). The core only knows
+ * where such a letter keeps what; opening and checking is done by an {@link Opener} from outside.
+ */
+public final class Envelope {
+    private Envelope() {}
+
+    /** Whether the letter was encrypted, and if it could not be opened, why. */
+    public enum Lock {
+        /** Not encrypted. */
+        NONE,
+        OPENED,
+        /** Encrypted, and nobody was there to open it: no key has been set up. */
+        NO_KEY,
+        /** Encrypted to other keys than one's own. */
+        NOT_FOR_US,
+        /** The key's password is missing or wrong. */
+        PASSWORD,
+        /** Encrypted in a way that does not notice changes; such a letter is not opened. */
+        UNSAFE,
+        /** Cut off, changed on the way, or not what it claims to be. */
+        DAMAGED
+    }
+
+    /** What a signature is worth. */
+    public enum Proof {
+        /** Not signed. */
+        NONE,
+        /** Signed by a key that is known here, and unchanged since. */
+        GOOD,
+        /** Signed with a key that is known here, but it does not fit. */
+        BAD,
+        /** Signed by a key that is not known here: nothing can be said. */
+        UNKNOWN,
+        /** Signed, and nobody was there to check it. */
+        UNCHECKED
+    }
+
+    /**
+     * What is said about a letter.
+     *
+     * @param fingerprint of the key that signed, in capital hex digits, as far as known; else empty
+     * @param users whom that key names, e.g. "Karl <karl@example.org>": who signed, which need not be who the letter says it is from
+     */
+    public record State(Lock lock, Proof proof, String fingerprint, List<String> users) {
+        public static final State NONE = new State(Lock.NONE, Proof.NONE, "", List.of());
+
+        /** The addresses the signing key names, in small letters. */
+        public List<String> addresses() {
+            return users.stream().flatMap(user -> Address.list(user).stream()).map(a -> a.address().toLowerCase(java.util.Locale.ROOT)).toList();
+        }
+    }
+
+    /**
+     * @param content what was inside, a letter's part with its own head; null if it was not opened
+     * @param state {@link Lock#OPENED} only together with a content
+     */
+    public record Result(byte[] content, State state) {}
+
+    /** Knows OpenPGP and the keys. Never throws: what goes wrong is a {@link Lock} or a {@link Proof}. */
+    public interface Opener {
+        Result open(byte[] message);
+
+        /** @param signed exactly the bytes the signature was made of */
+        State check(byte[] signed, byte[] signature);
+    }
+}

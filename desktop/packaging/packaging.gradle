@@ -12,6 +12,7 @@ def exe = isWindows ? '.exe' : ''
 def jdk = javaToolchains.launcherFor(java.toolchain).map { it.metadata.installationPath.asFile }
 def work = layout.buildDirectory.dir('package')
 def javafxJars = configurations.runtimeClasspath.filter { it.name.startsWith('javafx-') }
+// the app's own parts and, for OpenPGP, Bouncy Castle
 def coreJar = configurations.runtimeClasspath.filter { !it.name.startsWith('javafx-') }
 def libraries = ['.dll', '.so', '.dylib']
 
@@ -135,16 +136,30 @@ def runtime = tasks.register('runtime') {
         execute.run([
             "${jdk.get()}/bin/jlink$exe".toString(),
             '--module-path',
-            [jmods.get().outputs.files.singleFile, jar.get().asFile, coreJar.singleFile].join(File.pathSeparator),
+            ([jmods.get().outputs.files.singleFile, jar.get().asFile] + coreJar.files).join(File.pathSeparator),
             '--add-modules', 'de.schliweb.carrier.desktop',
             '--include-locales', 'en,de',
             '--add-modules', 'jdk.localedata,jdk.charsets', // charsets: letters come in all of them
             '--strip-java-debug-attributes', '--no-header-files', '--no-man-pages',
+            // Bouncy Castle's files are signed for use as a provider of Java's own cryptography, which the app
+            // does not do; a runtime holds no signed files. What was downloaded is checked by its checksum.
+            '--ignore-signing-information',
             '--output', out.get().toString(),
         ])
         files.system.copy {
             it.from(own)
             it.into(out.get().dir('legal/de.schliweb.carrier'))
+        }
+        // Bouncy Castle's licence asks to be passed on with it; it lies in its own file.
+        def bouncy = coreJar.files.find { it.name.startsWith('bcprov-') }
+        files.system.copy {
+            it.from(files.archives.zipTree(bouncy)) { it.include 'META-INF/LICENSE.md' }
+            it.eachFile { it.path = it.name }
+            it.includeEmptyDirs = false
+            it.into(out.get().dir('legal/org.bouncycastle'))
+        }
+        if (!out.get().file('legal/org.bouncycastle/LICENSE.md').asFile.isFile()) {
+            throw new GradleException('The licence of Bouncy Castle was not found in its file.')
         }
     }
 }

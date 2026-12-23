@@ -64,6 +64,7 @@ public class WindowTrial {
     private final List<String> told = new ArrayList<>();
     private int badge;
     private File savedAs;
+    private File picked;
     private Post post;
     private Window window;
     private Office office;
@@ -123,6 +124,11 @@ public class WindowTrial {
                 @Override
                 File save(String name) {
                     return savedAs == null ? null : new File(savedAs, name);
+                }
+
+                @Override
+                File pick(String title) {
+                    return picked;
                 }
             };
             made.dialogsFor = stage -> new Dialogs(null) {
@@ -684,6 +690,129 @@ public class WindowTrial {
         assertEquals("kept", known.sender(), window.desk.collectors().get(0).account().sender());
     }
 
+    private static String resource(String name) throws Exception {
+        try (var in = WindowTrial.class.getResourceAsStream("/" + name)) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private File keyFile(String name) throws Exception {
+        Path file = temporary.newFile(name).toPath();
+        java.nio.file.Files.writeString(file, resource(name));
+        return file.toFile();
+    }
+
+    private List<String> notes() {
+        return get(() -> window.paper.notes.getChildren().stream().map(n -> ((Label) n).getText()).toList());
+    }
+
+    private static String encrypted(String from, String message) throws Exception {
+        return "From: " + from + "\r\nTo: Erika Musterfrau <erika@example.org>\r\nSubject: ...\r\n"
+                + "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"b\"\r\n\r\n"
+                + "--b\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n"
+                + "--b\r\nContent-Type: application/octet-stream; name=\"encrypted.asc\"\r\n\r\n" + resource(message) + "\r\n--b--\r\n";
+    }
+
+    private static String signed(String from, String subject) throws Exception {
+        return "From: " + from + "\r\nTo: Erika Musterfrau <erika@example.org>\r\nSubject: " + subject + "\r\n"
+                + "Content-Type: multipart/signed; micalg=pgp-sha512; protocol=\"application/pgp-signature\"; boundary=\"s\"\r\n\r\n"
+                + "--s\r\n" + resource("signed-body.txt") + "\r\n--s\r\nContent-Type: application/pgp-signature; name=\"signature.asc\"\r\n\r\n"
+                + resource("signed-body.asc") + "\r\n--s--\r\n";
+    }
+
+    /** With keys and messages GnuPG made: from the menu to what the letter says about itself, and to the answer. */
+    @Test
+    public void encryptedAndSignedLettersSayWhatTheyAre() throws Exception {
+        post.put("INBOX", encrypted("Karl Beispiel <karl@example.org>", "to-erika-old.asc"), "\\Seen", NOW.minus(4, ChronoUnit.MINUTES));
+        post.put("INBOX", signed("Chef <chef@example.org>", "Bitte sofort \u00fcberweisen"), "\\Seen", NOW.minus(3, ChronoUnit.MINUTES));
+        post.put("INBOX", signed("Karl Beispiel <karl@example.org>", "Signiert"), "\\Seen", NOW.minus(2, ChronoUnit.MINUTES));
+        post.put("INBOX", encrypted("Karl Beispiel <karl@example.org>", "to-erika-signed.asc"), "\\Seen", NOW.minus(1, ChronoUnit.MINUTES));
+        withSender();
+        select(0);
+        assertEquals(1, notes().size());
+        assertTrue(notes().toString(), notes().get(0).contains("kein Schl\u00fcssel eingerichtet"));
+        assertFalse("nothing of it is readable", shownText().contains("Geheim"));
+        picture("pgp-closed");
+        select(1);
+        assertTrue(notes().toString(), notes().get(0).contains("Gepr\u00fcft wurde das nicht"));
+        assertTrue(shownText(), shownText().contains("Geheim: Gr\u00fc\u00dfe aus K\u00f6ln."));
+
+        // The keys come in through the dialog; the password is asked because the first try without one fails.
+        File own = keyFile("erika-secret.asc");
+        File other = keyFile("karl-public.asc");
+        File none = keyFile("signed-body.txt");
+        AtomicReference<String> said = new AtomicReference<>();
+        next(dialog -> {
+            assertTrue(all(dialog.getDialogPane()).stream().anyMatch(n -> n instanceof Label l && l.getText().startsWith("Keiner.")));
+            picked = none;
+            ((Button) find(dialog, "keys-own")).fire();
+            assertTrue(label(dialog, "keys-said").getText(), label(dialog, "keys-said").getText().contains("kein OpenPGP-Schl\u00fcssel"));
+            picked = own;
+            nextNo();
+            ((Button) find(dialog, "keys-own")).fire();
+            assertTrue(label(dialog, "keys-said").getText(), label(dialog, "keys-said").getText().contains("Ohne sein Kennwort"));
+            next(password -> {
+                picture("pgp-password", password);
+                ((TextField) find(password, "key-password")).setText("falsch");
+            });
+            next(password -> ((TextField) find(password, "key-password")).setText("geheim-12345"));
+            ((Button) find(dialog, "keys-own")).fire();
+            said.set(label(dialog, "keys-said").getText());
+            picked = own;
+            ((Button) find(dialog, "keys-others")).fire();
+            assertTrue(label(dialog, "keys-said").getText(), label(dialog, "keys-said").getText().contains("privaten Schl\u00fcssel"));
+            picked = other;
+            ((Button) find(dialog, "keys-others")).fire();
+            List<String> lines = all(dialog.getDialogPane()).stream().filter(n -> n instanceof Label).map(n -> ((Label) n).getText()).toList();
+            assertTrue(lines.toString(), lines.contains("Erika Musterfrau <erika@example.org>"));
+            assertTrue(lines.toString(), lines.contains("C156 4E50 F77C AF33 6FEE 1350 7E98 D22D CD64 23E3"));
+            assertTrue(lines.toString(), lines.stream().anyMatch(line -> line.contains("karl@example.org")));
+            picture("pgp-keys", dialog);
+        });
+        run(() -> window.accounts.getItems().stream().filter(item -> "OpenPGP-Schl\u00fcssel \u2026".equals(item.getText())).findFirst().orElseThrow().fire());
+        idle();
+        assertTrue(said.get(), said.get().contains("Ihr Schl\u00fcssel liegt jetzt hier"));
+
+        // the letter that was open is read again
+        until("checked", () -> notes().toString().contains("Signiert von Karl"));
+        assertTrue(notes().toString(), notes().get(0).contains("4111 243B 1552 EAAD 016B 4BE9 346C 8811 CB0B 47C0"));
+        select(2);
+        assertEquals("a good signature of somebody else than the sender is a warning", 1, notes().size());
+        assertTrue(notes().toString(), notes().get(0).contains("Das ist nicht der Absender, den die Mail nennt: Chef <chef@example.org>"));
+        assertTrue(get(() -> window.paper.notes.getChildren().get(0).getStyleClass().contains("bad")));
+        picture("pgp-other-signer");
+        select(3);
+        assertTrue(notes().toString(), notes().get(0).contains("veraltete Art"));
+        assertFalse(shownText().contains("Geheim"));
+        select(0);
+        assertEquals(notes().toString(), 2, notes().size());
+        assertTrue(notes().get(0), notes().get(0).contains("kam verschl\u00fcsselt"));
+        assertTrue(notes().get(1), notes().get(1).startsWith("Signiert von Karl Beispiel <karl@example.org>"));
+        assertTrue(shownText(), shownText().contains("Geheim: Gr\u00fc\u00dfe aus K\u00f6ln."));
+        picture("pgp-opened");
+        run(() -> window.dark(true));
+        picture("pgp-opened-dark");
+        run(() -> window.dark(false));
+
+        // What came encrypted does not go out readable: asked first, and then nothing of it is quoted.
+        nextNo();
+        run(window.paper.answer::fire);
+        idle();
+        assertEquals("no without a window", 0, writings.size());
+        next(dialog -> {
+            says(dialog, "noch nicht verschl\u00fcsselt senden");
+            picture("pgp-answer", dialog);
+        });
+        run(window.paper.answer::fire);
+        Writing writing = writing();
+        assertEquals("Karl Beispiel <karl@example.org>", get(writing.to::getText));
+        assertFalse(get(writing.text::getText), get(writing.text::getText).contains("Geheim"));
+    }
+
+    private String shownText() {
+        return get(() -> runs(window).stream().map(Text::getText).collect(java.util.stream.Collectors.joining()));
+    }
+
     @Test
     public void anAnswerIsSentAndKept() throws Exception {
         withSender();
@@ -1169,7 +1298,7 @@ public class WindowTrial {
         run(() -> menu.getItems().get(3).fire());
         idle();
         assertEquals(0, window.desk.collectors().size());
-        assertEquals("only adding and the notices are left", 3, (int) get(() -> window.accounts.getItems().size()));
+        assertEquals("only adding, the keys and the notices are left", 5, (int) get(() -> window.accounts.getItems().size()));
         assertEquals("the server keeps all", 41, count("INBOX"));
     }
 

@@ -1,0 +1,148 @@
+package de.schliweb.carrier.pgp;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+import de.schliweb.carrier.pgp.Pgp.Proof;
+import de.schliweb.carrier.pgp.Pgp.Reason;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import org.junit.Test;
+
+/** Keys and messages were made with GnuPG 2.5, not with the library that reads them here. */
+public class PgpTest {
+    private static final char[] PASSWORD = "geheim-12345".toCharArray();
+    private static final String ERIKA = "C1564E50F77CAF336FEE13507E98D22DCD6423E3";
+    private static final String KARL = "4111243B1552EAAD016B4BE9346C8811CB0B47C0";
+
+    private static byte[] file(String name) throws Exception {
+        try (InputStream in = PgpTest.class.getResourceAsStream("/" + name)) {
+            return in.readAllBytes();
+        }
+    }
+
+    private static Reason refused(org.junit.function.ThrowingRunnable work) {
+        return assertThrows(Pgp.Refused.class, work).reason();
+    }
+
+    private static byte[] changed(byte[] armored, int back) {
+        byte[] other = armored.clone();
+        int at = new String(other, StandardCharsets.US_ASCII).lastIndexOf("\n=") - back; // inside the last line of data
+        other[at] = (byte) (other[at] == 'A' ? 'B' : 'A');
+        return other;
+    }
+
+    @Test
+    public void keysAreNamed() throws Exception {
+        List<Pgp.Key> secret = Pgp.keys(file("erika-secret.asc"));
+        assertEquals(1, secret.size());
+        assertEquals(ERIKA, secret.get(0).fingerprint());
+        assertEquals(List.of("Erika Musterfrau <erika@example.org>"), secret.get(0).users());
+        assertTrue(secret.get(0).isSecret() && secret.get(0).isLocked() && secret.get(0).canDecrypt());
+        Pgp.Key open = Pgp.keys(file("karl-secret.asc")).get(0);
+        assertTrue(open.isSecret() && !open.isLocked());
+        Pgp.Key shown = Pgp.keys(file("karl-public.asc")).get(0);
+        assertEquals(KARL, shown.fingerprint());
+        assertFalse(shown.isSecret() || shown.isLocked());
+        assertEquals(Reason.DAMAGED, refused(() -> Pgp.keys("no key".getBytes(StandardCharsets.UTF_8))));
+        assertEquals(Reason.DAMAGED, refused(() -> Pgp.keys(new byte[0])));
+        assertEquals(Reason.DAMAGED, refused(() -> Pgp.keys(file("to-erika.asc"))));
+    }
+
+    @Test
+    public void keysAreKeptTogetherWithoutTheirPrivatePart() throws Exception {
+        assertTrue(Pgp.opens(file("erika-secret.asc"), PASSWORD));
+        assertFalse(Pgp.opens(file("erika-secret.asc"), "falsch".toCharArray()));
+        assertFalse(Pgp.opens(file("erika-secret.asc"), null));
+        assertTrue(Pgp.opens(file("karl-secret.asc"), null));
+        byte[] one = Pgp.together(null, file("karl-secret.asc"));
+        assertFalse("no private part is kept for others", new String(one, StandardCharsets.US_ASCII).contains("PRIVATE"));
+        assertFalse(Pgp.keys(one).get(0).isSecret());
+        byte[] two = Pgp.together(one, file("erika-public.asc"));
+        byte[] again = Pgp.together(two, file("karl-public.asc"));
+        assertEquals(List.of(KARL, ERIKA), Pgp.keys(again).stream().map(Pgp.Key::fingerprint).toList());
+        assertEquals(List.of(ERIKA), Pgp.keys(Pgp.without(again, KARL)).stream().map(Pgp.Key::fingerprint).toList());
+        assertEquals(0, Pgp.without(one, KARL).length);
+        // a signature is still checked with what was kept
+        assertEquals(Proof.GOOD, Pgp.verify(file("signed-body.txt"), file("signed-body.asc"), again).proof());
+    }
+
+    @Test
+    public void whatWasEncryptedToTheKeyIsOpened() throws Exception {
+        byte[] body = file("signed-body.txt");
+        for (String name : List.of("to-erika.asc", "to-erika-ocb.asc", "to-both.asc")) {
+            Pgp.Opened opened = Pgp.decrypt(file(name), file("erika-secret.asc"), PASSWORD, null);
+            assertArrayEquals(name, body, opened.content());
+            assertTrue(name, opened.isEncrypted());
+            assertEquals(name, Proof.NONE, opened.signer().proof());
+        }
+        // a key without a password, and the classic form
+        assertArrayEquals(body, Pgp.decrypt(file("to-karl.asc"), file("karl-secret.asc"), null, null).content());
+        assertArrayEquals(body, Pgp.decrypt(file("to-anna-signed.asc"), file("anna-secret.asc"), null, null).content());
+    }
+
+    @Test
+    public void whyNothingWasOpenedIsSaid() throws Exception {
+        byte[] secret = file("erika-secret.asc");
+        assertEquals(Reason.PASSWORD_NEEDED, refused(() -> Pgp.decrypt(file("to-erika.asc"), secret, null, null)));
+        assertEquals(Reason.WRONG_PASSWORD, refused(() -> Pgp.decrypt(file("to-erika.asc"), secret, "falsch".toCharArray(), null)));
+        assertEquals(Reason.NOT_FOR_THESE_KEYS, refused(() -> Pgp.decrypt(file("to-karl.asc"), secret, PASSWORD, null)));
+        assertEquals(Reason.NOT_FOR_THESE_KEYS, refused(() -> Pgp.decrypt(file("to-erika.asc"), file("erika-public.asc"), PASSWORD, null)));
+        assertEquals(Reason.DAMAGED, refused(() -> Pgp.decrypt("Hallo".getBytes(StandardCharsets.UTF_8), secret, PASSWORD, null)));
+        assertEquals(Reason.DAMAGED, refused(() -> Pgp.decrypt(new byte[0], secret, PASSWORD, null)));
+    }
+
+    @Test
+    public void whatDoesNotNoticeChangesIsNotOpened() throws Exception {
+        assertEquals(Reason.NOT_PROTECTED_AGAINST_CHANGES,
+                refused(() -> Pgp.decrypt(file("to-erika-old.asc"), file("erika-secret.asc"), PASSWORD, null)));
+    }
+
+    @Test
+    public void aChangedMessageIsNotOpened() throws Exception {
+        for (int back : new int[] {20, 60, 150}) { // not in the last characters: there a change may change no byte
+            assertEquals(Reason.DAMAGED, refused(() -> Pgp.decrypt(changed(file("to-erika.asc"), back), file("erika-secret.asc"), PASSWORD, null)));
+            assertEquals(Reason.DAMAGED, refused(() -> Pgp.decrypt(changed(file("to-anna-signed.asc"), back), file("anna-secret.asc"), null, null)));
+        }
+    }
+
+    @Test
+    public void whoSignedIsSaid() throws Exception {
+        for (String[] one : new String[][] {{"to-erika-signed.asc", "erika-secret.asc"}, {"to-anna-signed.asc", "anna-secret.asc"}}) {
+            Pgp.Opened known = Pgp.decrypt(file(one[0]), file(one[1]), PASSWORD, file("karl-public.asc"));
+            assertEquals(one[0], Proof.GOOD, known.signer().proof());
+            assertEquals(KARL, known.signer().fingerprint());
+            assertEquals(List.of("Karl Beispiel <karl@example.org>"), known.signer().users());
+            Pgp.Opened stranger = Pgp.decrypt(file(one[0]), file(one[1]), PASSWORD, null);
+            assertEquals(one[0], Proof.UNKNOWN, stranger.signer().proof());
+            assertEquals(List.of(), stranger.signer().users());
+            Pgp.Opened other = Pgp.decrypt(file(one[0]), file(one[1]), PASSWORD, file("erika-public.asc"));
+            assertEquals(one[0], Proof.UNKNOWN, other.signer().proof());
+        }
+    }
+
+    @Test
+    public void aSignatureBesideALetterIsChecked() throws Exception {
+        byte[] body = file("signed-body.txt");
+        byte[] both = (new String(file("karl-public.asc"), StandardCharsets.US_ASCII) + new String(file("erika-public.asc"), StandardCharsets.US_ASCII))
+                .getBytes(StandardCharsets.US_ASCII);
+        assertEquals(Proof.GOOD, Pgp.verify(body, file("signed-body.asc"), file("karl-public.asc")).proof());
+        assertEquals(KARL, Pgp.verify(body, file("signed-body.asc"), both).fingerprint());
+        assertEquals(ERIKA, Pgp.verify(body, file("signed-by-erika.asc"), both).fingerprint());
+        assertEquals(Proof.GOOD, Pgp.verify(body, file("signed-by-erika.asc"), file("erika-secret.asc")).proof());
+        assertEquals(Proof.UNKNOWN, Pgp.verify(body, file("signed-body.asc"), file("erika-public.asc")).proof());
+        assertEquals(Proof.UNKNOWN, Pgp.verify(body, file("signed-body.asc"), null).proof());
+        byte[] other = body.clone();
+        other[other.length - 5]++;
+        Pgp.Signer bad = Pgp.verify(other, file("signed-body.asc"), file("karl-public.asc"));
+        assertEquals(Proof.BAD, bad.proof());
+        assertEquals(KARL, bad.fingerprint());
+        assertEquals(Proof.NONE, Pgp.verify(body, new byte[0], file("karl-public.asc")).proof());
+        // what is no key is none: nothing can be said then
+        assertEquals(Proof.UNKNOWN, Pgp.verify(body, file("signed-body.asc"), "kein Schlüssel".getBytes(StandardCharsets.UTF_8)).proof());
+    }
+}

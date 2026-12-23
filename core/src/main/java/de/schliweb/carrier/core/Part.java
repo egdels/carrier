@@ -25,6 +25,8 @@ final class Part {
     final String type;
     final Map<String, String> parameters;
     final List<Part> parts = new ArrayList<>();
+    /** Where its head begins, {@link #start} its content. */
+    private final int first;
     private final int start;
     private final int end;
 
@@ -34,6 +36,7 @@ final class Part {
 
     private Part(byte[] raw, int from, int to, int depth, int[] room, String usual) {
         this.raw = raw;
+        first = from;
         end = to;
         start = readHeaders(from);
         String value = headers.getOrDefault("content-type", "");
@@ -167,6 +170,11 @@ final class Part {
             case "quoted-printable" -> Codes.quotedPrintable(raw, start, end);
             default -> java.util.Arrays.copyOfRange(raw, start, end);
         };
+    }
+
+    /** Head and content as they came, byte for byte: what a signature over this part was made of. */
+    byte[] whole() {
+        return java.util.Arrays.copyOfRange(raw, first, end);
     }
 
     /** About as many bytes as {@link #content} has. */

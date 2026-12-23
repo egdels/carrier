@@ -16,10 +16,19 @@ import java.util.Map;
  * @param remoteImages pictures that were not fetched
  * @param isCut there was more than is shown
  * @param plain the text as it was written, if there is nothing else and it did not come by mail: a draft
+ * @param seal whether it was encrypted or signed, and what came of it
  */
 public record Letter(String subject, List<Address> from, List<Address> to, List<Address> cc, List<Address> bcc, List<Address> replyTo,
         String messageId, List<String> references, String date, List<Block> blocks, List<Attachment> attachments,
-        int remoteImages, boolean isCut, String plain) {
+        int remoteImages, boolean isCut, String plain, Envelope.State seal) {
+
+    /** One that was neither encrypted nor signed. */
+    public Letter(String subject, List<Address> from, List<Address> to, List<Address> cc, List<Address> bcc, List<Address> replyTo,
+            String messageId, List<String> references, String date, List<Block> blocks, List<Attachment> attachments,
+            int remoteImages, boolean isCut, String plain) {
+        this(subject, from, to, cc, bcc, replyTo, messageId, references, date, blocks, attachments, remoteImages, isCut, plain,
+                Envelope.State.NONE);
+    }
 
     /**
      * @param number its place in the letter, for asking for it
@@ -55,9 +64,40 @@ public record Letter(String subject, List<Address> from, List<Address> to, List<
     }
 
     public static Opened open(byte[] raw) {
+        return open(raw, null);
+    }
+
+    /** @param opener for letters that are encrypted or signed; null if there is none */
+    public static Opened open(byte[] raw, Envelope.Opener opener) {
         Part root = Part.of(raw);
+        Part inner = root;
+        Envelope.State seal = Envelope.State.NONE;
+        if (isEncrypted(root)) {
+            seal = new Envelope.State(Envelope.Lock.NO_KEY, Envelope.Proof.NONE, "", List.of());
+            if (opener != null) {
+                Envelope.Result result = opener.open(root.parts.get(1).content());
+                seal = result.state();
+                if (result.content() != null && seal.lock() == Envelope.Lock.OPENED) {
+                    inner = Part.of(result.content());
+                } else if (seal.lock() == Envelope.Lock.OPENED || seal.lock() == Envelope.Lock.NONE) {
+                    seal = new Envelope.State(Envelope.Lock.DAMAGED, Envelope.Proof.NONE, "", List.of()); // says opened, gives nothing
+                }
+            }
+        }
+        if (isSigned(inner)) {
+            // Signed inside what was encrypted, or only signed. The signature itself is nothing to show.
+            Part body = inner.parts.get(0);
+            if (seal.proof() == Envelope.Proof.NONE) {
+                Envelope.State checked = opener == null ? null : opener.check(body.whole(), inner.parts.get(1).content());
+                seal = checked == null ? new Envelope.State(seal.lock(), Envelope.Proof.UNCHECKED, "", List.of())
+                        : new Envelope.State(seal.lock(), checked.proof(), checked.fingerprint(), checked.users());
+            }
+            inner = body;
+        }
+        // Some put the real subject inside and "..." outside, where every server reads it.
+        Part named = inner != root && seal.lock() == Envelope.Lock.OPENED && !inner.header("subject").isBlank() ? inner : root;
         Reading reading = new Reading();
-        reading.look(root, false, 0);
+        reading.look(inner, false, 0);
         List<Block> blocks = new ArrayList<>();
         int remote = 0;
         boolean isCut = false;
@@ -88,13 +128,27 @@ public record Letter(String subject, List<Address> from, List<Address> to, List<
             Part part = reading.others.get(i);
             attachments.add(new Attachment(i, name(part), part.type, part.size(), shown.contains(i)));
         }
-        Letter letter = new Letter(Clean.line(Codes.words(root.header("subject"))),
+        Letter letter = new Letter(Clean.line(Codes.words(named.header("subject"))),
                 Address.list(root.header("from")), Address.list(root.header("to")), Address.list(root.header("cc")),
                 Address.list(root.header("bcc")), Address.list(root.header("reply-to")),
                 Draft.ids(root.header("message-id")).stream().findFirst().orElse(""), references(root), Clean.line(root.header("date")), blocks, attachments, remote, isCut,
                 reading.bodies.size() == 1 && reading.bodies.get(0).type.equals("text/plain") && !isFlowed(reading.bodies.get(0))
-                        && root.header("received").isEmpty() ? Clean.text(Digest.cut(reading.bodies.get(0).text(), MOST_TEXT)) : "");
+                        && root.header("received").isEmpty() ? Clean.text(Digest.cut(reading.bodies.get(0).text(), MOST_TEXT)) : "",
+                seal);
         return new Opened(letter, reading.others);
+    }
+
+    /** RFC 3156: a part that says how, and the message itself. */
+    private static boolean isEncrypted(Part part) {
+        return part.type.equals("multipart/encrypted") && part.parts.size() >= 2
+                && (part.parts.get(0).type.equals("application/pgp-encrypted")
+                        || "application/pgp-encrypted".equalsIgnoreCase(part.parameters.get("protocol")));
+    }
+
+    /** RFC 3156: what was signed, and the signature beside it. */
+    private static boolean isSigned(Part part) {
+        return part.type.equals("multipart/signed") && part.parts.size() >= 2
+                && part.parts.get(1).type.equals("application/pgp-signature");
     }
 
     private static boolean isFlowed(Part body) {

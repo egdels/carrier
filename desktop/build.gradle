@@ -9,8 +9,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 tasks.named('compileJava') { options.javaModuleVersion = project.version.toString() }
 
-// JavaFX is the only thing from outside the JDK in the app. Every file that the build downloads
-// has to have the checksum in gradle/verification-metadata.xml. JUnit only runs the tests.
+// JavaFX and, for OpenPGP, Bouncy Castle are the only things from outside the JDK in the app. Every file
+// that the build downloads has to have the checksum in gradle/verification-metadata.xml. JUnit only runs
+// the tests.
 def javafx = '25.0.5'
 def modules = ['base', 'graphics', 'controls']
 def platforms = ['mac-aarch64', 'mac', 'win', 'linux', 'linux-aarch64']
@@ -22,6 +23,7 @@ def host = os.contains('mac') ? (arm ? 'mac-aarch64' : 'mac')
 configurations { allPlatforms }
 dependencies {
     implementation project(':core')
+    implementation project(':pgp')
     modules.each { module ->
         implementation "org.openjfx:javafx-$module:$javafx:$host@jar"
         platforms.each { allPlatforms "org.openjfx:javafx-$module:$javafx:$it@jar" }
@@ -38,13 +40,14 @@ tasks.register('resolveAll') {
 }
 
 def onlyJavaFx = tasks.register('onlyJavaFx') {
-    description = 'Fails if anything but JavaFX and the core would get into the app.'
+    description = 'Fails if anything but JavaFX, Bouncy Castle and the app\'s own parts would get into the app.'
     def names = configurations.runtimeClasspath.incoming.artifacts.resolvedArtifacts.map {
         it.collect { artifact -> artifact.id.componentIdentifier.displayName }
     }
     inputs.files(configurations.runtimeClasspath)
     doLast {
-        def allowed = modules.collect { "org.openjfx:javafx-$it:$javafx".toString() } + "project ':core'"
+        def allowed = modules.collect { "org.openjfx:javafx-$it:$javafx".toString() } + "project ':core'" + "project ':pgp'" +
+                ['bcpg', 'bcprov', 'bcutil'].collect { "org.bouncycastle:$it-jdk18on:1.87".toString() }
         def others = names.get().findAll { !(it in allowed) }
         if (others) {
             throw new GradleException("Not allowed in the app: $others")
@@ -69,6 +72,9 @@ application {
     mainClass = 'de.schliweb.carrier.desktop.Main'
     applicationDefaultJvmArgs = jvmOptions
 }
+
+// The keys and messages GnuPG made for the tests of the OpenPGP part.
+sourceSets.test.resources.srcDir '../pgp/src/test/resources'
 
 test {
     include '**/*Test.class', '**/*Trial.class'

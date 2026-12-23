@@ -9,10 +9,13 @@ import de.schliweb.carrier.core.Draft;
 import de.schliweb.carrier.core.Links;
 import de.schliweb.carrier.core.Tls;
 import java.io.File;
+import java.io.IOException;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javafx.application.Platform;
 import javafx.event.ActionEvent;
+import javafx.geometry.Insets;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
@@ -23,6 +26,7 @@ import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
@@ -164,6 +168,11 @@ class Dialogs {
                 words(text("certificate.how"), "quiet"));
     }
 
+    /** Before answering or forwarding a letter that came encrypted. */
+    boolean unprotected() {
+        return ask(text("seal.answer.title"), text("seal.answer.yes"), words(text("seal.answer.words")));
+    }
+
     boolean remove(Account account) {
         return ask(text("account.remove"), text("account.remove.yes"),
                 words(text("account.remove.words", account.name())));
@@ -181,6 +190,179 @@ class Dialogs {
         dialog.setResultConverter(button -> button == ok ? password.getText() : null);
         Platform.runLater(password::requestFocus);
         return show(dialog);
+    }
+
+    /** A file to read; null if none was chosen. The tests answer here. */
+    File pick(String title) {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle(title);
+        return chooser.showOpenDialog(owner);
+    }
+
+    private Optional<String> keyPassword() {
+        Dialog<String> dialog = dialog(text("keys.password.title"));
+        ButtonType ok = new ButtonType(text("ok"), ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(ok, CANCEL);
+        PasswordField password = new PasswordField();
+        password.setId("key-password");
+        password.setAccessibleText(text("keys.password"));
+        dialog.getDialogPane().lookupButton(ok).disableProperty().bind(password.textProperty().isEmpty());
+        VBox box = new VBox(12, words(text("keys.password")), password, words(text("keys.password.kept"), "quiet"));
+        box.setPrefWidth(480);
+        dialog.getDialogPane().setContent(box);
+        dialog.setResultConverter(button -> button == ok ? password.getText() : null);
+        Platform.runLater(password::requestFocus);
+        return show(dialog);
+    }
+
+    /** One's own OpenPGP key and those of others: shown, read from a file, forgotten. */
+    void keys(Desk desk) {
+        Dialog<ButtonType> dialog = dialog(text("keys.title"));
+        dialog.getDialogPane().getButtonTypes().add(new ButtonType(text("keys.close"), ButtonBar.ButtonData.OK_DONE));
+        VBox box = new VBox(10);
+        box.setPrefWidth(580);
+        Label said = words("");
+        said.setId("keys-said");
+        Runnable[] fill = new Runnable[1];
+        fill[0] = () -> {
+            box.getChildren().clear();
+            try {
+                box.getChildren().add(words(text("keys.own"), "strong"));
+                List<de.schliweb.carrier.pgp.Pgp.Key> own = desk.ownKeys();
+                own.forEach(key -> box.getChildren().add(keyLine(key, null)));
+                if (own.isEmpty()) {
+                    box.getChildren().add(words(text("keys.own.none"), "quiet"));
+                }
+                Button take = new Button(text(own.isEmpty() ? "keys.own.take" : "keys.own.replace"));
+                take.setId("keys-own");
+                take.setOnAction(e -> {
+                    File chosen = pick(text("keys.own.take"));
+                    if (chosen != null) {
+                        takeOwn(desk, chosen, said);
+                        fill[0].run();
+                    }
+                });
+                Button forget = new Button(text("keys.own.forget"));
+                forget.setId("keys-forget");
+                forget.setVisible(!own.isEmpty());
+                forget.setOnAction(e -> {
+                    try {
+                        desk.forgetOwnKey();
+                        tell(said, text("keys.forgotten"), false);
+                    } catch (IOException problem) {
+                        tell(said, text("keys.problem", Show.problem(problem)), true);
+                    }
+                    fill[0].run();
+                });
+                box.getChildren().add(new HBox(8, take, forget));
+                Label others = words(text("keys.others"), "strong");
+                others.setPadding(new Insets(10, 0, 0, 0));
+                box.getChildren().add(others);
+                List<de.schliweb.carrier.pgp.Pgp.Key> known = desk.otherKeys();
+                for (de.schliweb.carrier.pgp.Pgp.Key key : known) {
+                    box.getChildren().add(keyLine(key, () -> {
+                        try {
+                            desk.forgetOtherKey(key.fingerprint());
+                        } catch (IOException problem) {
+                            tell(said, text("keys.problem", Show.problem(problem)), true);
+                        }
+                        fill[0].run();
+                    }));
+                }
+                if (known.isEmpty()) {
+                    box.getChildren().add(words(text("keys.others.none"), "quiet"));
+                }
+                Button add = new Button(text("keys.others.take"));
+                add.setId("keys-others");
+                add.setOnAction(e -> {
+                    File chosen = pick(text("keys.others.take"));
+                    if (chosen != null) {
+                        try {
+                            desk.keepOtherKeys(keyFile(chosen));
+                            tell(said, text("keys.taken"), false);
+                        } catch (Desk.KeyRefused refused) {
+                            tell(said, refused(refused.problem), true);
+                        } catch (IOException problem) {
+                            tell(said, text("keys.problem", Show.problem(problem)), true);
+                        }
+                        fill[0].run();
+                    }
+                });
+                box.getChildren().addAll(add, words(text("keys.hint"), "quiet"), said);
+            } catch (IOException problem) {
+                box.getChildren().add(words(text("keys.problem", Show.problem(problem)), "warning"));
+            }
+        };
+        fill[0].run();
+        dialog.getDialogPane().setContent(box);
+        show(dialog);
+    }
+
+    private static String refused(Desk.KeyProblem problem) {
+        return switch (problem) {
+            case NOT_A_KEY -> text("keys.refused.not_a_key");
+            case NOT_PRIVATE -> text("keys.refused.not_private");
+            case PRIVATE -> text("keys.refused.private");
+            case WRONG_PASSWORD -> text("keys.refused.wrong_password");
+            case CANNOT_DECRYPT -> text("keys.refused.cannot_decrypt");
+        };
+    }
+
+    /** No key is that large; a file picked by mistake may be. */
+    private static byte[] keyFile(File chosen) throws IOException {
+        if (chosen.length() > Worker.MOST_KEYS / 4) {
+            throw new IOException(text("keys.toolarge"));
+        }
+        return java.nio.file.Files.readAllBytes(chosen.toPath());
+    }
+
+    private void takeOwn(Desk desk, File chosen, Label said) {
+        String password = "";
+        while (true) {
+            try {
+                desk.keepOwnKey(keyFile(chosen), password);
+                tell(said, text("keys.own.taken"), false);
+                return;
+            } catch (Desk.KeyRefused refused) {
+                if (refused.problem == Desk.KeyProblem.WRONG_PASSWORD) {
+                    Optional<String> typed = keyPassword();
+                    if (typed.isPresent()) {
+                        password = typed.get();
+                        continue;
+                    }
+                    tell(said, text("keys.refused.nopassword"), true);
+                    return;
+                }
+                tell(said, refused(refused.problem), true);
+                return;
+            } catch (IOException problem) {
+                tell(said, text("keys.problem", Show.problem(problem)), true);
+                return;
+            }
+        }
+    }
+
+    /** Whom a key names, and its fingerprint in groups of four: that is what one compares by telephone. */
+    private static Node keyLine(de.schliweb.carrier.pgp.Pgp.Key key, Runnable forget) {
+        Label users = words(key.users().isEmpty() ? text("keys.nouser") : String.join(", ", key.users()));
+        Label print = words(fingerprint(key.fingerprint()), "mono", "quiet");
+        VBox both = new VBox(2, users, print);
+        HBox.setHgrow(both, javafx.scene.layout.Priority.ALWAYS);
+        HBox line = new HBox(8, both);
+        line.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        line.getStyleClass().add("note");
+        if (forget != null) {
+            Button gone = new Button(text("keys.forget"));
+            gone.setAccessibleText(text("keys.forget.which", String.join(", ", key.users())));
+            gone.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
+            gone.setOnAction(e -> forget.run());
+            line.getChildren().add(gone);
+        }
+        return line;
+    }
+
+    static String fingerprint(String hex) {
+        return hex.replaceAll("(.{4})(?=.)", "$1 ");
     }
 
     File save(String name) {

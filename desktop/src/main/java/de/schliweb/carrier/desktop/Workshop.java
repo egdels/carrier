@@ -298,10 +298,38 @@ class Workshop implements AutoCloseable, Digest.Maker {
         });
     }
 
+    /** The OpenPGP keys, each to be overwritten after use; see {@link Seals}. */
+    record Keys(byte[] own, char[] password, byte[] others) {
+        boolean isEmpty() {
+            return own.length == 0 && others.length == 0;
+        }
+    }
+
+    /** Asked when a letter turns out to be encrypted or signed; may give null. */
+    private volatile java.util.function.Supplier<Keys> keys = () -> null;
+
+    void setKeys(java.util.function.Supplier<Keys> keys) {
+        this.keys = keys;
+    }
+
     /** Null if nothing can be made of it. */
     synchronized Letter open(byte[] raw) throws NoWorker {
         openedRaw = null;
         Letter letter = openNow(raw);
+        // Only a letter that needs them gets the keys into the process that reads it.
+        if (letter != null && (letter.seal().lock() == de.schliweb.carrier.core.Envelope.Lock.NO_KEY
+                || letter.seal().proof() == de.schliweb.carrier.core.Envelope.Proof.UNCHECKED)) {
+            Keys known = keys.get();
+            if (known != null && !known.isEmpty()) {
+                try {
+                    Letter sealed = openSealed(raw, known);
+                    letter = sealed == null ? letter : sealed;
+                } finally {
+                    java.util.Arrays.fill(known.own(), (byte) 0);
+                    java.util.Arrays.fill(known.password(), (char) 0);
+                }
+            }
+        }
         openedRaw = letter == null ? null : raw;
         return letter == null || isShutIn ? letter : plain(letter);
     }
@@ -320,6 +348,28 @@ class Workshop implements AutoCloseable, Digest.Maker {
         }
     }
 
+    private Letter openSealed(byte[] raw, Keys known) throws NoWorker {
+        start();
+        java.nio.ByteBuffer encoded = java.nio.charset.StandardCharsets.UTF_8.encode(java.nio.CharBuffer.wrap(known.password()));
+        byte[] password = java.util.Arrays.copyOf(encoded.array(), encoded.limit()); // the buffer may be longer than what is in it
+        java.util.Arrays.fill(encoded.array(), (byte) 0);
+        try {
+            return within(60, () -> {
+                out.writeByte(Worker.OPEN_SEALED);
+                Wire.bytes(out, raw);
+                Wire.bytes(out, known.own());
+                Wire.bytes(out, password);
+                Wire.bytes(out, known.others());
+                out.flush();
+                return isYes() ? Wire.letter(in) : null;
+            });
+        } catch (IOException e) {
+            return null;
+        } finally {
+            java.util.Arrays.fill(password, (byte) 0);
+        }
+    }
+
     static Letter plain(Letter all) {
         String text = Block.text(all.blocks().stream().filter(b -> b.kind() != Block.Kind.IMAGE).toList());
         Block one = new Block(Block.Kind.TEXT, 0, 0, "", List.of(new Block.Run(text, false, false, false, false, "")), -1, List.of());
@@ -327,7 +377,7 @@ class Workshop implements AutoCloseable, Digest.Maker {
                 .map(a -> new Letter.Attachment(a.number(), a.name(), a.type(), a.size(), false)).toList();
         return new Letter(all.subject(), all.from(), all.to(), all.cc(), all.bcc(), all.replyTo(), all.messageId(),
                 all.references(), all.date(), List.of(one),
-                attachments, all.remoteImages(), all.isCut(), "");
+                attachments, all.remoteImages(), all.isCut(), "", all.seal());
     }
 
     private boolean isYes() throws IOException {

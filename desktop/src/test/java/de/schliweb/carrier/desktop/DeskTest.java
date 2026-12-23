@@ -32,6 +32,98 @@ public class DeskTest {
         public void state(String account, Collector.State state) {}
     };
 
+    private static byte[] file(String name) throws IOException {
+        try (var in = DeskTest.class.getResourceAsStream("/" + name)) {
+            return in.readAllBytes();
+        }
+    }
+
+    private static String text(String name) throws IOException {
+        return new String(file(name), java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static byte[] encrypted(String message) throws IOException {
+        return ("From: Karl <karl@example.org>\r\nTo: erika@example.org\r\nSubject: ...\r\n"
+                + "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"b\"\r\n\r\n"
+                + "--b\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n"
+                + "--b\r\nContent-Type: application/octet-stream; name=\"encrypted.asc\"\r\n\r\n" + text(message) + "\r\n--b--\r\n")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static byte[] signed(String body, String signature) throws IOException {
+        return ("From: Karl <karl@example.org>\r\nSubject: Signiert\r\n"
+                + "Content-Type: multipart/signed; micalg=pgp-sha512; protocol=\"application/pgp-signature\"; boundary=\"s\"\r\n\r\n"
+                + "--s\r\n" + body + "\r\n--s\r\nContent-Type: application/pgp-signature; name=\"signature.asc\"\r\n\r\n"
+                + text(signature) + "\r\n--s--\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Keys and messages that GnuPG made, through everything the app has: the keys kept encrypted, the password
+     * with the system, the letter opened in the process that is shut in.
+     */
+    @Test
+    public void lettersEncryptedAndSignedWithOpenPgpAreOpenedAndChecked() throws Exception {
+        Path folder = temporary.getRoot().toPath();
+        Secrets.Memory secrets = new Secrets.Memory();
+        String said = "Geheim: Gr\u00fc\u00dfe aus K\u00f6ln.";
+        try (Desk desk = new Desk(folder, secrets, NOBODY)) {
+            // Without any key such letters are shown as before, and say so.
+            Letter closed = desk.reading().open(encrypted("to-erika-signed.asc"));
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.NO_KEY, closed.seal().lock());
+            assertEquals(de.schliweb.carrier.core.Envelope.Proof.UNCHECKED,
+                    desk.reading().open(signed(text("signed-body.txt"), "signed-body.asc")).seal().proof());
+
+            assertEquals(Desk.KeyProblem.NOT_A_KEY, assertThrows(Desk.KeyRefused.class, () -> desk.keepOwnKey(file("signed-body.txt"), "")).problem);
+            assertEquals(Desk.KeyProblem.NOT_PRIVATE, assertThrows(Desk.KeyRefused.class, () -> desk.keepOwnKey(file("erika-public.asc"), "")).problem);
+            assertEquals(Desk.KeyProblem.WRONG_PASSWORD, assertThrows(Desk.KeyRefused.class, () -> desk.keepOwnKey(file("erika-secret.asc"), "falsch")).problem);
+            assertEquals(Desk.KeyProblem.PRIVATE, assertThrows(Desk.KeyRefused.class, () -> desk.keepOtherKeys(file("karl-secret.asc"))).problem);
+            assertEquals(List.of(), desk.ownKeys());
+            desk.keepOwnKey(file("erika-secret.asc"), "geheim-12345");
+            assertEquals(List.of("Erika Musterfrau <erika@example.org>"), desk.ownKeys().get(0).users());
+
+            // Opened, but who signed is not known here yet.
+            Letter stranger = desk.reading().open(encrypted("to-erika-signed.asc"));
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, stranger.seal().lock());
+            assertEquals(de.schliweb.carrier.core.Envelope.Proof.UNKNOWN, stranger.seal().proof());
+            assertEquals(said, Block.text(stranger.blocks()).strip());
+
+            desk.keepOtherKeys(file("karl-public.asc"));
+            Letter known = desk.reading().open(encrypted("to-erika-signed.asc"));
+            assertEquals(de.schliweb.carrier.core.Envelope.Proof.GOOD, known.seal().proof());
+            assertEquals(List.of("karl@example.org"), known.seal().addresses());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.NOT_FOR_US, desk.reading().open(encrypted("to-karl.asc")).seal().lock());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.UNSAFE, desk.reading().open(encrypted("to-erika-old.asc")).seal().lock());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.DAMAGED, desk.reading().open(encrypted("signed-body.txt")).seal().lock());
+
+            Letter good = desk.reading().open(signed(text("signed-body.txt"), "signed-body.asc"));
+            assertEquals(de.schliweb.carrier.core.Envelope.Proof.GOOD, good.seal().proof());
+            assertEquals(said, Block.text(good.blocks()).strip());
+            Letter changed = desk.reading().open(signed(text("signed-body.txt").replace("K\u00f6ln", "Bonn"), "signed-body.asc"));
+            assertEquals(de.schliweb.carrier.core.Envelope.Proof.BAD, changed.seal().proof());
+            // one's own signature is known without importing anything
+            assertEquals(de.schliweb.carrier.core.Envelope.Proof.GOOD,
+                    desk.reading().open(signed(text("signed-body.txt"), "signed-by-erika.asc")).seal().proof());
+        }
+        // Nothing of the key lies there readable, and it is still there the next time.
+        byte[] kept = java.nio.file.Files.readAllBytes(folder.resolve("keys.bin"));
+        assertFalse(new String(kept, java.nio.charset.StandardCharsets.ISO_8859_1).contains("PGP"));
+        try (Desk desk = new Desk(folder, secrets, NOBODY)) {
+            assertEquals(1, desk.ownKeys().size());
+            assertEquals(1, desk.otherKeys().size());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, desk.reading().open(encrypted("to-erika.asc")).seal().lock());
+            // The password is with the system: without it the letter stays shut, and says why.
+            String password = secrets.get("pgp");
+            secrets.remove("pgp");
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.PASSWORD, desk.reading().open(encrypted("to-erika.asc")).seal().lock());
+            secrets.put("pgp", password);
+            desk.forgetOtherKey(desk.otherKeys().get(0).fingerprint());
+            assertEquals(de.schliweb.carrier.core.Envelope.Proof.UNKNOWN, desk.reading().open(encrypted("to-erika-signed.asc")).seal().proof());
+            desk.forgetOwnKey();
+            assertNull(secrets.get("pgp"));
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.NO_KEY, desk.reading().open(encrypted("to-erika.asc")).seal().lock());
+        }
+    }
+
     /** A keychain that is locked is not an empty one: a new key would make all letters unreadable. */
     @Test
     public void aRefusingKeychainCostsNothing() throws Exception {

@@ -48,6 +48,9 @@ final class Desk implements AutoCloseable {
     private final Workshop arriving = new Workshop();
     private final Workshop reading = new Workshop();
     private final Drafts drafts;
+    /** The OpenPGP keys; their password is with the system, like those of the accounts. */
+    private final de.schliweb.carrier.core.Keyring keyring;
+    private static final String PGP_PASSWORD = "pgp";
     private final Properties settings;
     /** How far everything here had come at the end of the last time, from the system's store. */
     private final Properties marks;
@@ -74,6 +77,8 @@ final class Desk implements AutoCloseable {
             }
             key = key();
             drafts = new Drafts(folder.resolve("drafts"), key);
+            keyring = new de.schliweb.carrier.core.Keyring(folder.resolve("keys.bin"), key);
+            reading.setKeys(this::keysForReading);
             settings = Files.read(folder.resolve("settings.properties"));
             marks = marks();
             Thread warm = new Thread(Collector::warmUp, "warm up");
@@ -320,6 +325,103 @@ final class Desk implements AutoCloseable {
         settings.setProperty("window.width", String.valueOf(Math.round(width)));
         settings.setProperty("window.height", String.valueOf(Math.round(height)));
         Files.write(folder.resolve("settings.properties"), settings);
+    }
+
+    /** Null if there are none, or they cannot be had right now: then such a letter is shown as without them. */
+    private Workshop.Keys keysForReading() {
+        try {
+            byte[] own = keyring.own();
+            byte[] others = keyring.others();
+            if (own.length == 0 && others.length == 0) {
+                return null;
+            }
+            String password = own.length == 0 ? null : secrets.get(PGP_PASSWORD);
+            return new Workshop.Keys(own, (password == null ? "" : password).toCharArray(), others);
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** One's own OpenPGP keys, as they can be shown; empty if there are none. */
+    synchronized List<de.schliweb.carrier.pgp.Pgp.Key> ownKeys() throws IOException {
+        return shown(keyring.own());
+    }
+
+    /** The keys of others that signatures are checked with. */
+    synchronized List<de.schliweb.carrier.pgp.Pgp.Key> otherKeys() throws IOException {
+        return shown(keyring.others());
+    }
+
+    private static List<de.schliweb.carrier.pgp.Pgp.Key> shown(byte[] keys) throws IOException {
+        try {
+            return keys.length == 0 ? List.of() : de.schliweb.carrier.pgp.Pgp.keys(keys);
+        } catch (de.schliweb.carrier.pgp.Pgp.Refused e) {
+            throw new IOException(e);
+        } finally {
+            java.util.Arrays.fill(keys, (byte) 0);
+        }
+    }
+
+    /** Why a key file was not taken. */
+    enum KeyProblem { NOT_A_KEY, NOT_PRIVATE, PRIVATE, WRONG_PASSWORD, CANNOT_DECRYPT }
+
+    static final class KeyRefused extends Exception {
+        private static final long serialVersionUID = 1L;
+        final KeyProblem problem;
+
+        KeyRefused(KeyProblem problem) {
+            super(problem.name());
+            this.problem = problem;
+        }
+    }
+
+    /**
+     * Takes one's own key, with its private part, in place of the one kept so far. The password is tried
+     * first; it is kept by the system, so that letters open without asking.
+     */
+    synchronized void keepOwnKey(byte[] file, String password) throws IOException, KeyRefused {
+        try {
+            List<de.schliweb.carrier.pgp.Pgp.Key> found = de.schliweb.carrier.pgp.Pgp.keys(file);
+            if (found.stream().anyMatch(one -> !one.isSecret())) {
+                throw new KeyRefused(KeyProblem.NOT_PRIVATE);
+            }
+            if (found.stream().noneMatch(de.schliweb.carrier.pgp.Pgp.Key::canDecrypt)) {
+                throw new KeyRefused(KeyProblem.CANNOT_DECRYPT);
+            }
+            if (!de.schliweb.carrier.pgp.Pgp.opens(file, password.isEmpty() ? null : password.toCharArray())) {
+                throw new KeyRefused(KeyProblem.WRONG_PASSWORD);
+            }
+        } catch (de.schliweb.carrier.pgp.Pgp.Refused e) {
+            throw new KeyRefused(KeyProblem.NOT_A_KEY);
+        }
+        secrets.put(PGP_PASSWORD, password);
+        keyring.keep(file, keyring.others());
+    }
+
+    /** Adds the public keys of others; one that is known already is replaced. */
+    synchronized void keepOtherKeys(byte[] file) throws IOException, KeyRefused {
+        try {
+            if (de.schliweb.carrier.pgp.Pgp.keys(file).stream().anyMatch(de.schliweb.carrier.pgp.Pgp.Key::isSecret)) {
+                throw new KeyRefused(KeyProblem.PRIVATE); // somebody's private key is nothing to keep as theirs
+            }
+            keyring.keep(keyring.own(), de.schliweb.carrier.pgp.Pgp.together(keyring.others(), file));
+        } catch (de.schliweb.carrier.pgp.Pgp.Refused e) {
+            throw new KeyRefused(KeyProblem.NOT_A_KEY);
+        }
+    }
+
+    /** One's own key and its password are forgotten here; the file it came from is not touched. */
+    synchronized void forgetOwnKey() throws IOException {
+        keyring.keep(new byte[0], keyring.others());
+        secrets.remove(PGP_PASSWORD);
+    }
+
+    synchronized void forgetOtherKey(String fingerprint) throws IOException {
+        try {
+            keyring.keep(keyring.own(), de.schliweb.carrier.pgp.Pgp.without(keyring.others(), fingerprint));
+        } catch (de.schliweb.carrier.pgp.Pgp.Refused e) {
+            throw new IOException(e);
+        }
     }
 
     Workshop reading() {

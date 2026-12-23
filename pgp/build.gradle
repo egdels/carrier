@@ -1,0 +1,29 @@
+plugins { id 'java-library' }
+
+group = 'de.schliweb'
+version = providers.gradleProperty('appVersion').get()
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+
+// Apart, as in the core: the Android app is to compile src/main/java itself and knows no modules.
+sourceSets.main.java.srcDir 'src/module/java'
+
+// Java 17, as the core: the Android app is to use the same source later.
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:all', '-Werror']
+}
+
+// OpenPGP is not written here but taken from Bouncy Castle: the one foreign code besides JavaFX, and only
+// in this part. Its checksums are in gradle/verification-metadata.xml.
+def bouncy = '1.87'
+dependencies {
+    implementation "org.bouncycastle:bcpg-jdk18on:$bouncy" // brings bcutil, which it needs
+    implementation "org.bouncycastle:bcprov-jdk18on:$bouncy"
+    testImplementation 'junit:junit:4.13.2'
+}
+
+test {
+    maxHeapSize = '1g'
+    testLogging { exceptionFormat = 'full' }
+}

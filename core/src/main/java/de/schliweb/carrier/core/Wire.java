@@ -129,6 +129,10 @@ public final class Wire {
         out.writeInt(letter.remoteImages());
         out.writeBoolean(letter.isCut());
         text(out, letter.plain());
+        out.writeByte(letter.seal().lock().ordinal());
+        out.writeByte(letter.seal().proof().ordinal());
+        text(out, letter.seal().fingerprint());
+        all(out, letter.seal().users(), one -> text(out, one));
     }
 
     private static void runs(DataOutputStream out, List<Block.Run> runs) throws IOException {
@@ -177,7 +181,19 @@ public final class Wire {
         });
         List<Letter.Attachment> attachments = all(in, () -> new Letter.Attachment(in.readInt(),
                 Clean.fileName(text(in)), Clean.line(text(in)), Math.max(0, in.readInt()), in.readBoolean()));
+        int remote = in.readInt();
+        boolean isCut = in.readBoolean();
+        String plain = text(in);
+        int lock = in.readByte();
+        int proof = in.readByte();
+        if (lock < 0 || lock >= Envelope.Lock.values().length || proof < 0 || proof >= Envelope.Proof.values().length) {
+            throw new IOException("bad seal");
+        }
+        String fingerprint = text(in);
+        List<String> users = all(in, () -> Clean.line(text(in)));
+        Envelope.State seal = new Envelope.State(Envelope.Lock.values()[lock], Envelope.Proof.values()[proof],
+                fingerprint.matches("[0-9A-F]{0,128}") ? fingerprint : "", users.size() > 20 ? users.subList(0, 20) : users);
         return new Letter(subject, people.get(0), people.get(1), people.get(2), people.get(3), people.get(4), id, references, date, blocks,
-                attachments, in.readInt(), in.readBoolean(), text(in));
+                attachments, remote, isCut, plain, seal);
     }
 }

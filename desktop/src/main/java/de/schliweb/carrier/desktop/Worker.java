@@ -31,6 +31,9 @@ public final class Worker {
     static final int OPEN = 2;
     static final int CONTENT = 3;
     static final int PICTURE = 4;
+    /** As {@link #OPEN}, with the keys for a letter that is encrypted or signed. */
+    static final int OPEN_SEALED = 5;
+    static final int MOST_KEYS = 4 << 20;
     static final int YES = 10;
     static final int NO = 11;
 
@@ -80,6 +83,29 @@ public final class Worker {
                         opened = Letter.open(raw);
                     } catch (RuntimeException | StackOverflowError e) {
                         // said below
+                    }
+                    out.writeByte(opened == null ? NO : YES);
+                    if (opened != null) {
+                        Wire.write(out, opened.letter());
+                    }
+                }
+                case OPEN_SEALED -> {
+                    opened = null;
+                    byte[] raw = Wire.bytes(in, MOST_BYTES);
+                    byte[] own = Wire.bytes(in, MOST_KEYS);
+                    byte[] password = Wire.bytes(in, 1 << 12);
+                    byte[] others = Wire.bytes(in, MOST_KEYS);
+                    java.nio.CharBuffer decoded = java.nio.charset.StandardCharsets.UTF_8.decode(java.nio.ByteBuffer.wrap(password));
+                    char[] typed = java.util.Arrays.copyOf(decoded.array(), decoded.limit()); // the buffer may be longer
+                    java.util.Arrays.fill(decoded.array(), (char) 0);
+                    try {
+                        opened = Letter.open(raw, new Seals(own, typed, others));
+                    } catch (RuntimeException | StackOverflowError e) {
+                        // said below
+                    } finally {
+                        java.util.Arrays.fill(own, (byte) 0);
+                        java.util.Arrays.fill(password, (byte) 0);
+                        java.util.Arrays.fill(typed, (char) 0);
                     }
                     out.writeByte(opened == null ? NO : YES);
                     if (opened != null) {

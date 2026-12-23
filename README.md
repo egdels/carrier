@@ -64,12 +64,18 @@ apps into a letter, mail told at once (that would need a notice shown all the ti
 - Only the first 256 KB of a letter are searched; text usually stands there, before what is attached.
   Attachments are not searched.
 - Folders other than the inbox are looked into every ten minutes, or with *Check*.
-- OpenPGP and S/MIME are not there: such letters show their encrypted or signed parts as attachments.
+- OpenPGP (PGP/MIME) is there for reading on the computer: letters encrypted to one's own key are opened, signatures
+  are checked against keys one has read in, and the letter says which of that is the case. Not yet: sending encrypted
+  or signed, OpenPGP inside the text of a letter instead of PGP/MIME, looking for keys anywhere. Not tried: keys that
+  have expired or were revoked. An answer to a letter that came encrypted quotes nothing of
+  it, because it would go out readable. Encrypted letters are not found by searching their text. Not on Android yet.
+- S/MIME is not there: such letters show their encrypted or signed parts as attachments.
 - The packages are not signed by Apple or Microsoft.
 
 ## Building
 
-JDK 25.0.5.1 or newer. JavaFX is the only foreign code in the app.
+JDK 25.0.5.1 or newer. JavaFX is the only foreign code in the app, and Bouncy Castle for OpenPGP: only in the part
+`pgp`, only on the computer. The core and the Android app stay without any.
 
     ./gradlew test                      # JUnit; needs no mail server and shows no window
     ./gradlew :desktop:run

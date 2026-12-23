@@ -7,6 +7,7 @@ by the same author. The desktop packages contain, besides the app:
 |---|---|
 | [OpenJDK](https://openjdk.org) runtime, as built by the JDK the package is made with | GPL-2.0 with the Classpath Exception |
 | [OpenJFX](https://openjfx.io) (JavaFX) | GPL-2.0 with the Classpath Exception |
+| [Bouncy Castle](https://www.bouncycastle.org/java.html) 1.87 (`bcpg`, `bcprov`, `bcutil`), for OpenPGP | Bouncy Castle Licence (as the MIT licence) |
 | Microsoft C++ runtime files (Windows only, part of Java and JavaFX) | Microsoft Visual C++ Redistributable |
 
 The license texts are in the folder `legal` of the runtime. This software is based in part on the work of the

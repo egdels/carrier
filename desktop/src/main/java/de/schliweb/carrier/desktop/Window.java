@@ -603,6 +603,14 @@ final class Window {
         }
         accounts.getItems().add(add);
         if (desk != null) {
+            MenuItem keys = new MenuItem(text("keys.menu"));
+            keys.setOnAction(e -> {
+                dialogs.keys(desk);
+                if (reading != null) {
+                    read(reading); // the letter that is open may read differently now
+                }
+            });
+            accounts.getItems().addAll(new javafx.scene.control.SeparatorMenuItem(), keys);
             var more = new javafx.scene.control.CheckMenuItem(text("notice.more"));
             more.setSelected(desk.tellsMore());
             more.setOnAction(e -> {
@@ -1414,6 +1422,7 @@ final class Window {
                 paper.kept("", terms);
             } else if (read.letter() != null) {
                 paper.letter(read.letter(), terms, read.isShutIn());
+                sealed(read.letter()).forEach(note -> paper.note(note.words(), note.isBad()));
                 paper.wanted().forEach(picture -> fetchPicture(number, picture));
                 Shelf.Folder folder = item.collector().shelf().folder(entry.folder());
                 paper.resume.setVisible(folder != null && folder.role().equals("drafts"));
@@ -1428,6 +1437,38 @@ final class Window {
                 paper.kept(read.text(), terms);
             }
         });
+    }
+
+    record Note(String words, boolean isBad) {}
+
+    /** What is to be said about a letter that was encrypted or signed. Nothing is claimed that was not checked. */
+    static List<Note> sealed(Letter letter) {
+        List<Note> notes = new ArrayList<>();
+        de.schliweb.carrier.core.Envelope.State seal = letter.seal();
+        switch (seal.lock()) {
+            case NONE -> { }
+            case OPENED -> notes.add(new Note(text("seal.opened"), false));
+            case NO_KEY -> notes.add(new Note(text("seal.nokey"), false));
+            case NOT_FOR_US -> notes.add(new Note(text("seal.notforus"), false));
+            case PASSWORD -> notes.add(new Note(text("seal.password"), true));
+            case UNSAFE -> notes.add(new Note(text("seal.unsafe"), true));
+            case DAMAGED -> notes.add(new Note(text("seal.damaged"), true));
+        }
+        String who = seal.users().isEmpty() ? text("seal.nouser") : String.join(", ", seal.users());
+        String print = Dialogs.fingerprint(seal.fingerprint());
+        switch (seal.proof()) {
+            case NONE -> { }
+            case GOOD -> {
+                // The key says who signed. Whether that is who the letter claims to be from is another question.
+                boolean isSender = letter.from().stream().anyMatch(a -> seal.addresses().contains(a.address().toLowerCase(java.util.Locale.ROOT)));
+                notes.add(isSender ? new Note(text("seal.good", who, print), false)
+                        : new Note(text("seal.good.other", who, print, Draft.written(letter.from())), true));
+            }
+            case BAD -> notes.add(new Note(text("seal.bad", who), true));
+            case UNKNOWN -> notes.add(new Note(print.isEmpty() ? text("seal.unknown") : text("seal.unknown.key", print), false));
+            case UNCHECKED -> notes.add(new Note(text("seal.unchecked"), false));
+        }
+        return notes;
     }
 
     private void fetchPicture(int number, int picture) {
@@ -1647,6 +1688,13 @@ final class Window {
             other.stage.toFront(); // two would replace each other
             return;
         }
+        // Nothing can be sent encrypted yet: what was protected on its way here must not go out readable.
+        boolean wasEncrypted = !isResumed && letter.seal().lock() == de.schliweb.carrier.core.Envelope.Lock.OPENED;
+        if (wasEncrypted && !dialogs.unprotected()) {
+            return;
+        }
+        Letter quoted = !wasEncrypted ? letter : new Letter(letter.subject(), letter.from(), letter.to(), letter.cc(), letter.bcc(),
+                letter.replyTo(), letter.messageId(), letter.references(), letter.date(), List.of(), List.of(), 0, false, "");
         Item its = reading;
         if (now == null || isResumed && now.shelf().list(its.entry().folder()).stream().noneMatch(one -> one.uid() == its.entry().uid())) {
             endReading(); // gone on with, sent or deleted elsewhere
@@ -1654,10 +1702,10 @@ final class Window {
         }
         write(now.account(), isAnswer ? spot : Spot.NONE, isResumed ? spot : Spot.NONE, null, account -> isResumed
                 ? Draft.resumed(letter, account.sender().from()) : (isAnswer
-                ? Draft.answer(letter, account.sender().from(), kind == Paper.Answer.ALL, text("write.intro", Show.full(arrived), from))
-                : Draft.forward(letter, account.sender().from(), text("write.forwarded", from, Show.full(arrived), letter.subject(),
+                ? Draft.answer(quoted, account.sender().from(), kind == Paper.Answer.ALL, text("write.intro", Show.full(arrived), from))
+                : Draft.forward(quoted, account.sender().from(), text("write.forwarded", from, Show.full(arrived), letter.subject(),
                         Draft.written(letter.to())))).signed(account.sender().signature()), writing -> {
-            if (isAnswer) {
+            if (isAnswer || wasEncrypted) {
                 return;
             }
             for (Letter.Attachment one : letter.attachments()) {
