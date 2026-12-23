@@ -418,6 +418,72 @@ final class Desk implements AutoCloseable {
         return new Known(all.toByteArray(), byAddress);
     }
 
+    // ---- Keys the domain of an address offers for it
+
+    /** A key that was fetched for an address and is kept from now on. */
+    record Found(String address, String fingerprint) {}
+
+    /** An address is not asked about again sooner: its domain has said what it has to say. */
+    private static final long ASK_AGAIN = 10 * 60_000L;
+    private static final int MOST_ASKED = 20;
+    private final java.util.Map<String, Long> askedAt = new java.util.concurrent.ConcurrentHashMap<>();
+    /** {@code -Dcarrier.keys=kept}: only keys that were read in are used, and no domain is asked. */
+    private volatile de.schliweb.carrier.core.Wkd.Web web = System.getProperty("carrier.keys", "").equals("kept")
+            ? where -> null : de.schliweb.carrier.core.Wkd::get;
+
+    /** For tests: the web is not asked then. */
+    void setWeb(de.schliweb.carrier.core.Wkd.Web web) {
+        this.web = web;
+        askedAt.clear();
+    }
+
+    /**
+     * Asks the domains of these addresses for their keys, and keeps what names the address, can be encrypted
+     * to and has not expired. Only for addresses somebody writes to and has no key for: a key that is kept is
+     * never exchanged this way. Not on the screen's thread: it waits for other people's servers.
+     */
+    List<Found> findKeys(List<String> addresses) {
+        List<Found> found = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        java.util.Map<String, String> written = new java.util.LinkedHashMap<>();
+        addresses.stream().limit(MOST_ASKED).forEach(one -> written.putIfAbsent(plain(one), one.strip()));
+        for (String address : written.keySet()) {
+            Long before = askedAt.put(address, now);
+            if (before != null && now - before < ASK_AGAIN && now >= before) {
+                askedAt.put(address, before);
+                continue;
+            }
+            try {
+                byte[] offered = de.schliweb.carrier.core.Wkd.find(written.get(address), web); // asked as it was written
+                if (offered == null) {
+                    continue;
+                }
+                List<de.schliweb.carrier.pgp.Pgp.Key> keys = de.schliweb.carrier.pgp.Pgp.keys(offered);
+                if (keys.stream().anyMatch(de.schliweb.carrier.pgp.Pgp.Key::isSecret)) {
+                    continue; // nobody's private key is taken from the web
+                }
+                List<String> good = new ArrayList<>();
+                for (de.schliweb.carrier.pgp.Pgp.Key key : keys) {
+                    if (key.canDecrypt() && isValid(key) && named(key).contains(address)) {
+                        good.add(key.fingerprint());
+                    } else {
+                        offered = de.schliweb.carrier.pgp.Pgp.without(offered, key.fingerprint()); // a domain speaks for its own addresses only
+                    }
+                }
+                if (good.isEmpty()) {
+                    continue;
+                }
+                synchronized (this) {
+                    keyring.keep(keyring.own(), de.schliweb.carrier.pgp.Pgp.together(keyring.others(), offered));
+                }
+                good.forEach(one -> found.add(new Found(address, one)));
+            } catch (IOException | de.schliweb.carrier.pgp.Pgp.Refused | RuntimeException e) {
+                // then there is no key for it, which is said where it matters
+            }
+        }
+        return found;
+    }
+
     /** Those a letter goes to that there is no key for, as they were written. */
     List<String> withoutKey(de.schliweb.carrier.core.Draft draft) throws IOException {
         Known known = known();
@@ -459,6 +525,11 @@ final class Desk implements AutoCloseable {
                 throw new de.schliweb.carrier.core.Envelope.NoKey(List.of(from.address()), true);
             }
             Known known = known();
+            List<String> unknown = to.stream().filter(one -> !known.byAddress().containsKey(plain(one))).toList();
+            if (!unknown.isEmpty() && !findKeys(unknown).isEmpty()) {
+                java.util.Arrays.fill(known.all(), (byte) 0);
+                return encrypt(from, to, isSigned, part); // with what their domains have offered
+            }
             try {
                 // one's own first: without it the copy one keeps could not be read
                 List<String> keys = new ArrayList<>(shown(own.clone()).stream().filter(key -> key.canDecrypt() && isValid(key))

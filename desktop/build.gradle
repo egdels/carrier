@@ -81,6 +81,7 @@ test {
     maxHeapSize = '1g'
     maxParallelForks = 2
     jvmArgs '--enable-native-access=ALL-UNNAMED'
+    systemProperty 'carrier.keys', 'kept' // no test asks the web for anybody's key
     testLogging { exceptionFormat = 'full' }
     if (project.hasProperty('secrets')) { // also tries the keychain of this computer
         systemProperty 'secrets', 'yes'

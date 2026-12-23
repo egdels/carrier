@@ -64,6 +64,9 @@ final class Writing {
         /** Those of a draft there is no key for. */
         List<String> withoutKey(Draft draft) throws IOException;
 
+        /** Asks the domains of these for their keys and keeps what they offer; waits for them. */
+        List<Desk.Found> findKeys(List<String> addresses);
+
         /** It could not be sent or saved, and stays open. */
         void stays();
 
@@ -169,6 +172,12 @@ final class Writing {
 
         for (TextField field : List.of(to, cc, bcc)) {
             suggests.add(new Suggest(field, office::like));
+            // Once an address is written: whether there is a key for it, and not for every letter of it.
+            field.focusedProperty().addListener((o, was, is) -> {
+                if (!is) {
+                    checkKeys();
+                }
+            });
         }
         send.setOnAction(e -> send());
         send.setTooltip(new Tooltip(text("write.send.tip")));
@@ -298,23 +307,44 @@ final class Writing {
             return;
         }
         Draft draft = draft();
+        boolean isWritten = !to.isFocused() && !cc.isFocused() && !bcc.isFocused();
         keeping.submit(() -> {
             String words;
+            String fine = null;
             try {
                 List<String> missing = office.withoutKey(draft);
+                if (!missing.isEmpty() && isWritten && draft.canBeEncrypted()) {
+                    List<Desk.Found> offered = office.findKeys(missing);
+                    if (!offered.isEmpty()) {
+                        fetched.addAll(offered);
+                        missing = office.withoutKey(draft);
+                    }
+                }
+                // What was fetched is said for as long as the letter goes to that address: one may want to compare it.
+                List<String> all = draft.recipients();
+                String taken = fetched.stream().filter(one -> all.stream().anyMatch(to -> to.equalsIgnoreCase(one.address())))
+                        .map(one -> text("write.key.found", one.address(), one.address().substring(one.address().lastIndexOf('@') + 1),
+                                Dialogs.fingerprint(one.fingerprint()))).distinct().collect(java.util.stream.Collectors.joining("\n"));
+                fine = taken;
                 words = !draft.canBeEncrypted() ? text("write.bcc.encrypted")
-                        : missing.isEmpty() ? "" : text("write.nokey", String.join(", ", missing));
+                        : missing.isEmpty() ? taken : text("write.nokey", String.join(", ", missing)) + (taken.isEmpty() ? "" : "\n" + taken);
             } catch (IOException | RuntimeException e) {
                 words = text("write.nokey.own", draft.from().address());
             }
             String said = words;
+            boolean isFine = !words.isEmpty() && words.equals(fine);
             Platform.runLater(() -> {
                 if (mine == asked && encrypt.isSelected()) {
+                    // What was fetched is something to know, not something that is wrong.
+                    sealed.getStyleClass().setAll("label", isFine ? "quiet" : "warning");
                     sealed.setText(said);
                 }
             });
         });
     }
+
+    /** Keys fetched from the domains of those this letter goes to. */
+    private final List<Desk.Found> fetched = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     /** The status says that a key is missing: no longer true once the letter is changed. */
     private boolean saysNoKey;

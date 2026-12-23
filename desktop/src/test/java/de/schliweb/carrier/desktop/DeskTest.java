@@ -38,6 +38,71 @@ public class DeskTest {
         }
     }
 
+    /** A key as a domain hands it out: not in letters. */
+    private static byte[] plainKey(String name) throws IOException {
+        StringBuilder all = new StringBuilder();
+        boolean isIn = false;
+        for (String line : new String(file(name), java.nio.charset.StandardCharsets.US_ASCII).split("\\R")) {
+            if (line.startsWith("-----") || line.startsWith("=")) {
+                isIn = false;
+            } else if (isIn) {
+                all.append(line.strip());
+            } else if (line.isBlank()) {
+                isIn = true;
+            }
+        }
+        return java.util.Base64.getDecoder().decode(all.toString());
+    }
+
+    /** Whoever one writes to and has no key of is looked up at their domain; what is found there is kept, if it is theirs. */
+    @Test
+    public void aKeyTheDomainOffersForAnAddressIsFetchedAndKept() throws Exception {
+        Path folder = temporary.newFolder().toPath();
+        Secrets.Memory secrets = new Secrets.Memory();
+        try (Desk desk = new Desk(folder, secrets, NOBODY)) {
+            desk.keepOwnKey(file("erika-secret.asc"), "geheim-12345");
+            de.schliweb.carrier.core.Address erika = new de.schliweb.carrier.core.Address("Erika", "erika@example.org");
+            de.schliweb.carrier.core.Draft draft = new de.schliweb.carrier.core.Draft(erika,
+                    List.of(new de.schliweb.carrier.core.Address("", "Karl@Example.org")), List.of(), List.of(), "s", "t", "", List.of(), List.of(), true, true);
+            assertEquals(List.of("Karl@Example.org"), desk.withoutKey(draft));
+            assertEquals("no test asks the web", List.of(), desk.findKeys(desk.withoutKey(draft)));
+
+            List<String> asked = new java.util.ArrayList<>();
+            java.util.concurrent.atomic.AtomicReference<byte[]> offered = new java.util.concurrent.atomic.AtomicReference<>();
+            de.schliweb.carrier.core.Wkd.Web web = where -> {
+                asked.add(where.toString());
+                if (offered.get() == null) {
+                    throw new IOException("no answer");
+                }
+                return offered.get();
+            };
+            // nothing that is not this address's public key
+            for (byte[] wrong : List.of(new byte[0], plainKey("anna-public.asc"), file("karl-secret.asc"), "<html>none</html>".getBytes(java.nio.charset.StandardCharsets.US_ASCII))) {
+                desk.setWeb(web);
+                offered.set(wrong.length == 0 ? null : wrong);
+                assertEquals(List.of(), desk.findKeys(desk.withoutKey(draft)));
+                assertEquals(List.of(), desk.otherKeys());
+            }
+            assertEquals(4, asked.size());
+            assertEquals("https://openpgpkey.example.org/.well-known/openpgpkey/example.org/hu/" + asked.get(0).replaceAll(".*/hu/|\\?.*", "") + "?l=Karl", asked.get(0));
+            // it has said what it has to say: not asked again at once
+            offered.set(plainKey("karl-public.asc"));
+            assertEquals(List.of(), desk.findKeys(desk.withoutKey(draft)));
+            assertEquals(4, asked.size());
+
+            desk.setWeb(web);
+            List<Desk.Found> found = desk.findKeys(desk.withoutKey(draft));
+            assertEquals(1, found.size());
+            assertEquals("karl@example.org", found.get(0).address());
+            assertEquals(desk.otherKeys().get(0).fingerprint(), found.get(0).fingerprint());
+            assertEquals(List.of(), desk.withoutKey(draft));
+            assertEquals(5, asked.size());
+        }
+        try (Desk desk = new Desk(folder, secrets, NOBODY)) {
+            assertEquals("kept", 1, desk.otherKeys().size());
+        }
+    }
+
     private static String text(String name) throws IOException {
         return new String(file(name), java.nio.charset.StandardCharsets.UTF_8);
     }

@@ -1602,6 +1602,11 @@ final class Window {
             }
 
             @Override
+            public List<Desk.Found> findKeys(List<String> addresses) {
+                return desk.findKeys(addresses);
+            }
+
+            @Override
             public void stays() {
                 isLeaving = false;
             }

@@ -93,7 +93,7 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
     }
 
     /** Everybody who gets it, each once. */
-    List<String> recipients() {
+    public List<String> recipients() {
         Set<String> all = new LinkedHashSet<>();
         for (List<Address> some : List.of(to, cc, bcc)) {
             some.forEach(one -> all.add(exact(one.address())));

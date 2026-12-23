@@ -822,6 +822,19 @@ public class WindowTrial {
         run(writing.send::fire);
         until("not sent", () -> get(writing.status::getText).contains("Kein OpenPGP-Schl\u00fcssel f\u00fcr: fremd@example.org"));
         assertEquals("nothing went out", 0, office.taken.size());
+        // somebody whose domain offers the key: it is fetched, kept, and said with its fingerprint
+        List<String> askedOf = new java.util.concurrent.CopyOnWriteArrayList<>();
+        byte[] theirs = resource("fremd-public.asc").getBytes(StandardCharsets.US_ASCII);
+        window.desk.setWeb(where -> {
+            askedOf.add(where.getHost());
+            return where.toString().contains("?l=Fremd") ? theirs : null;
+        });
+        run(() -> writing.cc.setText("Fremd@example.org"));
+        until("fetched", () -> get(writing.sealed::getText).startsWith("Schl\u00fcssel f\u00fcr fremd@example.org bei example.org abgeholt"));
+        assertEquals(List.of("openpgpkey.example.org"), askedOf);
+        assertTrue(get(writing.sealed::getText), get(writing.sealed::getText).matches("(?s).*Fingerabdruck: ([0-9A-F]{4} ?){10}"));
+        picture("pgp-writing-fetched", writing);
+        window.desk.setWeb(where -> null);
         run(() -> writing.cc.setText(""));
         until("fine again", () -> get(writing.sealed::getText).isEmpty());
         assertEquals("what is no longer true is not said any more", "", get(writing.status::getText));
