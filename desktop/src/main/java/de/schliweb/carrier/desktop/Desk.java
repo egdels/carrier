@@ -330,21 +330,47 @@ final class Desk implements AutoCloseable {
     /** Null if there are none, or they cannot be had right now: then such a letter is shown as without them. */
     private Workshop.Keys keysForReading() {
         try {
-            byte[] own = keyring.own();
-            byte[] others = keyring.others();
-            if (own.length == 0 && others.length == 0) {
-                return null;
+            List<Seals.Own> own = new ArrayList<>();
+            for (byte[] one : keyring.own()) {
+                String password = password(first(one));
+                own.add(new Seals.Own(one, (password == null ? "" : password).toCharArray()));
             }
-            String password = own.length == 0 ? null : secrets.get(PGP_PASSWORD);
-            return new Workshop.Keys(own, (password == null ? "" : password).toCharArray(), others);
+            byte[] others = keyring.others();
+            return own.isEmpty() && others.length == 0 ? null : new Workshop.Keys(own, others);
         } catch (IOException | RuntimeException e) {
             return null;
         }
     }
 
+    /** The fingerprint a file of one's own is known by: that of the first key in it. */
+    private static String first(byte[] own) throws IOException {
+        try {
+            return de.schliweb.carrier.pgp.Pgp.keys(own).get(0).fingerprint();
+        } catch (de.schliweb.carrier.pgp.Pgp.Refused | RuntimeException e) {
+            throw new IOException(e);
+        }
+    }
+
+    /** Every key of one's own has its own password. At first there was one key, and its password had no name. */
+    private String password(String fingerprint) throws IOException {
+        String kept = secrets.get(PGP_PASSWORD + ":" + fingerprint);
+        if (kept == null) {
+            kept = secrets.get(PGP_PASSWORD);
+            if (kept != null) {
+                secrets.put(PGP_PASSWORD + ":" + fingerprint, kept);
+                secrets.remove(PGP_PASSWORD);
+            }
+        }
+        return kept;
+    }
+
     /** One's own OpenPGP keys, as they can be shown; empty if there are none. */
     synchronized List<de.schliweb.carrier.pgp.Pgp.Key> ownKeys() throws IOException {
-        return shown(keyring.own());
+        List<de.schliweb.carrier.pgp.Pgp.Key> all = new ArrayList<>();
+        for (byte[] one : keyring.own()) {
+            all.addAll(shown(one));
+        }
+        return all;
     }
 
     /** The keys of others that signatures are checked with. */
@@ -376,8 +402,9 @@ final class Desk implements AutoCloseable {
     }
 
     /**
-     * Takes one's own key, with its private part, in place of the one kept so far. The password is tried
-     * first; it is kept by the system, so that letters open without asking.
+     * Takes a key of one's own, with its private part, beside those kept so far: every address may have its
+     * own. One that is here already is replaced. The password is tried first; it is kept by the system, so that
+     * letters open without asking.
      */
     synchronized void keepOwnKey(byte[] file, String password) throws IOException, KeyRefused {
         try {
@@ -394,8 +421,24 @@ final class Desk implements AutoCloseable {
         } catch (de.schliweb.carrier.pgp.Pgp.Refused e) {
             throw new KeyRefused(KeyProblem.NOT_A_KEY);
         }
-        secrets.put(PGP_PASSWORD, password);
-        keyring.keep(file, keyring.others());
+        List<String> fresh;
+        try {
+            fresh = de.schliweb.carrier.pgp.Pgp.keys(file).stream().map(de.schliweb.carrier.pgp.Pgp.Key::fingerprint).toList();
+        } catch (de.schliweb.carrier.pgp.Pgp.Refused e) {
+            throw new KeyRefused(KeyProblem.NOT_A_KEY);
+        }
+        List<byte[]> own = new ArrayList<>();
+        for (byte[] one : keyring.own()) {
+            if (shown(one.clone()).stream().noneMatch(key -> fresh.contains(key.fingerprint()))) {
+                own.add(one);
+            } else {
+                password(first(one)); // so that the password without a name is not taken for the new key's
+                secrets.remove(PGP_PASSWORD + ":" + first(one));
+            }
+        }
+        own.add(file);
+        secrets.put(PGP_PASSWORD + ":" + fresh.get(0), password);
+        keyring.keep(own, keyring.others());
     }
 
     /** Adds the public keys of others; one that is known already is replaced. */
@@ -410,10 +453,18 @@ final class Desk implements AutoCloseable {
         }
     }
 
-    /** One's own key and its password are forgotten here; the file it came from is not touched. */
-    synchronized void forgetOwnKey() throws IOException {
-        keyring.keep(new byte[0], keyring.others());
-        secrets.remove(PGP_PASSWORD);
+    /** The key of one's own with this fingerprint and its password are forgotten here; the file it came from is not touched. */
+    synchronized void forgetOwnKey(String fingerprint) throws IOException {
+        List<byte[]> own = new ArrayList<>();
+        for (byte[] one : keyring.own()) {
+            if (shown(one.clone()).stream().noneMatch(key -> key.fingerprint().equals(fingerprint))) {
+                own.add(one);
+            } else {
+                password(first(one));
+                secrets.remove(PGP_PASSWORD + ":" + first(one));
+            }
+        }
+        keyring.keep(own, keyring.others());
     }
 
     synchronized void forgetOtherKey(String fingerprint) throws IOException {

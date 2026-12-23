@@ -112,14 +112,38 @@ public class DeskTest {
             assertEquals(1, desk.otherKeys().size());
             assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, desk.reading().open(encrypted("to-erika.asc")).seal().lock());
             // The password is with the system: without it the letter stays shut, and says why.
-            String password = secrets.get("pgp");
-            secrets.remove("pgp");
+            String name = "pgp:" + desk.ownKeys().get(0).fingerprint();
+            String password = secrets.get(name);
+            secrets.remove(name);
             assertEquals(de.schliweb.carrier.core.Envelope.Lock.PASSWORD, desk.reading().open(encrypted("to-erika.asc")).seal().lock());
+            // as the first version kept it, when there was one key: without a name
             secrets.put("pgp", password);
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, desk.reading().open(encrypted("to-erika.asc")).seal().lock());
+            assertNull("it has its name now", secrets.get("pgp"));
+            assertEquals(password, secrets.get(name));
+
+            // A second address with its own key and its own password: here none.
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.NOT_FOR_US, desk.reading().open(encrypted("to-karl.asc")).seal().lock());
+            desk.keepOwnKey(file("karl-secret.asc"), "");
+            assertEquals(2, desk.ownKeys().size());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, desk.reading().open(encrypted("to-karl.asc")).seal().lock());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, desk.reading().open(encrypted("to-erika.asc")).seal().lock());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, desk.reading().open(encrypted("to-both.asc")).seal().lock());
+            desk.keepOwnKey(file("karl-secret.asc"), "");
+            assertEquals("the same again is not there twice", 2, desk.ownKeys().size());
+            // without the password of one, what is to the other still opens, and what is to it says what is missing
+            secrets.remove(name);
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, desk.reading().open(encrypted("to-karl.asc")).seal().lock());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.OPENED, desk.reading().open(encrypted("to-both.asc")).seal().lock());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.PASSWORD, desk.reading().open(encrypted("to-erika.asc")).seal().lock());
+            secrets.put(name, password);
+            desk.forgetOwnKey("4111243B1552EAAD016B4BE9346C8811CB0B47C0");
+            assertEquals(1, desk.ownKeys().size());
+            assertEquals(de.schliweb.carrier.core.Envelope.Lock.NOT_FOR_US, desk.reading().open(encrypted("to-karl.asc")).seal().lock());
             desk.forgetOtherKey(desk.otherKeys().get(0).fingerprint());
             assertEquals(de.schliweb.carrier.core.Envelope.Proof.UNKNOWN, desk.reading().open(encrypted("to-erika-signed.asc")).seal().proof());
-            desk.forgetOwnKey();
-            assertNull(secrets.get("pgp"));
+            desk.forgetOwnKey(desk.ownKeys().get(0).fingerprint());
+            assertNull(secrets.get(name));
             assertEquals(de.schliweb.carrier.core.Envelope.Lock.NO_KEY, desk.reading().open(encrypted("to-erika.asc")).seal().lock());
         }
     }

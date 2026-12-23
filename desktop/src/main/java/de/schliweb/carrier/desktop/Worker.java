@@ -34,6 +34,7 @@ public final class Worker {
     /** As {@link #OPEN}, with the keys for a letter that is encrypted or signed. */
     static final int OPEN_SEALED = 5;
     static final int MOST_KEYS = 4 << 20;
+    static final int MOST_OWN = 50;
     static final int YES = 10;
     static final int NO = 11;
 
@@ -92,20 +93,29 @@ public final class Worker {
                 case OPEN_SEALED -> {
                     opened = null;
                     byte[] raw = Wire.bytes(in, MOST_BYTES);
-                    byte[] own = Wire.bytes(in, MOST_KEYS);
-                    byte[] password = Wire.bytes(in, 1 << 12);
+                    int count = in.readInt();
+                    if (count < 0 || count > MOST_OWN) {
+                        throw new IOException("too many keys");
+                    }
+                    java.util.List<Seals.Own> own = new java.util.ArrayList<>();
+                    for (int i = 0; i < count; i++) {
+                        byte[] key = Wire.bytes(in, MOST_KEYS);
+                        byte[] password = Wire.bytes(in, 1 << 12);
+                        java.nio.CharBuffer decoded = java.nio.charset.StandardCharsets.UTF_8.decode(java.nio.ByteBuffer.wrap(password));
+                        own.add(new Seals.Own(key, java.util.Arrays.copyOf(decoded.array(), decoded.limit()))); // the buffer may be longer
+                        java.util.Arrays.fill(decoded.array(), (char) 0);
+                        java.util.Arrays.fill(password, (byte) 0);
+                    }
                     byte[] others = Wire.bytes(in, MOST_KEYS);
-                    java.nio.CharBuffer decoded = java.nio.charset.StandardCharsets.UTF_8.decode(java.nio.ByteBuffer.wrap(password));
-                    char[] typed = java.util.Arrays.copyOf(decoded.array(), decoded.limit()); // the buffer may be longer
-                    java.util.Arrays.fill(decoded.array(), (char) 0);
                     try {
-                        opened = Letter.open(raw, new Seals(own, typed, others));
+                        opened = Letter.open(raw, new Seals(own, others));
                     } catch (RuntimeException | StackOverflowError e) {
                         // said below
                     } finally {
-                        java.util.Arrays.fill(own, (byte) 0);
-                        java.util.Arrays.fill(password, (byte) 0);
-                        java.util.Arrays.fill(typed, (char) 0);
+                        for (Seals.Own one : own) {
+                            java.util.Arrays.fill(one.key(), (byte) 0);
+                            java.util.Arrays.fill(one.password(), (char) 0);
+                        }
                     }
                     out.writeByte(opened == null ? NO : YES);
                     if (opened != null) {

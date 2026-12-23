@@ -64,7 +64,8 @@ apps into a letter, mail told at once (that would need a notice shown all the ti
 - Only the first 256 KB of a letter are searched; text usually stands there, before what is attached.
   Attachments are not searched.
 - Folders other than the inbox are looked into every ten minutes, or with *Check*.
-- OpenPGP (PGP/MIME) is there for reading on the computer: letters encrypted to one's own key are opened, signatures
+- OpenPGP (PGP/MIME) is there for reading on the computer: letters encrypted to one of one's own keys are opened (every address may
+  have its own, each with its own password), signatures
   are checked against keys one has read in, and the letter says which of that is the case. Not yet: sending encrypted
   or signed, OpenPGP inside the text of a letter instead of PGP/MIME, looking for keys anywhere. Not tried: keys that
   have expired or were revoked. An answer to a letter that came encrypted quotes nothing of

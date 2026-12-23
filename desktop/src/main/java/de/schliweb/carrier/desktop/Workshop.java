@@ -299,9 +299,9 @@ class Workshop implements AutoCloseable, Digest.Maker {
     }
 
     /** The OpenPGP keys, each to be overwritten after use; see {@link Seals}. */
-    record Keys(byte[] own, char[] password, byte[] others) {
+    record Keys(List<Seals.Own> own, byte[] others) {
         boolean isEmpty() {
-            return own.length == 0 && others.length == 0;
+            return own.isEmpty() && others.length == 0;
         }
     }
 
@@ -325,8 +325,10 @@ class Workshop implements AutoCloseable, Digest.Maker {
                     Letter sealed = openSealed(raw, known);
                     letter = sealed == null ? letter : sealed;
                 } finally {
-                    java.util.Arrays.fill(known.own(), (byte) 0);
-                    java.util.Arrays.fill(known.password(), (char) 0);
+                    for (Seals.Own one : known.own()) {
+                        java.util.Arrays.fill(one.key(), (byte) 0);
+                        java.util.Arrays.fill(one.password(), (char) 0);
+                    }
                 }
             }
         }
@@ -350,15 +352,21 @@ class Workshop implements AutoCloseable, Digest.Maker {
 
     private Letter openSealed(byte[] raw, Keys known) throws NoWorker {
         start();
-        java.nio.ByteBuffer encoded = java.nio.charset.StandardCharsets.UTF_8.encode(java.nio.CharBuffer.wrap(known.password()));
-        byte[] password = java.util.Arrays.copyOf(encoded.array(), encoded.limit()); // the buffer may be longer than what is in it
-        java.util.Arrays.fill(encoded.array(), (byte) 0);
+        List<byte[]> passwords = new ArrayList<>();
+        for (Seals.Own one : known.own()) {
+            java.nio.ByteBuffer encoded = java.nio.charset.StandardCharsets.UTF_8.encode(java.nio.CharBuffer.wrap(one.password()));
+            passwords.add(java.util.Arrays.copyOf(encoded.array(), encoded.limit())); // the buffer may be longer than what is in it
+            java.util.Arrays.fill(encoded.array(), (byte) 0);
+        }
         try {
             return within(60, () -> {
                 out.writeByte(Worker.OPEN_SEALED);
                 Wire.bytes(out, raw);
-                Wire.bytes(out, known.own());
-                Wire.bytes(out, password);
+                out.writeInt(known.own().size());
+                for (int i = 0; i < known.own().size(); i++) {
+                    Wire.bytes(out, known.own().get(i).key());
+                    Wire.bytes(out, passwords.get(i));
+                }
                 Wire.bytes(out, known.others());
                 out.flush();
                 return isYes() ? Wire.letter(in) : null;
@@ -366,7 +374,7 @@ class Workshop implements AutoCloseable, Digest.Maker {
         } catch (IOException e) {
             return null;
         } finally {
-            java.util.Arrays.fill(password, (byte) 0);
+            passwords.forEach(one -> java.util.Arrays.fill(one, (byte) 0));
         }
     }
 

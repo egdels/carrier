@@ -10,16 +10,31 @@ import java.util.List;
  * Opens and checks letters with the keys it was given. Used in the process that reads letters: what is
  * opened is a letter from anybody again.
  *
- * @param own one's own keys, as they were imported; may be empty
- * @param password for those; may be empty
+ * @param own one's own keys, each as it was imported with its password; may be empty
  * @param others the keys of others; may be empty
  */
-record Seals(byte[] own, char[] password, byte[] others) implements Envelope.Opener {
+record Seals(List<Own> own, byte[] others) implements Envelope.Opener {
+    /** @param password may be empty */
+    record Own(byte[] key, char[] password) {}
+
+    /** With each key in turn; what is said if none opens it is the most telling of what they said. */
     @Override
     public Envelope.Result open(byte[] message) {
-        if (own.length == 0) {
-            return closed(Lock.NO_KEY);
+        Envelope.Result best = closed(own.isEmpty() ? Lock.NO_KEY : Lock.NOT_FOR_US);
+        for (Own one : own) {
+            Envelope.Result result = open(message, one.key(), one.password());
+            Lock lock = result.state().lock();
+            if (lock == Lock.OPENED) {
+                return result;
+            }
+            if (lock != Lock.NOT_FOR_US && (best.state().lock() == Lock.NOT_FOR_US || lock == Lock.PASSWORD)) {
+                best = result;
+            }
         }
+        return best;
+    }
+
+    private Envelope.Result open(byte[] message, byte[] own, char[] password) {
         try {
             Pgp.Opened opened = Pgp.decrypt(message, own, password.length == 0 ? null : password, others);
             if (!opened.isEncrypted()) {
@@ -47,9 +62,13 @@ record Seals(byte[] own, char[] password, byte[] others) implements Envelope.Ope
     public Envelope.State check(byte[] signed, byte[] signature) {
         try {
             // One's own keys count as well: letters one has signed oneself.
-            byte[] known = new byte[own.length + others.length];
-            System.arraycopy(own, 0, known, 0, own.length);
-            System.arraycopy(others, 0, known, own.length, others.length);
+            java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
+            for (Own one : own) {
+                all.writeBytes(one.key());
+                all.write('\n');
+            }
+            all.writeBytes(others);
+            byte[] known = all.toByteArray();
             Pgp.Signer signer = Pgp.verify(signed, signature, known);
             return new Envelope.State(Lock.NONE, proof(signer.proof()), signer.fingerprint(), signer.users());
         } catch (Pgp.Refused | RuntimeException | StackOverflowError e) {

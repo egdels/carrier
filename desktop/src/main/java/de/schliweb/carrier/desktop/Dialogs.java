@@ -229,11 +229,21 @@ class Dialogs {
             try {
                 box.getChildren().add(words(text("keys.own"), "strong"));
                 List<de.schliweb.carrier.pgp.Pgp.Key> own = desk.ownKeys();
-                own.forEach(key -> box.getChildren().add(keyLine(key, null)));
+                for (de.schliweb.carrier.pgp.Pgp.Key key : own) {
+                    box.getChildren().add(keyLine(key, () -> {
+                        try {
+                            desk.forgetOwnKey(key.fingerprint());
+                            tell(said, text("keys.forgotten"), false);
+                        } catch (IOException problem) {
+                            tell(said, text("keys.problem", Show.problem(problem)), true);
+                        }
+                        fill[0].run();
+                    }));
+                }
                 if (own.isEmpty()) {
                     box.getChildren().add(words(text("keys.own.none"), "quiet"));
                 }
-                Button take = new Button(text(own.isEmpty() ? "keys.own.take" : "keys.own.replace"));
+                Button take = new Button(text(own.isEmpty() ? "keys.own.take" : "keys.own.more"));
                 take.setId("keys-own");
                 take.setOnAction(e -> {
                     File chosen = pick(text("keys.own.take"));
@@ -242,19 +252,7 @@ class Dialogs {
                         fill[0].run();
                     }
                 });
-                Button forget = new Button(text("keys.own.forget"));
-                forget.setId("keys-forget");
-                forget.setVisible(!own.isEmpty());
-                forget.setOnAction(e -> {
-                    try {
-                        desk.forgetOwnKey();
-                        tell(said, text("keys.forgotten"), false);
-                    } catch (IOException problem) {
-                        tell(said, text("keys.problem", Show.problem(problem)), true);
-                    }
-                    fill[0].run();
-                });
-                box.getChildren().add(new HBox(8, take, forget));
+                box.getChildren().add(take);
                 Label others = words(text("keys.others"), "strong");
                 others.setPadding(new Insets(10, 0, 0, 0));
                 box.getChildren().add(others);

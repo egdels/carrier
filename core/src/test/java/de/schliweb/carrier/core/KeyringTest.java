@@ -22,17 +22,24 @@ public class KeyringTest {
         byte[] master = new byte[32];
         master[3] = 7;
         Keyring keyring = new Keyring(file, master);
-        assertEquals("none yet", 0, keyring.own().length);
+        assertEquals("none yet", 0, keyring.own().size());
         assertEquals(0, keyring.others().length);
         assertFalse(Files.exists(file));
         byte[] own = "-----BEGIN PGP PRIVATE KEY BLOCK-----".getBytes(StandardCharsets.US_ASCII);
         byte[] others = "-----BEGIN PGP PUBLIC KEY BLOCK-----".getBytes(StandardCharsets.US_ASCII);
-        keyring.keep(own, others);
-        assertArrayEquals(own, new Keyring(file, master).own());
+        keyring.keep(java.util.List.of(own), others);
+        assertEquals(1, new Keyring(file, master).own().size());
+        assertArrayEquals(own, new Keyring(file, master).own().get(0));
         assertArrayEquals(others, new Keyring(file, master).others());
         assertFalse(new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).contains("PGP"));
-        keyring.keep(new byte[0], others);
-        assertEquals(0, keyring.own().length);
+        // every address may have its own
+        byte[] second = "second".getBytes(StandardCharsets.US_ASCII);
+        keyring.keep(java.util.List.of(own, second, own), others);
+        assertEquals(3, keyring.own().size());
+        assertArrayEquals(second, keyring.own().get(1));
+        assertArrayEquals(others, keyring.others());
+        keyring.keep(java.util.List.of(), others);
+        assertEquals(0, keyring.own().size());
         assertArrayEquals(others, keyring.others());
         try (var left = Files.list(file.getParent())) {
             assertEquals("nothing lies about", 1, left.count());

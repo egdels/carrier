@@ -741,6 +741,7 @@ public class WindowTrial {
         File own = keyFile("erika-secret.asc");
         File other = keyFile("karl-public.asc");
         File none = keyFile("signed-body.txt");
+        File second = keyFile("anna-secret.asc");
         AtomicReference<String> said = new AtomicReference<>();
         next(dialog -> {
             assertTrue(all(dialog.getDialogPane()).stream().anyMatch(n -> n instanceof Label l && l.getText().startsWith("Keiner.")));
@@ -758,6 +759,10 @@ public class WindowTrial {
             next(password -> ((TextField) find(password, "key-password")).setText("geheim-12345"));
             ((Button) find(dialog, "keys-own")).fire();
             said.set(label(dialog, "keys-said").getText());
+            picked = second; // another address has its own key; this one has no password
+            assertEquals("Weiteren eigenen Schl\u00fcssel aus Datei einlesen \u2026", ((Button) find(dialog, "keys-own")).getText());
+            ((Button) find(dialog, "keys-own")).fire();
+            assertTrue(all(dialog.getDialogPane()).stream().anyMatch(n -> n instanceof Label l && l.getText().contains("anna@example.org")));
             picked = own;
             ((Button) find(dialog, "keys-others")).fire();
             assertTrue(label(dialog, "keys-said").getText(), label(dialog, "keys-said").getText().contains("privaten Schl\u00fcssel"));

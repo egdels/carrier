@@ -20,9 +20,26 @@ public final class Keyring {
         this.master = master.clone();
     }
 
-    /** One's own keys as they were handed in; empty if there are none. To be overwritten after use. */
-    public synchronized byte[] own() throws IOException {
-        return read(0);
+    /**
+     * One's own keys, each as it was handed in; empty if there are none. To be overwritten after use. In the
+     * file the first is piece 0, the others' keys are piece 1 and further own ones follow: so a file with one
+     * key, as it was at first, still reads.
+     */
+    public synchronized java.util.List<byte[]> own() throws IOException {
+        java.util.List<byte[]> all = new java.util.ArrayList<>();
+        if (!Files.exists(file)) {
+            return all;
+        }
+        try (Sealed sealed = new Sealed(file, master, NAME, false)) {
+            for (int i = 0; i < sealed.count(); i++) {
+                if (i != 1 && sealed.get(i).length > 0) {
+                    all.add(sealed.get(i));
+                }
+            }
+        } catch (RuntimeException e) {
+            throw new IOException(e);
+        }
+        return all;
     }
 
     /** The keys of others, one after the other; empty if there are none. */
@@ -42,12 +59,15 @@ public final class Keyring {
     }
 
     /** Both anew, in one step: either the old ones stay or the new ones are there. */
-    public synchronized void keep(byte[] own, byte[] others) throws IOException {
+    public synchronized void keep(java.util.List<byte[]> own, byte[] others) throws IOException {
         Path fresh = Files.createTempFile(file.toAbsolutePath().getParent(), "new", ".tmp");
         try {
             try (Sealed sealed = new Sealed(fresh, master, NAME, false)) {
-                sealed.add(own);
+                sealed.add(own.isEmpty() ? new byte[0] : own.get(0));
                 sealed.add(others);
+                for (int i = 1; i < own.size(); i++) {
+                    sealed.add(own.get(i));
+                }
                 sealed.sync();
             }
             Files.move(fresh, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
