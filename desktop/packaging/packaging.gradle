@@ -207,6 +207,8 @@ def register = { String name, String type, String folder ->
             inputs.files(tasks.named('appImage'))
         }
         def uuid = UUID.nameUUIDFromBytes("de.schliweb.carrier.desktop/$arch".getBytes('UTF-8'))
+        def identity = providers.gradleProperty('macSign').getOrElse('-')
+        inputs.property('identity', identity)
         doLast {
             files.system.delete { it.delete(out) }
             if (fromImage) {
@@ -226,8 +228,10 @@ def register = { String name, String type, String folder ->
             if (isMac && type == 'app-image') {
                 def app = bundle.get().asFile
                 MachO.ownUuid(new File(app, 'Contents/MacOS/Carrier'), uuid)
-                // the change broke the signature jpackage gave: sign anew, ad hoc as before
-                execute.run(['codesign', '--force', '--sign', '-', app.toString()])
+                // The change broke the signature jpackage gave: sign anew. Ad hoc, or with -PmacSign=<name> by a
+                // certificate in the keychain. macOS knows an app signed ad hoc by its very bytes, and asks about
+                // the keychain again after every build; one signed by a certificate it knows by that.
+                execute.run(['codesign', '--force', '--sign', identity, app.toString()])
             }
         }
     }

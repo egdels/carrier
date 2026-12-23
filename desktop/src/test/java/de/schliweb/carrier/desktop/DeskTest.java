@@ -124,6 +124,104 @@ public class DeskTest {
         }
     }
 
+    /** A store that counts what it is asked, and can refuse. */
+    private static final class Counting extends Secrets.Memory {
+        final List<String> read = new java.util.ArrayList<>();
+        boolean refusesReading;
+        boolean refusesWriting;
+        boolean forgetsWriting;
+
+        @Override
+        public String get(String id) {
+            if (refusesReading) {
+                throw new java.io.UncheckedIOException(new IOException("not allowed"));
+            }
+            read.add(id);
+            return super.get(id);
+        }
+
+        @Override
+        public void put(String id, String password) {
+            if (refusesWriting) {
+                throw new java.io.UncheckedIOException(new IOException("not allowed"));
+            }
+            if (!forgetsWriting) {
+                super.put(id, password);
+            }
+        }
+    }
+
+    /** macOS asks about every entry of the keychain on its own: there is to be one. */
+    @Test
+    public void everythingIsInOneEntryOfTheSystem() throws Exception {
+        Counting system = new Counting();
+        // what a version before this has left
+        system.put("key", "S0VZ");
+        system.put("password:1", "bound\nfor\ngeheim=1 \u00e4");
+        system.put("marks", "time=1\n");
+        Secrets secrets = new Secrets.Together(system, "all");
+        assertEquals("S0VZ", secrets.get("key"));
+        assertEquals("bound\nfor\ngeheim=1 \u00e4", secrets.get("password:1"));
+        assertEquals("time=1\n", secrets.get("marks"));
+        assertNull(secrets.get("pgp"));
+        assertNull("the old entries are gone", system.get("key"));
+        assertNull(system.get("password:1"));
+        assertNull(system.get("marks"));
+        secrets.put("pgp", "");
+        secrets.put("marks", "time=2\n");
+        secrets.remove("password:1");
+
+        // The next start: one entry is read, and nothing else that is there.
+        system.read.clear();
+        Secrets next = new Secrets.Together(system, "all");
+        assertEquals("S0VZ", next.get("key"));
+        assertEquals("time=2\n", next.get("marks"));
+        assertEquals("", next.get("pgp"));
+        assertNull(next.get("password:1"));
+        assertEquals("only asked for what is not in it", List.of("all", "password:1"), system.read);
+        assertFalse("nothing of it is readable in passing", system.get("all").contains("S0VZ"));
+        assertTrue(next.lasting() == system.lasting());
+    }
+
+    @Test
+    public void anEntryThatIsRefusedOrBrokenCostsNothing() throws Exception {
+        Counting system = new Counting();
+        Secrets secrets = new Secrets.Together(system, "all");
+        secrets.put("key", "S0VZ");
+        String kept = system.get("all");
+
+        system.refusesReading = true;
+        Secrets refused = new Secrets.Together(system, "all");
+        assertThrows(RuntimeException.class, () -> refused.get("key"));
+        system.refusesReading = false;
+        assertEquals("asked again, not taken for empty", "S0VZ", refused.get("key"));
+
+        // what could not be written is not said to be kept
+        system.refusesWriting = true;
+        assertThrows(RuntimeException.class, () -> secrets.put("marks", "1"));
+        system.refusesWriting = false;
+        assertNull(secrets.get("marks"));
+        system.forgetsWriting = true;
+        assertThrows(IOException.class, () -> secrets.put("marks", "1"));
+        system.forgetsWriting = false;
+        assertNull(secrets.get("marks"));
+        assertEquals(kept, system.get("all"));
+
+        // an old entry is only removed when the new one holds it
+        system.put("password:1", "p");
+        system.forgetsWriting = true;
+        assertThrows(IOException.class, () -> secrets.get("password:1"));
+        system.forgetsWriting = false;
+        assertEquals("p", system.get("password:1"));
+        assertEquals("p", secrets.get("password:1"));
+        assertNull(system.get("password:1"));
+
+        system.put("all", "not what was written");
+        Secrets broken = new Secrets.Together(system, "all");
+        assertThrows("not taken for no key at all", IOException.class, () -> broken.get("key"));
+        assertEquals("not what was written", system.get("all"));
+    }
+
     /** A keychain that is locked is not an empty one: a new key would make all letters unreadable. */
     @Test
     public void aRefusingKeychainCostsNothing() throws Exception {
@@ -195,8 +293,15 @@ public class DeskTest {
             String long_ = "\u0001carrier-2\nx=\n" + "draft.1=2\n".repeat(500);
             s.put(id, long_);
             assertEquals(long_, s.get(id));
+            // all in one entry, as the app keeps them
+            Secrets together = new Secrets.Together(s, id + "-all");
+            together.put("key", "S0VZ");
+            together.put("marks", long_);
+            assertEquals(long_, new Secrets.Together(s, id + "-all").get("marks"));
+            assertEquals("S0VZ", new Secrets.Together(s, id + "-all").get("key"));
         } finally {
             s.remove(id);
+            s.remove(id + "-all");
         }
         assertNull(s.get(id));
         assertTrue(s.lasting());

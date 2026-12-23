@@ -43,7 +43,7 @@ public interface Secrets {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         return lastingOr(folder.resolve("keyring"), () -> {
             if (os.contains("mac")) {
-                return new Keychain("Carrier");
+                return new Together(new Keychain("Carrier"), "all");
             }
             if (os.contains("win")) {
                 return new Dpapi(folder.resolve("secrets.properties"));
@@ -93,6 +93,122 @@ public interface Secrets {
             throw new Unreachable(problem);
         }
         return new Memory();
+    }
+
+    /**
+     * Everything in one entry of the system's store. macOS asks the user about every entry of the keychain on
+     * its own, and again after every new version of an app that Apple has not signed: with one entry it asks
+     * once. Nothing leaves the system's store for it.
+     *
+     * <p>What earlier versions kept in entries of their own is taken over when it is asked for, and the old
+     * entry is removed only after the new one was read back.
+     */
+    final class Together implements Secrets {
+        private final Secrets system;
+        private final String entry;
+        /** Null until it was read; a store that refuses is asked again the next time, and nothing is assumed. */
+        private Map<String, String> all;
+
+        Together(Secrets system, String entry) {
+            this.system = system;
+            this.entry = entry;
+        }
+
+        private static Map<String, String> parsed(String kept) throws IOException {
+            Map<String, String> map = new java.util.TreeMap<>();
+            for (String line : kept.split("\n")) {
+                int at = line.indexOf(':'); // no letter of Base64
+                if (line.isEmpty()) {
+                    continue;
+                }
+                try {
+                    if (at < 1) {
+                        throw new IllegalArgumentException(line);
+                    }
+                    Base64.Decoder decoder = Base64.getDecoder();
+                    map.put(new String(decoder.decode(line.substring(0, at)), StandardCharsets.UTF_8),
+                            new String(decoder.decode(line.substring(at + 1)), StandardCharsets.UTF_8));
+                } catch (IllegalArgumentException e) {
+                    // Not taken for empty: the key of all letters is in here.
+                    throw new IOException("the entry of the passwords cannot be read", e);
+                }
+            }
+            return map;
+        }
+
+        private static String written(Map<String, String> map) {
+            StringBuilder text = new StringBuilder();
+            Base64.Encoder encoder = Base64.getEncoder();
+            map.forEach((id, value) -> text.append(encoder.encodeToString(id.getBytes(StandardCharsets.UTF_8))).append(':')
+                    .append(encoder.encodeToString(value.getBytes(StandardCharsets.UTF_8))).append('\n'));
+            return text.toString();
+        }
+
+        private Map<String, String> all() throws IOException {
+            if (all == null) {
+                String kept = system.get(entry);
+                all = kept == null ? new java.util.TreeMap<>() : parsed(kept);
+            }
+            return all;
+        }
+
+        /** The entry first, and only then what is remembered here: after a failure both say the same. */
+        private void keep(Map<String, String> changed) throws IOException {
+            String text = written(changed);
+            system.put(entry, text);
+            if (!text.equals(system.get(entry))) {
+                throw new IOException("the entry of the passwords was not kept");
+            }
+            all = changed;
+        }
+
+        @Override
+        public synchronized String get(String id) throws IOException {
+            String found = all().get(id);
+            if (found != null || id.equals(entry)) {
+                return found;
+            }
+            String old = system.get(id); // of a version before this
+            if (old == null) {
+                return null;
+            }
+            Map<String, String> changed = new java.util.TreeMap<>(all());
+            changed.put(id, old);
+            keep(changed);
+            try {
+                system.remove(id);
+            } catch (IOException e) {
+                System.getLogger("Secrets").log(System.Logger.Level.WARNING, "an old entry stays", e);
+            }
+            return old;
+        }
+
+        @Override
+        public synchronized void put(String id, String password) throws IOException {
+            if (password.equals(all().get(id))) {
+                return;
+            }
+            Map<String, String> changed = new java.util.TreeMap<>(all());
+            changed.put(id, password);
+            keep(changed);
+        }
+
+        @Override
+        public synchronized void remove(String id) throws IOException {
+            if (all().containsKey(id)) {
+                Map<String, String> changed = new java.util.TreeMap<>(all());
+                changed.remove(id);
+                keep(changed);
+            }
+            if (!id.equals(entry)) {
+                system.remove(id); // an old entry that was never asked for
+            }
+        }
+
+        @Override
+        public boolean lasting() {
+            return system.lasting();
+        }
     }
 
     /** For as long as the app runs. */

@@ -85,6 +85,11 @@ JDK 25.0.5.1 or newer. JavaFX is the only foreign code in the app, and Bouncy Ca
 `-Ptrial=<folder>` puts pictures of the window there; `:core:test --tests '*measure' -Pmeasure -i` measures the search.
 `-Dcarrier.data=<folder>` keeps the data elsewhere, `-Dcarrier.passwords=memory` leaves the keychain alone.
 
+On macOS the package is signed ad hoc. macOS knows such an app by its very bytes: after every new build it asks again
+whether Carrier may read its entry in the keychain. `-PmacSign=<name>` signs with a certificate for code signing of
+that name from the keychain instead, a self-made one will do; then the answer given once stays. Whoever has that
+certificate's private key can make a program that reads Carrier's entry without being asked.
+
 `core` is plain Java 17 without a window. `desktop` is the JavaFX app, `app` the one for Android; it is built only
 if `local.properties` names an Android SDK (`sdk.dir=…`), so that the desktop builds without one.
 

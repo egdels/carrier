@@ -79,7 +79,9 @@ Anybody can send a letter, so every letter is taken for hostile.
 - Letters, their search text and the opened ones are encrypted with AES-256-GCM. Every piece is bound to its place in
   its file, so changed or exchanged pieces are noticed.
 - The key and the passwords are in the keychain of the system (macOS keychain, Windows DPAPI, Secret Service). If the
-  keychain refuses, the app says so and stops; it does not throw the letters away.
+  keychain refuses, the app says so and stops; it does not throw the letters away. On macOS they are in one entry
+  together, so that the system asks about it once and not for each; entries of their own from earlier
+  versions are taken over into it and removed. Such an earlier version does not find them any more.
 - No debugger can attach through Java, and no memory is written to disk in a crash.
 
 ## On Android
