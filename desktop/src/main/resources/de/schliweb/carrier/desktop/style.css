@@ -9,7 +9,7 @@
     -fx-base: #2a2a2e; }
 .root .label { -fx-text-fill: -ink; }
 .root .quiet { -fx-text-fill: -soft; }
-.strong, .from { -fx-font-weight: bold; }
+.strong, .from .word { -fx-font-weight: bold; }
 .root .warning { -fx-text-fill: -bad; -fx-font-weight: bold; }
 .mono { -fx-font-family: monospace; }
 .host { -fx-font-size: 1.31em; -fx-font-weight: bold; }
@@ -63,6 +63,7 @@
     -fx-text-fill: -ink; }
 .tree-cell { -fx-padding: 0.38em 0.46em; }
 .tree-cell > .tree-disclosure-node > .arrow { -fx-background-color: -soft; }
+.totop { -fx-background-radius: 2em; -fx-effect: dropshadow(gaussian, #00000040, 8, 0, 0, 2); }
 .item { -fx-padding: 0.62em 0.92em; }
 .item .new .label { -fx-font-weight: bold; }
 .item .new .quiet { -fx-font-weight: normal; }
@@ -82,13 +83,16 @@
 .paper .label { -fx-text-fill: -ink; }
 .paper .quiet { -fx-text-fill: -soft; }
 .head { -fx-border-color: transparent transparent -hair transparent; }
-.subject { -fx-font-size: 1.54em; -fx-font-weight: bold; }
+.word { -fx-fill: -ink; }
+.quiet .word { -fx-fill: -soft; }
+.subject .word { -fx-font-size: 1.54em; -fx-font-weight: bold; }
 .note { -fx-background-color: -note; -fx-background-radius: 6; -fx-padding: 0.54em 0.92em; }
 .paper .note.bad { -fx-text-fill: -bad; }
 .paper .scroll-pane, .paper .scroll-pane > .viewport, .paper .scroll-pane > .viewport > * { -fx-background-color: -paper; }
 .paper .scroll-pane { -fx-background-insets: 0; -fx-padding: 0; }
 .paper .text-area, .paper .text-area .content { -fx-background-color: -paper; -fx-background-insets: 0; -fx-background-radius: 0; }
 .paper .text-area .content { -fx-padding: 14 18 24 18; }
+.marked { -fx-fill: -mark; -fx-stroke: null; -fx-opacity: 0.32; }
 .run { -fx-fill: -ink; -fx-font-size: 1.077em; }
 .run.bold { -fx-font-weight: bold; }
 .run.italic { -fx-font-style: italic; }

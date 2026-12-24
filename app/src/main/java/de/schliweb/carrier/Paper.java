@@ -76,6 +76,7 @@ final class Paper {
         subject.setTextSize(22);
         subject.setTag("subject");
         subject.setText(marked(subject.getText()));
+        subject.setTextIsSelectable(true);
         subject.setAccessibilityHeading(true);
         all.addView(subject, Ui.wide());
         // Always with the whole address: a name can be anything, also somebody else's address.
@@ -357,6 +358,7 @@ final class Paper {
         if (block.quote() > 0) {
             paragraph.setTextColor(Ui.color(screen, android.R.attr.textColorSecondary));
         }
+        paragraph.setTextIsSelectable(true); // first: it sets a way of moving of its own, which knows no links
         paragraph.setMovementMethod(LinkMovementMethod.getInstance());
         return paragraph;
     }

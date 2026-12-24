@@ -10,7 +10,8 @@ looked at for a second is marked as read, one you have answered as answered.
   words in quotes together.
 - New mail in the inbox appears by itself (IMAP IDLE). With CONDSTORE and QRESYNC only what changed is fetched.
 - HTML mail is shown without a browser: text, links, lists, tables and the pictures that came along. No scripts,
-  no forms, nothing is loaded from the internet. *As text* shows it for selecting and copying.
+  no forms, nothing is loaded from the internet. Text can be selected
+  and copied; *As text* shows it without formatting.
 - Writing, answering (to one or all) and passing on with the attachments, as plain text with files. A letter goes to
   everybody it is for or to nobody, and it is never sent again by itself. The window stays until the server has said yes.
 - What is being written is kept on this computer every few seconds, encrypted, and offered again after a crash. *Save*

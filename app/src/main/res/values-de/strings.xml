@@ -53,6 +53,7 @@
     <string name="folders">Ordner</string>
     <string name="refresh">Nach neuen Mails sehen</string>
     <string name="search_hint">In allen Ordnern suchen</string>
+    <string name="list_top">Zum Anfang der Liste</string>
     <string name="search_none">Nichts gefunden.</string>
     <string name="list_empty">Hier sind keine Mails.</string>
     <string name="state_connecting">Verbinde …</string>
