@@ -136,8 +136,20 @@ public final class Keys {
 
     /** An address is not asked about again sooner: its domain has said what it has to say. */
     private static final long ASK_AGAIN = 10 * 60_000L;
+    /** If there was no answer the domain has said nothing. Not at once either: that can take seconds every time. */
+    private static final long TRY_AGAIN = 60_000L;
     private static final int MOST_ASKED = 20;
-    private final java.util.Map<String, Long> askedAt = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** When an address was asked about, and for how long it is left alone since. */
+    private record Asked(long at, long pause) {
+        boolean isEnough(long now) {
+            return now >= at && now - at < pause; // a clock that was set back does not make it longer
+        }
+    }
+
+    private final java.util.Map<String, Asked> asked = new java.util.concurrent.ConcurrentHashMap<>();
+    /** For tests: nobody waits for minutes there. */
+    java.util.function.LongSupplier clock = System::currentTimeMillis;
     /** {@code -Dcarrier.keys=kept}: only keys that were read in are used, and no domain is asked. */
     private volatile Wkd.Web web = System.getProperty("carrier.keys", "").equals("kept")
             ? where -> null : Wkd::get;
@@ -145,7 +157,7 @@ public final class Keys {
     /** For tests: the web is not asked then. */
     public void setWeb(Wkd.Web web) {
         this.web = web;
-        askedAt.clear();
+        asked.clear();
     }
 
     /**
@@ -155,17 +167,23 @@ public final class Keys {
      */
     public List<Found> findKeys(List<String> addresses) {
         List<Found> found = new ArrayList<>();
-        long now = System.currentTimeMillis();
         java.util.Map<String, String> written = new java.util.LinkedHashMap<>();
         addresses.stream().limit(MOST_ASKED).forEach(one -> written.putIfAbsent(plain(one), one.strip()));
         for (String address : written.keySet()) {
-            Long before = askedAt.put(address, now);
-            if (before != null && now - before < ASK_AGAIN && now >= before) {
-                askedAt.put(address, before);
+            long now = clock.getAsLong();
+            Asked before = asked.put(address, new Asked(now, ASK_AGAIN));
+            if (before != null && before.isEnough(now)) {
+                asked.put(address, before);
+                continue;
+            }
+            byte[] offered;
+            try {
+                offered = Wkd.find(written.get(address), web); // asked as it was written
+            } catch (IOException | RuntimeException e) {
+                asked.put(address, new Asked(clock.getAsLong(), TRY_AGAIN)); // since it failed: until then it may have waited
                 continue;
             }
             try {
-                byte[] offered = Wkd.find(written.get(address), web); // asked as it was written
                 if (offered == null) {
                     continue;
                 }

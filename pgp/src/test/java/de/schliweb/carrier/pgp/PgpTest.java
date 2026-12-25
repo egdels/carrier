@@ -11,13 +11,18 @@ import de.schliweb.carrier.pgp.Pgp.Reason;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 /** Keys and messages were made with GnuPG 2.5, not with the library that reads them here. */
 public class PgpTest {
     private static final char[] PASSWORD = "geheim-12345".toCharArray();
     private static final String ERIKA = "C1564E50F77CAF336FEE13507E98D22DCD6423E3";
     private static final String KARL = "4111243B1552EAAD016B4BE9346C8811CB0B47C0";
+
+    @Rule
+    public final TemporaryFolder temporary = new TemporaryFolder();
 
     private static byte[] file(String name) throws Exception {
         try (InputStream in = PgpTest.class.getResourceAsStream("/" + name)) {
@@ -197,5 +202,45 @@ public class PgpTest {
         assertEquals(Proof.NONE, Pgp.verify(body, new byte[0], file("karl-public.asc")).proof());
         // what is no key is none: nothing can be said then
         assertEquals(Proof.UNKNOWN, Pgp.verify(body, file("signed-body.asc"), "kein Schlüssel".getBytes(StandardCharsets.UTF_8)).proof());
+    }
+
+    /** Without a connection the domain has said nothing: it is asked again soon, but not with every word that is written. */
+    @Test
+    public void aDomainThatCouldNotBeReachedIsAskedAgainSoonerThanOneThatHasNoKey() throws Exception {
+        Keys keys = new Keys(new de.schliweb.carrier.core.Keyring(temporary.getRoot().toPath().resolve("keys.bin"), new byte[32]), null);
+        long[] now = {1_000_000_000L};
+        int[] asked = {0};
+        boolean[] isReached = {false};
+        byte[][] offered = {null};
+        keys.setWeb(where -> {
+            asked[0]++;
+            if (!isReached[0]) {
+                now[0] += 6000; // as long as it waits for an answer
+                throw new java.net.SocketTimeoutException();
+            }
+            return offered[0];
+        });
+        keys.clock = () -> now[0];
+        List<String> karl = List.of("karl@example.org");
+        assertEquals(List.of(), keys.findKeys(karl));
+        assertEquals(1, asked[0]);
+        now[0] += 59_000;
+        assertEquals(List.of(), keys.findKeys(karl));
+        assertEquals("not at once", 1, asked[0]);
+        now[0] += 1000;
+        assertEquals(List.of(), keys.findKeys(karl));
+        assertEquals("still no connection", 2, asked[0]);
+
+        now[0] += 60_000;
+        isReached[0] = true; // and there is no key
+        assertEquals(List.of(), keys.findKeys(karl));
+        assertEquals(3, asked[0]);
+        offered[0] = file("karl-public.asc");
+        now[0] += 10 * 60_000 - 1;
+        assertEquals(List.of(), keys.findKeys(karl));
+        assertEquals("it has said that it has none", 3, asked[0]);
+        now[0]++;
+        assertEquals(List.of(new Keys.Found("karl@example.org", KARL)), keys.findKeys(karl));
+        assertEquals(4, asked[0]);
     }
 }
