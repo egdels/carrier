@@ -26,7 +26,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
-          check-latest: true
+          check-latest: false # the one that is there already: Adoptium's API is offline since 2026-12-24
           verify-signature: true
       - uses: ./.github/actions/maven-central-mirror
       - if: runner.os == 'Linux'
@@ -56,7 +56,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
-          check-latest: true
+          check-latest: false # the one that is there already: Adoptium's API is offline since 2026-12-24
           verify-signature: true
       - uses: ./.github/actions/maven-central-mirror
       - run: ./gradlew :core:build :pgp:build :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest
