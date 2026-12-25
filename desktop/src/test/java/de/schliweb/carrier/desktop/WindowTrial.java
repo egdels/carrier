@@ -958,6 +958,11 @@ public class WindowTrial {
         // somebody whose domain offers the key: it is fetched, kept, and said with its fingerprint
         List<String> askedOf = new java.util.concurrent.CopyOnWriteArrayList<>();
         byte[] theirs = resource("fremd-public.asc").getBytes(StandardCharsets.US_ASCII);
+        // The address goes first: asked about once more in between, it would count as one there is no key for, and
+        // is then left alone for a while.
+        run(() -> writing.cc.setText(""));
+        run(() -> writing.keep(false));
+        until("gone", () -> get(writing.sealed::getText).isEmpty());
         window.desk.setWeb(where -> {
             askedOf.add(where.getHost());
             return where.toString().contains("?l=Fremd") ? theirs : null;
