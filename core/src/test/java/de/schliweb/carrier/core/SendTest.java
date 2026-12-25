@@ -208,12 +208,19 @@ public class SendTest {
     /** The two are told apart: one may be sent again without a thought, the other not. */
     @Test
     public void aBrokenLineBeforeAndAfterTheEnd() throws Exception {
-        byte[] message = draft("a@b", "x", "x".repeat(500_000)).message(Draft.newId(ME), Instant.now(), false);
+        // More than the system keeps on the way: a letter that fits in there can be handed over as a whole before the
+        // broken line is noticed, and then nobody knows.
+        byte[] large = new byte[30_000_000];
+        java.util.Arrays.fill(large, (byte) 'x');
+        large[1] = '\r'; // the server goes after the first line
+        large[2] = '\n';
+        office.abilities = "AUTH PLAIN"; // no limit for the size
         office.hangsUpInBetween = true;
-        IOException before = assertThrows(IOException.class, () -> Smtp.send(account(), Post.PASSWORD, List.of("a@b"), message));
+        IOException before = assertThrows(IOException.class, () -> Smtp.send(account(), Post.PASSWORD, List.of("a@b"), large));
         office.hangsUpInBetween = false;
         assertEquals(0, office.taken.size());
         assertFalse(before instanceof Smtp.Unsure);
+        byte[] message = draft("a@b", "x", "x").message(Draft.newId(ME), Instant.now(), false);
         office.hangsUpAtTheEnd = true;
         assertThrows(Smtp.Unsure.class, () -> Smtp.send(account(), Post.PASSWORD, List.of("a@b"), message));
         assertEquals(1, office.taken.size());
