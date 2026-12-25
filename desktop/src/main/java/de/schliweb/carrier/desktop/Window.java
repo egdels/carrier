@@ -62,6 +62,7 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import javafx.util.Duration;
@@ -99,6 +100,8 @@ final class Window {
     final Stage stage;
     final TreeView<Place> places = new TreeView<>(new TreeItem<>());
     final ListView<Item> list = new ListView<>();
+    /** Back to the first letter; only there while the list stands well below it. */
+    final Button toTop = new Button(text("list.top"));
     final TextField search = new TextField();
     final Button write = new Button(text("write.new"));
     final Label status = new Label();
@@ -235,6 +238,29 @@ final class Window {
                 e.consume();
             }
         });
+        KeyCodeCombination up = new KeyCodeCombination(KeyCode.UP, KeyCombination.SHORTCUT_DOWN);
+        list.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
+            if (up.match(e)) {
+                list.scrollTo(0);
+                e.consume();
+            }
+        });
+        toTop.setTooltip(new Tooltip(up.getDisplayText()));
+        toTop.getStyleClass().add("totop");
+        toTop.setVisible(false);
+        toTop.setOnAction(e -> {
+            list.requestFocus(); // the button goes away
+            list.scrollTo(0);
+        });
+        list.skinProperty().addListener((o, was, is) -> {
+            if (list.lookup(".virtual-flow") instanceof javafx.scene.control.skin.VirtualFlow<?> flow) {
+                toTop.visibleProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(() -> {
+                    double room = list.getHeight();
+                    double above = flow.getPosition() * (list.getItems().size() * list.getFixedCellSize() - room);
+                    return above > room / 2;
+                }, flow.positionProperty(), list.itemsProperty(), list.heightProperty(), list.fixedCellSizeProperty()));
+            }
+        });
         MenuItem asRead = new MenuItem(text("mark.read"));
         asRead.setOnAction(e -> mark(selected(), Entry.SEEN, true, true));
         MenuItem asUnread = new MenuItem(text("mark.unread"));
@@ -265,9 +291,12 @@ final class Window {
         above.setAlignment(Pos.CENTER_LEFT);
         above.getStyleClass().add("above");
         fillTargets();
-        VBox middle = new VBox(above, list);
+        StackPane letters = new StackPane(list, toTop);
+        StackPane.setAlignment(toTop, Pos.BOTTOM_CENTER);
+        StackPane.setMargin(toTop, new Insets(0, 0, 14, 0));
+        VBox middle = new VBox(above, letters);
         middle.getStyleClass().add("middle");
-        VBox.setVgrow(list, Priority.ALWAYS);
+        VBox.setVgrow(letters, Priority.ALWAYS);
 
         SplitPane split = new SplitPane(places, middle, paper);
         split.setDividerPositions(0.19, 0.5);

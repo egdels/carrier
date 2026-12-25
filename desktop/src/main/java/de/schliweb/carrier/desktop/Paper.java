@@ -45,16 +45,17 @@ final class Paper extends BorderPane {
 
     enum Answer { SENDER, ALL, FORWARD, RESUME }
 
-    final Label subject = new Label();
-    final Label from = new Label();
+    final Words subject = new Words("subject", 110);
+    final Words from = new Words("from", Double.MAX_VALUE); // the address stands at its end, and has to be seen
     final Label date = new Label();
     private final HBox second = new HBox(10);
     private final VBox sender = new VBox(2);
-    final Label people = new Label();
+    final Words people = new Words("quiet", 76);
     final VBox notes = new VBox(4);
     final FlowPane attachments = new FlowPane(8, 6);
     final VBox body = new VBox(8);
     final ScrollPane scroll = new ScrollPane(body);
+    final Marking marking = new Marking(scroll, body);
     final TextArea plain = new TextArea();
     final ToggleButton asText = new ToggleButton(text("paper.astext"));
     final javafx.scene.control.MenuButton links = new javafx.scene.control.MenuButton(text("paper.links"));
@@ -80,16 +81,9 @@ final class Paper extends BorderPane {
         this.openLink = openLink;
         this.save = save;
         getStyleClass().add("paper");
-        subject.getStyleClass().add("subject");
-        subject.setWrapText(true);
-        subject.setMinHeight(Region.USE_PREF_SIZE);
-        subject.setMaxHeight(110);
-        from.getStyleClass().add("from");
-        from.setWrapText(true);
-        from.setMinHeight(Region.USE_PREF_SIZE); // the address stands at its end, and has to be seen
-        people.setWrapText(true);
-        people.setMaxHeight(76);
-        people.getStyleClass().add("quiet");
+        // Only in one place something is marked: what is copied is what one sees.
+        List<Marking> markings = List.of(subject.marking, from.marking, people.marking, marking);
+        markings.forEach(one -> one.begun = () -> markings.stream().filter(other -> other != one).forEach(Marking::unmark));
         date.getStyleClass().add("quiet");
         date.setMinWidth(Region.USE_PREF_SIZE);
         asText.setMinWidth(Region.USE_PREF_SIZE);
@@ -169,6 +163,7 @@ final class Paper extends BorderPane {
     private void empty() {
         resume.setVisible(false);
         canAnswer(null);
+        marking.clear();
         body.getChildren().clear();
         plain.clear();
         notes.getChildren().clear();
@@ -301,6 +296,7 @@ final class Paper extends BorderPane {
         }
         if (nodes > 3 * MOST_NODES) {
             // Words searched for have cut it into more pieces than are shown: as text then, where nothing is left out.
+            marking.clear();
             body.getChildren().clear();
             note(text("note.long"), false);
             asText.setSelected(true);
@@ -401,7 +397,7 @@ final class Paper extends BorderPane {
                 grid.setMaxWidth(Region.USE_PREF_SIZE);
                 for (int y = 0; y < block.rows().size(); y++) {
                     for (int x = 0; x < block.rows().get(y).size(); x++) {
-                        TextFlow cell = flow(block.rows().get(y).get(x), "text");
+                        TextFlow cell = flow(block.rows().get(y).get(x), "text", x > 0 ? "\t" : "\n", "");
                         cell.getStyleClass().add("cell");
                         cell.setMaxWidth(420);
                         grid.add(cell, x, y);
@@ -409,13 +405,14 @@ final class Paper extends BorderPane {
                 }
                 yield new VBox(grid);
             }
-            case HEADING -> flow(block.runs(), "heading");
-            case PRE -> flow(block.runs(), "pre");
-            case TEXT -> flow(block.runs(), "text");
+            case HEADING -> flow(block.runs(), "heading", "\n", block.bullet());
+            case PRE -> flow(block.runs(), "pre", "\n", block.bullet());
+            case TEXT -> flow(block.runs(), "text", "\n", block.bullet());
         };
     }
 
-    private TextFlow flow(List<Block.Run> runs, String style) {
+    /** {@code before} and {@code bullet}: what goes with it when it is copied. */
+    private TextFlow flow(List<Block.Run> runs, String style, String before, String bullet) {
         TextFlow flow = new TextFlow();
         flow.getStyleClass().add(style);
         // Words can be spread over runs: "Rech<b>nung</b>"
@@ -437,6 +434,7 @@ final class Paper extends BorderPane {
             piece(flow, run, all.substring(from, end), false);
             at = end;
         }
+        marking.add(flow, all.toString(), before, bullet);
         return flow;
     }
 

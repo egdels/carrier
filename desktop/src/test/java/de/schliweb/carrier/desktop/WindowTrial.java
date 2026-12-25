@@ -332,6 +332,14 @@ public class WindowTrial {
         return all(window.paper.body).stream().filter(n -> n instanceof Text).map(n -> (Text) n).toList();
     }
 
+    /**
+     * For what is only there when the process that reads letters is shut in: so far on macOS. Elsewhere a letter is
+     * shown as plain text, with a note that says so and without links to click.
+     */
+    private static void shutIn() {
+        org.junit.Assume.assumeTrue("the reading process cannot be shut in here", Workshop.canBeShutIn());
+    }
+
     private void click(String words) {
         run(() -> runs(window).stream().filter(t -> t.getText().equals(words)).findFirst().orElseThrow().getOnMouseClicked().handle(null));
     }
@@ -382,8 +390,103 @@ public class WindowTrial {
 
     // ---- Trials
 
+    private void mouse(javafx.event.EventType<javafx.scene.input.MouseEvent> type, Text on, boolean atEnd, int clicks, boolean isStill) {
+        run(() -> {
+            var its = on.localToScene(on.getBoundsInLocal());
+            double x = atEnd ? its.getMaxX() - 0.5 : its.getMinX() + 0.5;
+            double y = its.getCenterY();
+            boolean isDown = type != javafx.scene.input.MouseEvent.MOUSE_RELEASED && type != javafx.scene.input.MouseEvent.MOUSE_CLICKED;
+            javafx.event.Event.fireEvent(on, new javafx.scene.input.MouseEvent(type, x, y, x, y, javafx.scene.input.MouseButton.PRIMARY, clicks,
+                    false, false, false, false, isDown, false, false, false, false, isStill, null));
+        });
+    }
+
+    private Text piece(String words) {
+        return get(() -> runs(window).stream().filter(t -> t.getText().equals(words)).findFirst().orElseThrow());
+    }
+
+    @Test
+    public void fromFarBelowOneClickLeadsToTheFirstLetter() throws Exception {
+        letters();
+        withAccount();
+        select(0);
+        laidOut();
+        assertFalse(get(window.toTop::isVisible));
+        run(() -> window.list.scrollTo(30));
+        laidOut();
+        assertTrue(get(window.toTop::isVisible));
+        picture("totop");
+        run(window.toTop::fire);
+        laidOut();
+        assertFalse(get(window.toTop::isVisible));
+        assertEquals("what is open stays open", 0, (int) get(() -> window.list.getSelectionModel().getSelectedIndex()));
+        // and with the keyboard
+        run(() -> window.list.scrollTo(30));
+        laidOut();
+        assertTrue(get(window.toTop::isVisible));
+        boolean isMac = System.getProperty("os.name").startsWith("Mac");
+        run(() -> javafx.event.Event.fireEvent(window.list, new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED, "", "",
+                javafx.scene.input.KeyCode.UP, false, !isMac, false, isMac)));
+        laidOut();
+        assertFalse(get(window.toTop::isVisible));
+    }
+
+    @Test
+    public void wordsOfAFormattedLetterAreMarkedAndCopied() throws Exception {
+        shutIn();
+        letters();
+        withAccount();
+        select(0);
+        laidOut();
+        var press = javafx.scene.input.MouseEvent.MOUSE_PRESSED;
+        var drag = javafx.scene.input.MouseEvent.MOUSE_DRAGGED;
+        var release = javafx.scene.input.MouseEvent.MOUSE_RELEASED;
+        var click = javafx.scene.input.MouseEvent.MOUSE_CLICKED;
+        // over paragraphs and the cells of a table
+        mouse(press, piece("Erika"), false, 1, true);
+        assertEquals("", get(window.paper.marking::marked));
+        mouse(drag, piece("212 kWh"), true, 1, false);
+        mouse(release, piece("212 kWh"), true, 1, false);
+        assertEquals("Erika,\nfür Dezember berechnen wir:\nPosten\tMenge\tPreis\nÖkostrom\t212 kWh", get(window.paper.marking::marked));
+        picture("marked");
+        // and backwards
+        mouse(press, piece("212 kWh"), true, 1, true);
+        mouse(drag, piece("Ökostrom"), false, 1, false);
+        mouse(release, piece("Ökostrom"), false, 1, false);
+        assertEquals("Ökostrom\t212 kWh", get(window.paper.marking::marked));
+        // a word, a paragraph, everything
+        mouse(press, piece("Erika"), false, 2, true);
+        assertEquals("Erika", get(window.paper.marking::marked));
+        mouse(press, piece("Erika"), false, 3, true);
+        assertEquals("Guten Tag Erika,", get(window.paper.marking::marked));
+        run(window.paper.marking::all);
+        String all = get(window.paper.marking::marked);
+        assertTrue(all, all.startsWith("Ihre Rechnung\nGuten Tag Erika,") && all.contains("• zahlbar bis 5. Januar\n") && all.contains("Wann kommt die Rechnung?"));
+        // marking the words of a link does not open it, a click asks
+        mouse(click, piece("hier"), true, 1, false);
+        nextNo();
+        mouse(click, piece("hier"), true, 1, true);
+        assertEquals(List.of(), browsed);
+        // who it is from, to whom and about what as well, and only in one place at a time
+        Text from = get(() -> (Text) all(window.paper.from).stream().filter(n -> n instanceof Text).findFirst().orElseThrow());
+        mouse(press, from, false, 1, true);
+        assertEquals("", get(window.paper.marking::marked));
+        mouse(drag, from, true, 1, false);
+        mouse(release, from, true, 1, false);
+        assertEquals("Stadtwerke <rechnung@stadtwerke.example>", get(window.paper.from.marking::marked));
+        run(window.paper.subject.marking::all);
+        assertEquals("Ihre Stromrechnung", get(window.paper.subject.marking::marked));
+        assertEquals("", get(window.paper.from.marking::marked));
+        run(window.paper.people.marking::all);
+        assertEquals("An: Erika Musterfrau <erika@example.org>", get(window.paper.people.marking::marked));
+        // the next letter begins with nothing marked
+        select(1);
+        assertEquals("", get(window.paper.marking::marked));
+    }
+
     @Test
     public void lettersAreListedReadAndFound() throws Exception {
+        shutIn();
         letters();
         withAccount();
         assertEquals("Posteingang – 41", get(window.count::getText));
@@ -447,6 +550,7 @@ public class WindowTrial {
 
     @Test
     public void linksAskAndAttachmentsAreMarked() throws Exception {
+        shutIn();
         letters();
         withAccount();
         select(0);
@@ -747,6 +851,7 @@ public class WindowTrial {
     /** With keys and messages GnuPG made: from the menu to what the letter says about itself, and to the answer. */
     @Test
     public void encryptedAndSignedLettersSayWhatTheyAre() throws Exception {
+        shutIn();
         post.put("INBOX", encrypted("Karl Beispiel <karl@example.org>", "to-erika-old.asc"), "\\Seen", NOW.minus(4, ChronoUnit.MINUTES));
         post.put("INBOX", signed("Chef <chef@example.org>", "Bitte sofort \u00fcberweisen"), "\\Seen", NOW.minus(3, ChronoUnit.MINUTES));
         post.put("INBOX", signed("Karl Beispiel <karl@example.org>", "Signiert"), "\\Seen", NOW.minus(2, ChronoUnit.MINUTES));
@@ -1102,6 +1207,7 @@ public class WindowTrial {
     /** Without a mouse: everything is in the menus with its keys, links can be pressed, and the list says what it shows. */
     @Test
     public void everythingCanBeDoneWithTheKeyboard() throws Exception {
+        shutIn();
         letters();
         withAccount();
         select(0);
@@ -1156,6 +1262,7 @@ public class WindowTrial {
     /** Such links are clicked in letters of strangers. */
     @Test
     public void aLinkToAnAddressOnlyBringsAddressAndSubject() throws Exception {
+        shutIn();
         withSender();
         post.put("INBOX", "Subject: Link\nContent-Type: text/html\n\n<a href='mailto:a%40example.org?subject=Hallo%20du&amp;bcc=evil@example.net&amp;body=x&amp;attach=/etc/passwd'>schreib</a>",
                 "", Instant.now());
@@ -1847,7 +1954,7 @@ public class WindowTrial {
         run(window.write::fire);
         Writing writing = writing();
         File drafts = data.resolve("drafts").toFile();
-        assertTrue(drafts.setWritable(false));
+        org.junit.Assume.assumeTrue("Windows does not take writing from a folder this way", drafts.setWritable(false));
         try {
             run(() -> writing.text.setText("wichtig"));
             post.close();

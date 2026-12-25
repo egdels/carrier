@@ -81,6 +81,9 @@ test {
     maxHeapSize = '1g'
     maxParallelForks = 2
     jvmArgs '--enable-native-access=ALL-UNNAMED'
+    // The tests read the window's German words, whatever language the computer that runs them speaks.
+    systemProperty 'user.language', 'de'
+    systemProperty 'user.country', 'DE'
     systemProperty 'carrier.keys', 'kept' // no test asks the web for anybody's key
     testLogging { exceptionFormat = 'full' }
     if (project.hasProperty('secrets')) { // also tries the keychain of this computer

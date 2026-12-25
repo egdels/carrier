@@ -7,6 +7,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
@@ -568,6 +569,66 @@ public class ScreenTest {
         until("opened", () -> text("subject") != null);
         by.runOnMainSync(() -> view0("back").performClick());
         until("at the top", () -> rows() == 53 && ((ListView) view0("list")).getFirstVisiblePosition() == 0);
+    }
+
+    private TextView linked(View view) {
+        if (view instanceof TextView text && text.getText() instanceof android.text.Spanned words
+                && words.getSpans(0, words.length(), android.text.style.ClickableSpan.class).length > 0) {
+            return text;
+        }
+        if (view instanceof android.view.ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                TextView found = linked(group.getChildAt(i));
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The words of a letter can be marked, and a finger on a link still only asks. */
+    @Test
+    public void wordsCanBeMarkedAndLinksStillAsk() throws Exception {
+        Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 1, 1));
+        until("opened", () -> view0("body") != null && linked(view0("body")) != null && linked(view0("body")).getLayout() != null);
+        by.waitForIdleSync();
+        assertTrue(onMain(() -> linked(view0("body")).isTextSelectable()));
+        AlertDialog before = onMain(Asking::last);
+        by.runOnMainSync(() -> {
+            TextView text = linked(view0("body"));
+            android.text.Spanned words = (android.text.Spanned) text.getText();
+            int at = words.getSpanStart(words.getSpans(0, words.length(), android.text.style.ClickableSpan.class)[0]) + 2;
+            int line = text.getLayout().getLineForOffset(at);
+            float x = text.getTotalPaddingLeft() + text.getLayout().getPrimaryHorizontal(at);
+            float y = text.getTotalPaddingTop() + (text.getLayout().getLineTop(line) + text.getLayout().getLineBottom(line)) / 2f;
+            long now = android.os.SystemClock.uptimeMillis();
+            for (int action : new int[] {android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP}) {
+                android.view.MotionEvent touch = android.view.MotionEvent.obtain(now, now + 30 * action, action, x, y, 0);
+                touch.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+                text.dispatchTouchEvent(touch);
+                touch.recycle();
+            }
+        });
+        until("asked", () -> Asking.last() != null && Asking.last() != before && Asking.last().isShowing());
+        by.runOnMainSync(() -> Asking.last().dismiss());
+    }
+
+    @Test
+    public void fromFarBelowOneTapLeadsToTheFirstLetter() throws Exception {
+        Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        by.waitForIdleSync();
+        assertEquals("not at the top", View.INVISIBLE, (int) onMain(() -> view0("totop").getVisibility()));
+        by.runOnMainSync(() -> ((ListView) view0("list")).setSelection(30));
+        until("offered", () -> view0("totop").getVisibility() == View.VISIBLE);
+        by.runOnMainSync(() -> view0("totop").performClick());
+        until("at the top", () -> ((ListView) view0("list")).getFirstVisiblePosition() == 0
+                && ((ListView) view0("list")).getChildAt(0).getTop() >= 0 && view0("totop").getVisibility() == View.INVISIBLE);
     }
 
     private View asked(String tag) {

@@ -826,7 +826,32 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             list.setSelectionFromTop(first, offset);
         }
         list.setOnItemClickListener((parent, view, position, id) -> showLetter(letters.entries.get(position)));
-        all.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        // Back to the first letter: only there while the list stands well below it.
+        View toTop = Ui.round(this, R.drawable.ic_down, getString(R.string.list_top));
+        toTop.setTag("totop");
+        toTop.setRotation(180);
+        toTop.setBackgroundResource(R.drawable.floating_button);
+        toTop.setVisibility(View.INVISIBLE);
+        toTop.setOnClickListener(v -> {
+            list.smoothScrollBy(0, 0); // it may still be running
+            list.setSelection(0);
+        });
+        list.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(android.widget.AbsListView view, int state) {}
+
+            @Override
+            public void onScroll(android.widget.AbsListView view, int first, int visible, int total) {
+                toTop.setVisibility(visible > 0 && first * 2 > visible ? View.VISIBLE : View.INVISIBLE);
+            }
+        });
+        FrameLayout letterRoom = new FrameLayout(this);
+        letterRoom.addView(list, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(Ui.dp(this, 52), Ui.dp(this, 52), Gravity.BOTTOM | Gravity.END);
+        corner.setMargins(0, 0, 0, Ui.dp(this, 20));
+        corner.setMarginEnd(Ui.dp(this, 20));
+        letterRoom.addView(toTop, corner);
+        all.addView(letterRoom, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         show(Showing.LIST, all);
         reload();
         tell();
