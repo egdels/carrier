@@ -169,6 +169,37 @@ public final class Pgp {
         return armored(all);
     }
 
+    /**
+     * The public keys of {@code certificates} with only those of their names that {@code isKept} takes. A key can
+     * name anybody: whoever vouches for it vouches for one name. A key none of whose names is taken is left out.
+     */
+    public static byte[] withUsers(byte[] certificates, java.util.function.Predicate<String> isKept) throws Refused {
+        List<OpenPGPCertificate> all = new ArrayList<>();
+        try {
+            for (OpenPGPCertificate one : read(certificates)) {
+                List<String> valid = users(one);
+                org.bouncycastle.openpgp.PGPPublicKeyRing ring = one.getPGPPublicKeyRing();
+                org.bouncycastle.openpgp.PGPPublicKey first = ring.getPublicKey();
+                boolean isNamed = false;
+                for (java.util.Iterator<byte[]> names = ring.getPublicKey().getRawUserIDs(); names.hasNext();) {
+                    byte[] raw = names.next();
+                    String user = org.bouncycastle.util.Strings.fromUTF8ByteArray(raw);
+                    if (valid.contains(user) && isKept.test(user)) {
+                        isNamed = true;
+                    } else {
+                        first = java.util.Objects.requireNonNull(org.bouncycastle.openpgp.PGPPublicKey.removeCertification(first, raw));
+                    }
+                }
+                if (isNamed) {
+                    all.add(new OpenPGPCertificate(org.bouncycastle.openpgp.PGPPublicKeyRing.insertPublicKey(ring, first)));
+                }
+            }
+        } catch (RuntimeException e) {
+            throw new Refused(Reason.DAMAGED, e);
+        }
+        return all.isEmpty() ? new byte[0] : armored(all);
+    }
+
     private static byte[] armored(List<OpenPGPCertificate> all) throws Refused {
         StringBuilder text = new StringBuilder();
         try {

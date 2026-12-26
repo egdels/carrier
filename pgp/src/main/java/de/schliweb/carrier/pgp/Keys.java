@@ -191,12 +191,15 @@ public final class Keys {
                 if (keys.stream().anyMatch(Pgp.Key::isSecret)) {
                     continue; // nobody's private key is taken from the web
                 }
+                // A domain speaks for its own addresses only, and a key can name anybody: of what is offered only
+                // the name that was asked about is kept. With the others it would count as their key as well.
+                offered = Pgp.withUsers(offered, user -> address.equals(Envelope.State.address(user)));
                 List<String> good = new ArrayList<>();
-                for (Pgp.Key key : keys) {
+                for (Pgp.Key key : offered.length == 0 ? List.<Pgp.Key>of() : Pgp.keys(offered)) {
                     if (key.canDecrypt() && isValid(key) && named(key).contains(address)) {
                         good.add(key.fingerprint());
                     } else {
-                        offered = Pgp.without(offered, key.fingerprint()); // a domain speaks for its own addresses only
+                        offered = Pgp.without(offered, key.fingerprint());
                     }
                 }
                 if (good.isEmpty()) {

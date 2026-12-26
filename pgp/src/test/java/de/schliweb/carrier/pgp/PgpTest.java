@@ -243,4 +243,30 @@ public class PgpTest {
         assertEquals(List.of(new Keys.Found("karl@example.org", KARL)), keys.findKeys(karl));
         assertEquals(4, asked[0]);
     }
+
+    /** A key can name anybody. What a domain offers is a key for the address that was asked about, and for no other it names. */
+    @Test
+    public void aKeyFetchedForOneAddressIsNotOneForTheOthersItNames() throws Exception {
+        Keys keys = new Keys(new de.schliweb.carrier.core.Keyring(temporary.getRoot().toPath().resolve("keys.bin"), new byte[32]), null);
+        byte[] two = file("mallory-public.asc"); // names mallory@falsch.example, and karl@example.org as well
+        byte[] inOne = file("doppelt-public.asc"); // one name that reads as two addresses
+        keys.setWeb(where -> where.toString().contains("?l=mallory") ? two : inOne);
+        assertEquals(1, keys.findKeys(List.of("mallory@falsch.example")).size());
+        assertEquals(List.of("Mallory Falsch <mallory@falsch.example>"), keys.otherKeys().get(0).users());
+        de.schliweb.carrier.core.Address erika = new de.schliweb.carrier.core.Address("Erika", "erika@example.org");
+        de.schliweb.carrier.core.Draft draft = new de.schliweb.carrier.core.Draft(erika,
+                List.of(new de.schliweb.carrier.core.Address("", "karl@example.org"), new de.schliweb.carrier.core.Address("", "mallory@falsch.example")),
+                List.of(), List.of(), "s", "t", "", List.of(), List.of(), true, true);
+        assertEquals("nobody but his own domain says which key is Karl's", List.of("karl@example.org"), keys.withoutKey(draft));
+
+        assertEquals(List.of(), keys.findKeys(List.of("zwei@falsch.example")));
+        assertEquals(1, keys.otherKeys().size());
+
+        // the same key without the names that are not asked for is still one to encrypt to
+        byte[] hers = Pgp.withUsers(two, user -> user.contains("mallory@"));
+        assertEquals(List.of("Mallory Falsch <mallory@falsch.example>"), Pgp.keys(hers).get(0).users());
+        assertTrue(Pgp.keys(hers).get(0).canDecrypt());
+        assertEquals(Pgp.keys(two).get(0).fingerprint(), Pgp.keys(hers).get(0).fingerprint());
+        assertEquals(0, Pgp.withUsers(two, user -> false).length);
+    }
 }

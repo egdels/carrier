@@ -51,7 +51,16 @@ public final class Envelope {
 
         /** The addresses the signing key names, in small letters. */
         public List<String> addresses() {
-            return users.stream().flatMap(user -> Address.list(user).stream()).map(a -> a.address().toLowerCase(java.util.Locale.ROOT)).toList();
+            return users.stream().map(State::address).filter(one -> !one.isEmpty()).toList();
+        }
+
+        /**
+         * The address one name of a key stands for, in small letters; empty if it is not exactly one. A name
+         * that reads as several addresses is nobody's: whoever checked it has checked one of them at most.
+         */
+        public static String address(String user) {
+            List<Address> named = Address.list(user);
+            return named.size() == 1 ? named.get(0).address().toLowerCase(java.util.Locale.ROOT) : "";
         }
     }
 
