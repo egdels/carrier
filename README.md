@@ -60,7 +60,9 @@ apps into a letter, mail told at once (that would need a notice shown all the ti
 - On Windows new mail is not told.
 - Moving, deleting and marking need the connection: nothing is kept for later. The server has to know `UIDPLUS`,
   or `MOVE` for moving (Dovecot and Cyrus do); without them nothing is moved or deleted. Not from one account to another.
-- Login with user name and password only, no OAuth: Gmail and Microsoft 365 do not work.
+- Login with user name and password only, no OAuth. Microsoft accounts (Outlook.com, Hotmail, Microsoft 365) do
+  not work and are not meant to: they would need OAuth and sending over STARTTLS. Gmail was not tried; it would need
+  an app password.
 - Tried on macOS 12 (Intel) and against the mail servers of its own tests. Windows and Linux are prepared, not tried.
   There the process that reads letters cannot be shut in yet; letters are shown as text only, without pictures.
 - Only the first 256 KB of a letter are searched; text usually stands there, before what is attached.
