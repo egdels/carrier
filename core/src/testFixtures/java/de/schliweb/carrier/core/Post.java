@@ -57,6 +57,18 @@ public final class Post implements Closeable {
         public long validity = 1000;
         long next = 1;
         String marks = "";
+
+        /** The number of the last change in here. */
+        long highest() {
+            long most = 1;
+            for (Kept one : letters.values()) {
+                most = Math.max(most, one.modSeq);
+            }
+            for (long one : gone.values()) {
+                most = Math.max(most, one);
+            }
+            return most;
+        }
     }
 
     public final Map<String, Box> boxes = new LinkedHashMap<>();
@@ -73,6 +85,8 @@ public final class Post implements Closeable {
     public final java.util.Set<Long> silent = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** It has trouble with every letter for the moment. */
     public volatile boolean isInTrouble;
+    /** How many bytes went out to those who asked, on all lines. */
+    public final java.util.concurrent.atomic.AtomicLong sent = new java.util.concurrent.atomic.AtomicLong();
     /** Says that a letter may be put in, and then takes none of it. */
     public volatile boolean takesNothing;
     public volatile int logins;
@@ -288,7 +302,19 @@ public final class Post implements Closeable {
 
     private void talk(SSLSocket socket) throws Exception {
         InputStream in = new BufferedInputStream(socket.getInputStream());
-        OutputStream out = socket.getOutputStream();
+        OutputStream out = new java.io.FilterOutputStream(socket.getOutputStream()) {
+            @Override
+            public void write(int b) throws IOException {
+                out.write(b);
+                sent.incrementAndGet();
+            }
+
+            @Override
+            public void write(byte[] bytes, int from, int length) throws IOException {
+                out.write(bytes, from, length);
+                sent.addAndGet(length);
+            }
+        };
         say(out, "* OK [CAPABILITY IMAP4rev1] ready");
         boolean isIn = false;
         boolean isQresync = false;
@@ -342,6 +368,11 @@ public final class Post implements Closeable {
                         for (Map.Entry<String, Box> box : boxes.entrySet()) {
                             String name = bare.contains(box.getKey()) ? box.getKey() : '"' + box.getKey() + '"';
                             say(out, "* LIST (" + box.getValue().marks + ") \"" + delimiter + "\" " + name);
+                            if (line.contains("RETURN (STATUS (") && !box.getValue().marks.contains("\\Noselect")) {
+                                Box its = box.getValue();
+                                say(out, "* STATUS " + name + " (MESSAGES " + its.letters.size() + " UIDVALIDITY " + its.validity
+                                        + " HIGHESTMODSEQ " + its.highest() + ")");
+                            }
                         }
                     }
                     say(out, tag + " OK done");
@@ -362,7 +393,7 @@ public final class Post implements Closeable {
                         say(out, "* OK [UIDVALIDITY " + open.validity + "] ok");
                         say(out, "* OK [UIDNEXT " + open.next + "] ok");
                         if (abilities.contains("CONDSTORE")) {
-                            say(out, "* OK [HIGHESTMODSEQ " + modSeq + "] ok");
+                            say(out, "* OK [HIGHESTMODSEQ " + open.highest() + "] ok");
                         }
                         if (isQresync && line.contains("(QRESYNC (")) {
                             String[] since = line.replaceAll(".*QRESYNC \\(|\\)+$", "").split(" ");
@@ -387,6 +418,19 @@ public final class Post implements Closeable {
                     say(out, tag + (isReadOnly ? " OK [READ-ONLY] done" : " OK [READ-WRITE] done"));
                 }
                 case "UID" -> {
+                    if (words.get(2).equals("SEARCH")) {
+                        StringBuilder all = new StringBuilder("* SEARCH");
+                        synchronized (this) {
+                            for (long uid : open.letters.keySet()) {
+                                if (uid < visible) {
+                                    all.append(' ').append(uid);
+                                }
+                            }
+                        }
+                        say(out, all.toString());
+                        say(out, tag + " OK done");
+                        break;
+                    }
                     if (!words.get(2).equals("FETCH")) {
                         String answer = isReadOnly ? "NO read-only" : change(open, words, isQresync, out);
                         if (hangsUpAfter == null || !last.startsWith(hangsUpAfter)) {
@@ -402,7 +446,8 @@ public final class Post implements Closeable {
                         int number = 0;
                         for (Map.Entry<Long, Kept> one : open.letters.entrySet()) {
                             number++;
-                            if (one.getKey() < visible && isIn(one.getKey(), words.get(3), open)) {
+                            long since = line.contains("(CHANGEDSINCE ") ? Long.parseLong(line.replaceAll(".*\\(CHANGEDSINCE (\\d+)\\).*", "$1")) : -1;
+                            if (one.getKey() < visible && isIn(one.getKey(), words.get(3), open) && one.getValue().modSeq > since) {
                                 if (line.contains("BODY") && deadly.contains(one.getKey())) {
                                     isOver = true;
                                     break;

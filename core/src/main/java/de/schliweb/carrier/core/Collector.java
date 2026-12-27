@@ -343,7 +343,7 @@ public final class Collector implements Closeable {
                 }
                 boolean isInbox = folder.role().equals("inbox");
                 inbox = isInbox ? folder : inbox;
-                if (isEverything || isInbox) {
+                if (isInbox || isEverything && !isUnchanged(folder)) {
                     collect(imap, folder);
                 }
             }
@@ -401,10 +401,21 @@ public final class Collector implements Closeable {
 
     // ---- Folders
 
+    /** What the server said about the folders with their list; empty if it does not do that. Of the round's thread. */
+    private final Map<String, Imap.Status> states = new HashMap<>();
+
+    /** Nothing in it is other than at the last look: it need not be opened. */
+    private boolean isUnchanged(Shelf.Folder folder) {
+        Imap.Status now = states.remove(folder.name()); // good for one look
+        return now != null && folder.modSeq() > 0 && now.modSeq() == folder.modSeq() && now.uidValidity() == folder.uidValidity()
+                && now.exists() == shelf.flags(folder.number()).size();
+    }
+
     private void setFolders(Imap imap) throws IOException {
         foldersLock.lock();
         try {
-            setFolders(imap.list());
+            states.clear();
+            setFolders(imap.list(states));
         } finally {
             foldersLock.unlock();
         }
@@ -524,6 +535,27 @@ public final class Collector implements Closeable {
             isWhole = known.size() + missing.size() == opened.exists();
         } else if (isSame && folder.modSeq() > 0 && folder.modSeq() == opened.modSeq()) {
             isWhole = known.size() == opened.exists();
+        } else if (isSame && folder.modSeq() > 0 && opened.modSeq() > folder.modSeq() && imap.can("CONDSTORE")) {
+            // The server does not tell what changed by itself, but can be asked for it: the marks that are other
+            // now and the letters that are new, instead of the marks of every letter there is.
+            Map<Long, Integer> other = new HashMap<>();
+            for (Seen one : seen(imap, "1:*", folder.modSeq())) {
+                if (known.containsKey(one.uid())) {
+                    other.put(one.uid(), one.flags());
+                } else {
+                    missing.add(one);
+                }
+            }
+            doHere(() -> shelf.setFlags(number, other));
+            if (known.size() + missing.size() != opened.exists()) {
+                // What is gone it does not say: asked for the numbers alone, which is still far less.
+                Set<Long> there = imap.uids();
+                List<Long> taken = known.keySet().stream().filter(uid -> !there.contains(uid)).toList();
+                forget(folder, taken);
+                doHere(() -> shelf.remove(number, taken));
+                taken.forEach(known::remove);
+            }
+            isWhole = known.size() + missing.size() == opened.exists();
         }
         if (!isWhole) {
             missing.clear();
@@ -612,8 +644,13 @@ public final class Collector implements Closeable {
     }
 
     private static List<Seen> seen(Imap imap, String uids) throws IOException {
+        return seen(imap, uids, 0);
+    }
+
+    /** @param since with a number above 0: only what has changed after that state of the folder */
+    private static List<Seen> seen(Imap imap, String uids, long since) throws IOException {
         List<Seen> all = new ArrayList<>();
-        imap.fetch(uids, "(UID FLAGS RFC822.SIZE INTERNALDATE)", new Imap.Heard() {
+        imap.fetch(uids, "(UID FLAGS RFC822.SIZE INTERNALDATE)" + (since > 0 ? " (CHANGEDSINCE " + since + ")" : ""), new Imap.Heard() {
             @Override
             public void letter(long uid, int flags, int size, long arrived, byte[] body) {
                 if (size >= 0 && flags >= 0) {

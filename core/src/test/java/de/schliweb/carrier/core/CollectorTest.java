@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import org.junit.After;
 import org.junit.Before;
@@ -158,6 +159,74 @@ public class CollectorTest {
     @Test
     public void everythingArrivesFromAnOldServer() throws Exception {
         everythingArrives("IMAP4rev1");
+    }
+
+    /** A server that keeps count of changes, but does not tell them by itself: it is asked for them alone. */
+    @Test
+    public void onlyWhatChangedIsAskedForWhereTheServerKeepsCount() throws Exception {
+        post.abilities = "IMAP4rev1 AUTH=PLAIN IDLE CONDSTORE MOVE UIDPLUS";
+        put("INBOX", 1, 2000);
+        start(Post.PASSWORD);
+        waiting();
+        collector.close();
+        // Nothing but a mark has changed.
+        post.flag("INBOX", 7, "\\Seen \\Flagged");
+        post.commands.clear();
+        long before = post.sent.get();
+        start(Post.PASSWORD);
+        waiting();
+        isTheSame();
+        long forAMark = post.sent.get() - before;
+        assertTrue("a mark costs " + forAMark + " bytes", forAMark < 5_000);
+        assertTrue(post.commands.toString(), post.commands.contains("UID FETCH 1:* (UID FLAGS RFC822.SIZE INTERNALDATE) (CHANGEDSINCE " + changedSince() + ")"));
+        assertFalse("not every mark there is", post.commands.contains("UID FETCH 1:* (UID FLAGS RFC822.SIZE INTERNALDATE)"));
+        collector.close();
+        // Letters are gone, one is new, marks are other.
+        post.take("INBOX", 3);
+        post.take("INBOX", 2000);
+        post.flag("INBOX", 8, "");
+        post.flag("INBOX", 9, "\\Seen");
+        put("INBOX", 2001, 2001);
+        post.commands.clear();
+        before = post.sent.get();
+        start(Post.PASSWORD);
+        waiting();
+        isTheSame();
+        long forMore = post.sent.get() - before;
+        assertTrue(post.commands.toString(), post.commands.contains("UID SEARCH ALL"));
+        assertFalse(post.commands.contains("UID FETCH 1:* (UID FLAGS RFC822.SIZE INTERNALDATE)"));
+        assertTrue("with letters gone it costs " + forMore + " bytes", forMore < 30_000);
+        System.out.println("CONDSTORE, 2000 letters: a mark " + forAMark + " bytes, letters gone " + forMore + " bytes");
+    }
+
+    /** A server that says with the list what the folders hold: only those with something new are opened. */
+    @Test
+    public void aFolderInWhichNothingChangedIsNotOpened() throws Exception {
+        post.abilities = "IMAP4rev1 AUTH=PLAIN IDLE CONDSTORE LIST-STATUS MOVE UIDPLUS";
+        put("INBOX", 1, 5);
+        for (int i = 1; i <= 20; i++) {
+            put("Ablage " + i, 1, 3);
+        }
+        start(Post.PASSWORD);
+        waiting();
+        isTheSame();
+        collector.close();
+        post.flag("Ablage 7", 2, "\\Flagged");
+        post.take("Ablage 9", 1);
+        put("Ablage 11", 4, 4);
+        post.commands.clear();
+        long before = post.sent.get();
+        start(Post.PASSWORD);
+        waiting();
+        isTheSame();
+        System.out.println("LIST-STATUS, 21 folders, 3 changed: " + post.commands.size() + " commands, " + (post.sent.get() - before) + " bytes");
+        List<String> opened = post.commands.stream().filter(one -> one.startsWith("EXAMINE ")).map(one -> one.split("\"")[1]).distinct().toList();
+        assertEquals(post.commands.toString(), Set.of("INBOX", "Ablage 7", "Ablage 9", "Ablage 11"), Set.copyOf(opened));
+        assertTrue(post.commands.contains("LIST \"\" \"*\" RETURN (STATUS (MESSAGES UIDVALIDITY HIGHESTMODSEQ))"));
+    }
+
+    private String changedSince() {
+        return post.commands.stream().filter(one -> one.contains("CHANGEDSINCE")).findFirst().orElse("x)").replaceAll(".*CHANGEDSINCE (\\d+)\\).*", "$1");
     }
 
     @Test

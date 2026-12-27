@@ -56,6 +56,9 @@ final class Imap implements Closeable {
     /** A folder after opening it. {@code modSeq} is 0 if the server does not count changes. */
     record Opened(int exists, long uidValidity, long uidNext, long modSeq) {}
 
+    /** What a folder holds, said without opening it. */
+    record Status(long exists, long uidValidity, long modSeq) {}
+
     /** What a server says about letters, as it says it. */
     interface Heard {
         /** Any of the values may be missing: then it is -1 or null. */
@@ -151,8 +154,27 @@ final class Imap implements Closeable {
     // ---- What is asked
 
     List<Listed> list() throws IOException {
+        return list(null);
+    }
+
+    /**
+     * @param states null, or where it is put what the folders hold, by their names, if the server can say that
+     *         along with the list and keeps count of changes: one question instead of one for every folder
+     */
+    List<Listed> list(Map<String, Status> states) throws IOException {
         List<Listed> found = new ArrayList<>();
-        command("LIST \"\" \"*\"", reply -> {
+        boolean withStates = states != null && can.contains("LIST-STATUS") && can.contains("CONDSTORE");
+        command("LIST \"\" \"*\"" + (withStates ? " RETURN (STATUS (MESSAGES UIDVALIDITY HIGHESTMODSEQ))" : ""), reply -> {
+            if (withStates && reply.kind.equals("STATUS") && reply.values.size() >= 2 && reply.values.get(1) instanceof List<?> pairs) {
+                long[] its = {-1, -1, -1};
+                for (int i = 0; i + 1 < pairs.size(); i += 2) {
+                    int at = List.of("MESSAGES", "UIDVALIDITY", "HIGHESTMODSEQ").indexOf(string(pairs.get(i)).toUpperCase(Locale.ROOT));
+                    if (at >= 0) {
+                        its[at] = number(string(pairs.get(i + 1)));
+                    }
+                }
+                states.put(string(reply.values.get(0)), new Status(its[0], its[1], its[2]));
+            }
             if (reply.kind.equals("LIST") && reply.values.size() >= 3 && reply.values.get(0) instanceof List<?> marks) {
                 Set<String> all = new HashSet<>();
                 marks.forEach(mark -> all.add(string(mark).toLowerCase(Locale.ROOT)));
@@ -190,6 +212,19 @@ final class Imap implements Closeable {
         });
         hasNews = false;
         return new Opened((int) Math.min(found[0], Integer.MAX_VALUE), found[1], found[2], Math.max(0, found[3]));
+    }
+
+    /** The numbers of all letters in the open folder: far less to say than their marks. */
+    Set<Long> uids() throws IOException {
+        Set<Long> all = new HashSet<>();
+        command("UID SEARCH ALL", reply -> {
+            if (reply.kind.equals("SEARCH")) {
+                for (Object one : reply.values) {
+                    all.add(number(string(one)));
+                }
+            }
+        });
+        return all;
     }
 
     /** The first bytes of letters; more than that is not taken. */
