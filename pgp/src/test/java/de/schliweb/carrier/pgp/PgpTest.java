@@ -129,6 +129,23 @@ public class PgpTest {
         assertEquals(Proof.GOOD, Pgp.verify(file("signed-body.txt"), file("signed-body.asc"), again).proof());
     }
 
+    /** A key that is read in once more is joined with the one that is there: what was revoked stays revoked. */
+    @Test
+    public void aRevokedKeyIsNotMadeGoodByAnOlderCopy() throws Exception {
+        byte[] good = file("rita-public.asc");
+        byte[] revoked = file("rita-revoked.asc");
+        assertTrue(Pgp.keys(good).get(0).canDecrypt());
+        assertFalse(Pgp.keys(revoked).get(0).canDecrypt());
+        assertFalse("the older copy comes later", Pgp.keys(Pgp.together(revoked, good)).get(0).canDecrypt());
+        assertFalse("the revoking comes later", Pgp.keys(Pgp.together(good, revoked)).get(0).canDecrypt());
+        assertEquals(1, Pgp.keys(Pgp.together(revoked, good)).size());
+        Keys keys = new Keys(new de.schliweb.carrier.core.Keyring(temporary.getRoot().toPath().resolve("keys.bin"), new byte[32]), null);
+        keys.keepOtherKeys(revoked);
+        keys.setWeb(where -> good);
+        keys.findKeys(List.of("rita@example.org"));
+        assertFalse(keys.otherKeys().stream().anyMatch(Pgp.Key::canDecrypt));
+    }
+
     @Test
     public void whatWasEncryptedToTheKeyIsOpened() throws Exception {
         byte[] body = file("signed-body.txt");

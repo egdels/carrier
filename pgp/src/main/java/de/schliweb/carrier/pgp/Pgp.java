@@ -148,18 +148,31 @@ public final class Pgp {
     }
 
     /**
-     * The public keys of {@code kept} and {@code added} together, each once, in the form with letters; a key
-     * that is in both is taken from {@code added}. Private parts are left out.
+     * The public keys of {@code kept} and {@code added} together, each once, in the form with letters. A key
+     * that is in both is joined: what either says about it counts, so that an older copy does not take back
+     * that a key was revoked. Private parts are left out.
      */
     public static byte[] together(byte[] kept, byte[] added) throws Refused {
         List<OpenPGPCertificate> all = new ArrayList<>(added == null || added.length == 0 ? List.of() : read(added));
-        List<String> known = all.stream().map(one -> hex(one.getFingerprint())).toList();
+        List<String> known = new ArrayList<>(all.stream().map(one -> hex(one.getFingerprint())).toList());
         for (OpenPGPCertificate one : kept == null || kept.length == 0 ? List.<OpenPGPCertificate>of() : read(kept)) {
-            if (!known.contains(hex(one.getFingerprint()))) {
+            int at = known.indexOf(hex(one.getFingerprint()));
+            if (at < 0) {
                 all.add(one);
+                continue;
+            }
+            try {
+                all.set(at, new OpenPGPCertificate(org.bouncycastle.openpgp.PGPPublicKeyRing.join(
+                        publicOf(one).getPGPPublicKeyRing(), publicOf(all.get(at)).getPGPPublicKeyRing())));
+            } catch (org.bouncycastle.openpgp.PGPException | RuntimeException e) {
+                throw new Refused(Reason.DAMAGED, e);
             }
         }
         return armored(all);
+    }
+
+    private static OpenPGPCertificate publicOf(OpenPGPCertificate one) {
+        return one instanceof OpenPGPKey key ? key.toCertificate() : one;
     }
 
     /** {@code kept} without the key of that fingerprint. */
