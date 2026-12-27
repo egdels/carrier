@@ -29,6 +29,12 @@ jobs:
           version=$(sed -n 's/^appVersion=//p' gradle.properties)
           tag=${GITHUB_REF_NAME#v}
           test "${tag%%-*}" = "$version" || { echo "::error::$GITHUB_REF_NAME is not $version"; exit 1; }
+          # What comes after it is counted, see app/build.gradle: -rc1 to -rc98, or nothing.
+          case "$tag" in
+            "$version") ;;
+            *) echo "${tag#"$version"}" | grep -Eqx -- '-rc[1-9][0-9]?' && test "$tag" != "$version-rc99" ||
+                 { echo "::error::$GITHUB_REF_NAME does not end in -rc1 to -rc98"; exit 1; } ;;
+          esac
   desktop:
     needs: version
     strategy:
@@ -56,8 +62,15 @@ jobs:
         run: ./gradlew :core:build :pgp:build :desktop:build :desktop:installer
       - shell: bash
         run: |
+          # Under the name of the tag: no two releases have a file of the same name.
+          version=$(sed -n 's/^appVersion=//p' gradle.properties)
+          name=$version
+          if [ "$GITHUB_REF_TYPE" = tag ]; then name=${GITHUB_REF_NAME#v}; fi
           mkdir packages
-          cp desktop/build/installer/* packages/
+          for made in desktop/build/installer/*; do
+            file=$(basename "$made")
+            cp "$made" "packages/${file/"$version"/"$name"}"
+          done
           ls -l packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -79,11 +92,17 @@ jobs:
           check-latest: true
           verify-signature: true
       - uses: ./.github/actions/maven-central-mirror
-      - run: ./gradlew :core:build :pgp:build :app:lintRelease :app:assembleRelease
       - run: |
-          version=$(sed -n 's/^appVersion=//p' gradle.properties)
+          # v1.4.0-rc3 is the stage rc3, v1.4.0 the stage final; app/build.gradle makes Android's number of it.
+          stage=
+          name=$(sed -n 's/^appVersion=//p' gradle.properties)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            name=${GITHUB_REF_NAME#v}
+            case "$name" in *-*) stage=${name#*-} ;; *) stage=final ;; esac
+          fi
+          ./gradlew :core:build :pgp:build :app:lintRelease :app:assembleRelease ${stage:+"-PappStage=$stage"}
           mkdir unsigned
-          cp app/build/outputs/apk/release/app-release-unsigned.apk "unsigned/Carrier-$version.apk"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "unsigned/Carrier-$name.apk"
           # Which certificate it has to be.
           cp app/certificate.sha256 unsigned/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

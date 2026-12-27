@@ -27,7 +27,7 @@ accepts only `main` and tags `v*`. `main` and the tags are protected, releases c
 afterwards, and the account has a second factor with recovery codes on paper.
 
 **A faulty release.** Mark it as a pre-release and write in its first line what is wrong and what to do.
-Raise `appVersion` and `appVersionCode`, release the correction. Never put another file under the same
+Raise `appVersion` and release the correction; Android's number of the version follows from it. Never put another file under the same
 version. If letters can get lost or be read by others, also publish an advisory.
 
 **The signing key is stolen.** Delete the secrets on GitHub, end all sessions, change the password and
