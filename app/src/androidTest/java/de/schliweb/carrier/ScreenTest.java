@@ -406,6 +406,33 @@ public class ScreenTest {
         return kept != null && new String(kept.raw, java.nio.charset.StandardCharsets.UTF_8).contains("Subject: " + subject);
     }
 
+    /** A letter that is long in coming shows what is kept of it here meanwhile, and then itself. */
+    @Test
+    public void whatIsKeptIsShownWhileTheLetterComes() throws Exception {
+        Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        until("up to date", () -> text("state").equals(app.getString(R.string.state_waiting)));
+        java.util.concurrent.CountDownLatch slow = new java.util.concurrent.CountDownLatch(1);
+        post.slowAt = "(UID BODY.PEEK[])";
+        post.slow = slow;
+        MainActivity.earlyAfter = 0;
+        try {
+            by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+            until("what is kept", () -> {
+                View kept = screen.findViewById(android.R.id.content).findViewWithTag("kept");
+                return kept != null && kept.getVisibility() == View.VISIBLE && !((TextView) kept).getText().toString().isBlank();
+            });
+            assertEquals(app.getString(R.string.letter_loading), text("said"));
+            slow.countDown();
+            until("the letter itself", () -> screen.findViewById(android.R.id.content).findViewWithTag("kept") == null);
+        } finally {
+            slow.countDown();
+            post.slow = null;
+            MainActivity.earlyAfter = 400;
+        }
+    }
+
     /** Read, star, unread, to the trash and back: each is done on the server, once. */
     @Test
     public void whatIsDoneHereIsDoneOnTheServer() throws Exception {

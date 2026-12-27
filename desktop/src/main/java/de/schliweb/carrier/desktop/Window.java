@@ -1423,6 +1423,11 @@ final class Window {
 
     private record Read(Letter letter, String text, Exception problem, boolean isShutIn) {}
 
+    /** After how many milliseconds what is kept of a letter is shown, if the letter is not there yet. For the tests. */
+    static volatile int earlyAfter = 400;
+    /** The number of the last letter that has come, or of which it is known that it does not. */
+    private int letterThere;
+
     private void read(Item item) {
         seen.stop();
         reading = item;
@@ -1431,6 +1436,20 @@ final class Window {
         Entry entry = item.entry();
         List<String> terms = Folded.terms(search.getText());
         paper.begin(entry.subject(), entry.from(), entry.to(), Show.full(entry.arrived()));
+        // Most letters are there before anybody could read a word. One that takes longer shows what is kept of
+        // it here meanwhile: its text, without pictures, links and files.
+        javafx.animation.PauseTransition early = new javafx.animation.PauseTransition(javafx.util.Duration.millis(earlyAfter));
+        early.setOnFinished(e -> {
+            if (number != letterNumber || number == letterThere) {
+                return;
+            }
+            work(lists, () -> item.collector().shelf().text(entry), (kept, problem) -> {
+                if (number == letterNumber && number != letterThere && kept != null && !kept.isBlank()) {
+                    paper.early(kept, terms);
+                }
+            });
+        });
+        early.play();
         work(letters, () -> {
             if (number != letterNumber) {
                 return null; // passed by with the arrow keys
@@ -1453,6 +1472,7 @@ final class Window {
             if (number != letterNumber || read == null && problem == null) {
                 return;
             }
+            letterThere = number;
             if (problem != null) {
                 paper.note(text("note.unreadable"), true);
                 paper.kept("", terms);

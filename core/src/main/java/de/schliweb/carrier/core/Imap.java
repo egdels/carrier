@@ -163,6 +163,11 @@ final class Imap implements Closeable {
         }
     }
 
+    /** How long an answer is waited for from now on. */
+    void patience(int millis) throws IOException {
+        socket.setSoTimeout(millis);
+    }
+
     boolean can(String what) {
         return can.contains(what);
     }

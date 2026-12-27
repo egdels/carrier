@@ -828,6 +828,36 @@ public class CollectorTest {
         }
     }
 
+    /** The line letters are opened on is kept for a while. If it died meanwhile, nobody waits a minute for it. */
+    @Test
+    public void aLetterIsOpenedSoonThoughTheOldLineIsDead() throws Exception {
+        long quiet = Collector.readingQuiet;
+        int patience = Collector.readingPatience;
+        int before = Imap.timeout;
+        Collector.readingQuiet = 0;
+        Collector.readingPatience = 300;
+        Imap.timeout = 20_000;
+        try {
+            put("INBOX", 1, 2);
+            start(Post.PASSWORD);
+            waiting();
+            Entry one = collector.shelf().entry(number("INBOX"), 1);
+            Entry two = collector.shelf().entry(number("INBOX"), 2);
+            assertArrayEquals(post.boxes.get("INBOX").letters.get(1L).raw, collector.letter(one));
+            int logins = post.logins;
+            post.deafTo.set("UID FETCH 2 (UID BODY.PEEK[])");
+            long start = System.nanoTime();
+            assertArrayEquals(post.boxes.get("INBOX").letters.get(2L).raw, collector.letter(two));
+            long took = (System.nanoTime() - start) / 1_000_000;
+            assertTrue("it took " + took + " ms", took < 5_000);
+            assertEquals("on a new line", logins + 1, post.logins);
+        } finally {
+            Collector.readingQuiet = quiet;
+            Collector.readingPatience = patience;
+            Imap.timeout = before;
+        }
+    }
+
     /** A large folder takes hours the first time. New letters do not wait for it. */
     @Test
     public void theInboxIsLookedAtWhileAnotherFolderIsFetched() throws Exception {

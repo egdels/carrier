@@ -406,6 +406,34 @@ public class WindowTrial {
         return get(() -> runs(window).stream().filter(t -> t.getText().equals(words)).findFirst().orElseThrow());
     }
 
+    /** A letter that is long in coming shows what is kept of it here meanwhile, and then itself. */
+    @Test
+    public void whatIsKeptIsShownWhileTheLetterComes() throws Exception {
+        letters();
+        withAccount();
+        java.util.concurrent.CountDownLatch slow = new java.util.concurrent.CountDownLatch(1);
+        post.slowAt = "(UID BODY.PEEK[])";
+        post.slow = slow;
+        Window.earlyAfter = 20;
+        try {
+            run(() -> window.list.getSelectionModel().clearAndSelect(0));
+            until("what is kept", () -> window.paper.plain.getText().contains("Guten Tag") && window.paper.getCenter() == window.paper.plain.getParent());
+            assertTrue(shown(), shown().contains("zahlbar bis 5. Januar"));
+            picture("early");
+            slow.countDown();
+            idle();
+            assertFalse("the letter itself has taken its place", get(() -> window.paper.getCenter() == window.paper.plain.getParent()));
+            assertTrue(get(() -> all(window.paper.body).stream().anyMatch(n -> n instanceof Text text && text.getText().contains("Guten Tag"))));
+            // and one that is there at once shows nothing before
+            select(1);
+            assertFalse(get(() -> window.paper.getCenter() == window.paper.plain.getParent()));
+        } finally {
+            slow.countDown();
+            post.slow = null;
+            Window.earlyAfter = 400;
+        }
+    }
+
     @Test
     public void fromFarBelowOneClickLeadsToTheFirstLetter() throws Exception {
         letters();

@@ -102,6 +102,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     // The letter
     /** So long a letter has to be looked at to count as read; the tests have less patience, or more. */
     static volatile long readAfter = 2000;
+    /** After how many milliseconds what is kept of a letter is shown, if the letter is not there yet. */
+    static volatile long earlyAfter = 400;
     /** Counts the letters opened; also looked at by the thread that reads them. */
     private volatile int reading;
     private Paper paper;
@@ -1236,7 +1238,16 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         TextView wait = Ui.aloud(Ui.text(this, getString(R.string.letter_loading), false));
         wait.setTag("said");
         Ui.pad(wait, 24);
-        scroll.addView(wait);
+        // Under it, if the letter is long in coming, what is kept of it here: its text, without pictures, links and files.
+        LinearLayout coming = new LinearLayout(this);
+        coming.setOrientation(LinearLayout.VERTICAL);
+        coming.addView(wait);
+        TextView kept = Ui.text(this, "", false);
+        kept.setTag("kept");
+        kept.setPadding(Ui.dp(this, 24), 0, Ui.dp(this, 24), Ui.dp(this, 24));
+        kept.setVisibility(View.GONE);
+        coming.addView(kept);
+        scroll.addView(coming);
         all.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         // Only once the letter is there: an answer needs to know what it answers.
         LinearLayout below = new LinearLayout(this);
@@ -1258,6 +1269,28 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         }
         all.addView(below, Ui.wide());
         show(Showing.LETTER, all);
+        root.postDelayed(() -> {
+            if (mine != reading || showing != Showing.LETTER || scroll.getChildAt(0) != coming) {
+                return; // most letters are there before anybody could read a word
+            }
+            new Thread(() -> {
+                String text;
+                try {
+                    text = collector.shelf().text(entry);
+                } catch (IOException | RuntimeException e) {
+                    return;
+                }
+                int most = 20_000;
+                String words = text.length() <= most ? text
+                        : text.substring(0, Character.isHighSurrogate(text.charAt(most - 1)) ? most - 1 : most) + "\n…";
+                runOnUiThread(() -> {
+                    if (mine == reading && showing == Showing.LETTER && scroll.getChildAt(0) == coming && !words.isBlank()) {
+                        kept.setText(words);
+                        kept.setVisibility(View.VISIBLE);
+                    }
+                });
+            }, "kept").start();
+        }, earlyAfter);
         Carrier.READING.execute(() -> {
             if (mine != reading) {
                 return; // left already, while another one was read: not fetched for nobody

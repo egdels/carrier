@@ -89,6 +89,11 @@ public final class Post implements Closeable {
     public final java.util.concurrent.atomic.AtomicLong sent = new java.util.concurrent.atomic.AtomicLong();
     /** Says that a letter may be put in, and then takes none of it. */
     public volatile boolean takesNothing;
+    /** A command with {@link #slowAt} in it is answered only when this is at zero. */
+    public volatile java.util.concurrent.CountDownLatch slow;
+    public volatile String slowAt = "";
+    /** A command with this in it gets no answer, once: the line is dead, and nobody says so. */
+    public final java.util.concurrent.atomic.AtomicReference<String> deafTo = new java.util.concurrent.atomic.AtomicReference<>();
     public volatile int logins;
     /** It does what begins like this, and is gone before it says so. */
     public volatile String hangsUpAfter;
@@ -328,6 +333,17 @@ public final class Post implements Closeable {
                 return;
             }
             String line = line(in);
+            java.util.concurrent.CountDownLatch held = slow;
+            if (held != null && !slowAt.isEmpty() && line.contains(slowAt)) {
+                held.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            String deaf = deafTo.get();
+            if (deaf != null && line.contains(deaf) && deafTo.compareAndSet(deaf, null)) {
+                while (!isClosed) {
+                    Thread.sleep(50);
+                }
+                return;
+            }
             List<String> words = words(line);
             String tag = words.get(0);
             String what = words.get(1).toUpperCase(Locale.ROOT);

@@ -219,6 +219,16 @@ final class Paper extends BorderPane {
         selectHit();
     }
 
+    /** What is kept of a letter, while the letter itself is on its way: that it is still coming stays to be seen. */
+    void early(String words, List<String> hits) {
+        kept(words, hits);
+        javafx.scene.layout.VBox both = new javafx.scene.layout.VBox(waiting, plain);
+        javafx.scene.layout.VBox.setVgrow(plain, javafx.scene.layout.Priority.ALWAYS);
+        javafx.scene.layout.VBox.setMargin(waiting, new javafx.geometry.Insets(10, 18, 0, 18));
+        waiting.setVisible(true);
+        show(both);
+    }
+
     private static String shortened(String words) {
         return words.length() > LONGEST_TEXT ? words.substring(0, LONGEST_TEXT) + "\n…" : words;
     }

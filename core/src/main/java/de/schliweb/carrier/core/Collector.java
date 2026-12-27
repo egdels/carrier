@@ -82,6 +82,15 @@ public final class Collector implements Closeable {
     static volatile long again = 9 * 60_000;
     /** While another folder is fetched the inbox is looked at this often; shorter for tests. */
     static volatile long inboxEvery = 60_000;
+    /**
+     * How long the line for opening letters is kept after its last use: a new one costs some nine questions and
+     * answers before the letter comes.
+     */
+    private static final long READING_KEPT = 10 * 60_000;
+    /** A line that was silent longer than this may have died without a word. */
+    static volatile long readingQuiet = 30_000;
+    /** How long such a line is waited for, before a new one is taken. */
+    static volatile int readingPatience = 8_000;
     /** When the inbox was last looked at; only the collecting thread asks. */
     private long inboxAt;
     /** So many are read once more before it is looked for new ones. */
@@ -348,7 +357,7 @@ public final class Collector implements Closeable {
                 }
             }
             doHere(shelf::sync);
-            closeReading(2 * 60_000);
+            closeReading(READING_KEPT);
             if (inbox == null) {
                 tell(State.of(Doing.WAITING, null));
                 pause(EVERYTHING);
@@ -370,7 +379,7 @@ public final class Collector implements Closeable {
                 boolean isNews = false;
                 while (!isNews && !isClosed && !isWanted() && System.currentTimeMillis() - lastTime < EVERYTHING) {
                     isNews = imap.idle(idle);
-                    closeReading(2 * 60_000);
+                    closeReading(READING_KEPT);
                 }
             } else {
                 pauseShortly();
@@ -920,7 +929,13 @@ public final class Collector implements Closeable {
         try {
             boolean isOld = reading != null;
             try {
-                return fetchNow(folder, uid);
+                if (isOld && System.currentTimeMillis() - readingUsed > readingQuiet) {
+                    // Nobody is to look at an empty page for a minute because of it.
+                    reading.patience(readingPatience);
+                }
+                byte[] letter = fetchNow(folder, uid);
+                reading.patience(Imap.timeout);
+                return letter;
             } catch (NotToBeHad e) {
                 throw e;
             } catch (IOException e) {
