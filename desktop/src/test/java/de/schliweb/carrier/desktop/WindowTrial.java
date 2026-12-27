@@ -852,6 +852,8 @@ public class WindowTrial {
     @Test
     public void encryptedAndSignedLettersSayWhatTheyAre() throws Exception {
         shutIn();
+        // what Karl wrote, sent on by somebody else as a letter of their own
+        post.put("INBOX", encrypted("Mallory <mallory@evil.example>", "to-erika-signed.asc"), "\\Seen", NOW.minus(5, ChronoUnit.MINUTES));
         post.put("INBOX", encrypted("Karl Beispiel <karl@example.org>", "to-erika-old.asc"), "\\Seen", NOW.minus(4, ChronoUnit.MINUTES));
         post.put("INBOX", signed("Chef <chef@example.org>", "Bitte sofort \u00fcberweisen"), "\\Seen", NOW.minus(3, ChronoUnit.MINUTES));
         post.put("INBOX", signed("Karl Beispiel <karl@example.org>", "Signiert"), "\\Seen", NOW.minus(2, ChronoUnit.MINUTES));
@@ -940,6 +942,34 @@ public class WindowTrial {
         run(() -> window.dark(true));
         picture("pgp-opened-dark");
         run(() -> window.dark(false));
+
+        // An answer to whoever only sent it on quotes nothing: they would get to read it. And no domain is asked
+        // for a key before a word is written: where an answer goes was chosen by the other side.
+        List<String> early = new java.util.concurrent.CopyOnWriteArrayList<>();
+        window.desk.setWeb(where -> {
+            early.add(where.getHost());
+            return null;
+        });
+        select(4);
+        until("opened", () -> shownText().contains("Geheim: Gr\u00fc\u00dfe aus K\u00f6ln."));
+        run(window.paper.answer::fire);
+        Writing sentOn = writing();
+        until("said", () -> get(sentOn.sealed::getText).startsWith("Kein OpenPGP-Schl\u00fcssel f\u00fcr: mallory@evil.example. Die Domain der Adresse wird nach einem gefragt"));
+        assertEquals("Mallory <mallory@evil.example>", get(sentOn.to::getText));
+        assertTrue(get(sentOn.encrypt::isSelected));
+        assertFalse(get(sentOn.text::getText), get(sentOn.text::getText).contains("Geheim"));
+        assertTrue(get(sentOn.status::getText), get(sentOn.status::getText).contains("Ihr Text wird deshalb nicht zitiert"));
+        picture("pgp-not-quoted", sentOn);
+        assertEquals("nobody is asked before a word is written", List.of(), early);
+        run(() -> sentOn.text.insertText(0, "x"));
+        until("asked now", () -> early.contains("openpgpkey.evil.example"));
+        until("said", () -> get(sentOn.sealed::getText).contains("Auch die Domain der Adresse bietet keinen an"));
+        nextLeave(Dialogs.Leave.DISCARD);
+        run(sentOn::close);
+        writings.remove(sentOn); // the windows that follow are counted
+        window.desk.setWeb(where -> null);
+        select(0);
+        until("opened", () -> notes().size() == 2);
 
         // With a key of one's own for the address that answers, the answer is encrypted and signed, and quotes.
         run(window.paper.answer::fire);

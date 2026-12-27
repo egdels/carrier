@@ -1742,7 +1742,9 @@ final class Window {
         if (wasEncrypted && !dialogs.unprotected()) {
             return;
         }
-        Letter quoted = !wasEncrypted ? letter : new Letter(letter.subject(), letter.from(), letter.to(), letter.cc(), letter.bcc(),
+        // Nor to somebody who only sent it on, see Draft.mayBeQuoted.
+        boolean isHeldBack = isAnswer && !wasEncrypted && !Draft.mayBeQuoted(letter);
+        Letter quoted = !wasEncrypted && !isHeldBack ? letter : new Letter(letter.subject(), letter.from(), letter.to(), letter.cc(), letter.bcc(),
                 letter.replyTo(), letter.messageId(), letter.references(), letter.date(), List.of(), List.of(), 0, false, "");
         Item its = reading;
         if (now == null || isResumed && now.shelf().list(its.entry().folder()).stream().noneMatch(one -> one.uid() == its.entry().uid())) {
@@ -1754,6 +1756,9 @@ final class Window {
                 ? Draft.answer(quoted, account.sender().from(), kind == Paper.Answer.ALL, text("write.intro", Show.full(arrived), from))
                 : Draft.forward(quoted, account.sender().from(), text("write.forwarded", from, Show.full(arrived), letter.subject(),
                         Draft.written(letter.to())))).signed(account.sender().signature()).sealed(isSealed, isSealed), writing -> {
+            if (isHeldBack) {
+                writing.say(text("write.notquoted"));
+            }
             if (isAnswer || wasEncrypted) {
                 return;
             }

@@ -114,6 +114,22 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
     }
 
     /**
+     * Whether an answer may quote the letter. What was encrypted to the reader can be sent on by anybody as a
+     * letter of their own, and the answer would hand them its text. So what came encrypted is quoted only if
+     * those the answer goes to have signed it, with a key that is known here.
+     */
+    public static boolean mayBeQuoted(Letter letter) {
+        Envelope.State seal = letter.seal();
+        if (seal.lock() != Envelope.Lock.OPENED) {
+            return true;
+        }
+        List<Address> to = letter.replyTo().isEmpty() ? letter.from() : letter.replyTo();
+        List<String> signed = seal.addresses();
+        return seal.proof() == Envelope.Proof.GOOD && !to.isEmpty()
+                && to.stream().allMatch(one -> signed.contains(one.address().toLowerCase(java.util.Locale.ROOT)));
+    }
+
+    /**
      * An answer. It goes where the letter wants it to go; that is shown before it is sent.
      *
      * @param intro the line before what is quoted

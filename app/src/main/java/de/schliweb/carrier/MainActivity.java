@@ -1961,7 +1961,9 @@ public final class MainActivity extends Activity implements Carrier.Listener {
      * @param isBare the letter came encrypted and the answer does not go out so: nothing of it is quoted or attached
      */
     private void answer(Collector collector, Entry entry, Answer kind, Letter whole, boolean isSealed, boolean isBare) {
-        Letter letter = !isBare ? whole : new Letter(whole.subject(), whole.from(), whole.to(), whole.cc(), whole.bcc(),
+        // Nor is it quoted to somebody who only sent it on, see Draft.mayBeQuoted.
+        boolean isHeldBack = !isBare && (kind == Answer.SENDER || kind == Answer.ALL) && !Draft.mayBeQuoted(whole);
+        Letter letter = !isBare && !isHeldBack ? whole : new Letter(whole.subject(), whole.from(), whole.to(), whole.cc(), whole.bcc(),
                 whole.replyTo(), whole.messageId(), whole.references(), whole.date(), List.of(), List.of(), 0, false, "");
         int mine = reading;
         Drafts.Spot spot = collector.spot(entry);
@@ -1974,6 +1976,9 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 ? Draft.answer(letter, account.sender().from(), kind == Answer.ALL, getString(R.string.write_intro, when, from))
                 : Draft.forward(letter, account.sender().from(), getString(R.string.write_forwarded, from, when, letter.subject(),
                         Draft.written(letter.to())))).signed(account.sender().signature()).sealed(isSealed, isSealed), made -> {
+            if (isHeldBack) {
+                made.say(getString(R.string.write_notquoted));
+            }
             if (isAnswer || isBare) {
                 return;
             }

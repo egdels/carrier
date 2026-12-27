@@ -76,6 +76,21 @@ public class EnvelopeTest {
         assertTrue(letter.attachments().stream().anyMatch(a -> a.name().equals("encrypted.asc")));
     }
 
+    /** Anybody can send on what was encrypted to the reader: an answer does not hand them its text. */
+    @Test
+    public void whatCameEncryptedIsQuotedOnlyToWhoSignedIt() {
+        String inside = "Subject: x\r\n" + BODY;
+        assertTrue(Draft.mayBeQuoted(Letter.open(bytes(ENCRYPTED), new Played(inside, state(Lock.OPENED, Proof.GOOD))).letter()));
+        assertFalse("nobody signed", Draft.mayBeQuoted(Letter.open(bytes(ENCRYPTED), new Played(inside, state(Lock.OPENED, Proof.NONE))).letter()));
+        assertFalse("a key not known", Draft.mayBeQuoted(Letter.open(bytes(ENCRYPTED), new Played(inside, state(Lock.OPENED, Proof.UNKNOWN))).letter()));
+        String other = ENCRYPTED.replace("From: Karl <karl@example.org>", "From: Karl <mallory@evil.example>");
+        assertFalse("signed by Karl, sent by another", Draft.mayBeQuoted(Letter.open(bytes(other), new Played(inside, state(Lock.OPENED, Proof.GOOD))).letter()));
+        String elsewhere = "Reply-To: mallory@evil.example\r\n" + ENCRYPTED;
+        assertFalse("the answer goes elsewhere", Draft.mayBeQuoted(Letter.open(bytes(elsewhere), new Played(inside, state(Lock.OPENED, Proof.GOOD))).letter()));
+        assertTrue("nothing was encrypted", Draft.mayBeQuoted(Letter.open(bytes(SIGNED)).letter()));
+        assertTrue(Draft.mayBeQuoted(Letter.open(bytes("From: a@example.org\r\n\r\nText")).letter()));
+    }
+
     @Test
     public void whatIsInsideIsShown() {
         Played opener = new Played("Subject: Das wahre Thema\r\n" + BODY, state(Lock.OPENED, Proof.GOOD));

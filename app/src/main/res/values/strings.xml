@@ -150,6 +150,7 @@
     <string name="write_nocopy">The letter is sent, only its copy in the folder “Sent” is missing: %1$s</string>
     <string name="write_noaccount">The account is gone.</string>
     <string name="write_intro">On %1$s %2$s wrote:</string>
+    <string name="write_notquoted">That letter came encrypted, but not signed by whoever this answer goes to. So its text is not quoted: they may only have sent it on.</string>
     <string name="write_forwarded">---------- Forwarded letter ----------\nFrom: %1$s\nDate: %2$s\nSubject: %3$s\nTo: %4$s</string>
     <string name="write_leave_title">Save the draft?</string>
     <string name="write_leave_save">Save</string>
@@ -290,6 +291,7 @@
     <string name="write_sign">Sign</string>
     <string name="write_encrypt">Encrypt</string>
     <string name="write_nokey">No OpenPGP key for: %1$s. The domain of the address does not offer one either. As it stands, the letter is not sent. Read their public key in under Menu, “OpenPGP keys…”, or switch encryption off.</string>
+    <string name="write_nokey_later">No OpenPGP key for: %1$s. The domain of the address is asked for one as soon as you write something.</string>
     <string name="write_key_found">Key for %1$s fetched from %2$s and kept. Fingerprint: %3$s</string>
     <string name="write_nokey_own">No OpenPGP key of your own can be used for %1$s: it is missing, has expired, or its password is no longer right. See Menu, “OpenPGP keys…”.</string>
     <string name="write_bcc_encrypted">A letter with blind copies is not sent encrypted: the keys it is encrypted to would name who gets one.</string>

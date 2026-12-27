@@ -149,6 +149,7 @@
     <string name="write_nocopy">Die Mail ist gesendet, nur die Kopie im Ordner „Gesendet“ fehlt: %1$s</string>
     <string name="write_noaccount">Das Konto gibt es nicht mehr.</string>
     <string name="write_intro">Am %1$s schrieb %2$s:</string>
+    <string name="write_notquoted">Diese Mail kam verschlüsselt, aber nicht unterschrieben von dem, der diese Antwort bekommt. Ihr Text wird deshalb nicht zitiert: Er könnte sie nur weitergeschickt haben.</string>
     <string name="write_forwarded">---------- Weitergeleitete Mail ----------\nVon: %1$s\nDatum: %2$s\nBetreff: %3$s\nAn: %4$s</string>
     <string name="write_leave_title">Entwurf speichern?</string>
     <string name="write_leave_save">Speichern</string>
@@ -289,6 +290,7 @@
     <string name="write_sign">Signieren</string>
     <string name="write_encrypt">Verschlüsseln</string>
     <string name="write_nokey">Kein OpenPGP-Schlüssel für: %1$s. Auch die Domain der Adresse bietet keinen an. So wird die Mail nicht gesendet. Öffentlichen Schlüssel unter Menü, „OpenPGP-Schlüssel …“ einlesen oder Verschlüsselung abschalten.</string>
+    <string name="write_nokey_later">Kein OpenPGP-Schlüssel für: %1$s. Die Domain der Adresse wird nach einem gefragt, sobald Sie etwas schreiben.</string>
     <string name="write_key_found">Schlüssel für %1$s bei %2$s abgeholt und aufgenommen. Fingerabdruck: %3$s</string>
     <string name="write_nokey_own">Für %1$s ist kein eigener OpenPGP-Schlüssel nutzbar: Er fehlt, ist abgelaufen, oder sein Kennwort stimmt nicht mehr. Siehe Menü, „OpenPGP-Schlüssel …“.</string>
     <string name="write_bcc_encrypted">Eine Mail mit Blindkopie wird nicht verschlüsselt gesendet: Die Schlüssel, an die verschlüsselt wird, würden verraten, wer eine bekommt.</string>

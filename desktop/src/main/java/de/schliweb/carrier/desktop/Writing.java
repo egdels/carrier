@@ -309,12 +309,15 @@ final class Writing {
         }
         Draft draft = draft();
         boolean isWritten = !to.isFocused() && !cc.isFocused() && !bcc.isFocused();
+        // Not for an answer nobody has written a word of yet: where it goes was chosen by whoever sent the
+        // letter, and their domain would learn that somebody is about to answer, and from where.
+        boolean isTouched = isChanged;
         keeping.submit(() -> {
             String words;
             String fine = null;
             try {
                 List<String> missing = office.withoutKey(draft);
-                if (!missing.isEmpty() && isWritten && draft.canBeEncrypted()) {
+                if (!missing.isEmpty() && isWritten && isTouched && draft.canBeEncrypted()) {
                     List<Keys.Found> offered = office.findKeys(missing);
                     if (!offered.isEmpty()) {
                         fetched.addAll(offered);
@@ -328,7 +331,8 @@ final class Writing {
                                 Dialogs.fingerprint(one.fingerprint()))).distinct().collect(java.util.stream.Collectors.joining("\n"));
                 fine = taken;
                 words = !draft.canBeEncrypted() ? text("write.bcc.encrypted")
-                        : missing.isEmpty() ? taken : text("write.nokey", String.join(", ", missing)) + (taken.isEmpty() ? "" : "\n" + taken);
+                        : missing.isEmpty() ? taken : text(isTouched ? "write.nokey" : "write.nokey.later", String.join(", ", missing))
+                                + (taken.isEmpty() ? "" : "\n" + taken);
             } catch (IOException | RuntimeException e) {
                 words = text("write.nokey.own", draft.from().address());
             }
@@ -605,6 +609,7 @@ final class Writing {
             tell(text("write.bcc.encrypted"), true);
             return;
         }
+        isChanged = true; // whoever sends means it: the keys are looked for now, if they were not yet
         var kept = keep(true); // if the app ends now, nobody knows whether it was sent
         isSending = true;
         enable(false);
@@ -689,6 +694,11 @@ final class Writing {
         text.setEditable(is);
         send.setDisable(!is);
         attach.setDisable(!is);
+    }
+
+    /** Something to know about how this letter was begun. */
+    void say(String words) {
+        tell(words, false);
     }
 
     private void tell(String words, boolean isBad) {

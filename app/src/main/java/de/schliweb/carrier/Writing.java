@@ -188,13 +188,16 @@ final class Writing {
         Draft draft = draft();
         // Once an address is written, and not for every letter of it.
         boolean isWritten = !to.isFocused() && !cc.isFocused() && !bcc.isFocused();
+        // Not for an answer nobody has written a word of yet: where it goes was chosen by whoever sent the
+        // letter, and their domain would learn that somebody is about to answer, and from where.
+        boolean isTouched = isChanged;
         android.content.Context words = screen.getApplicationContext();
         checking.execute(() -> {
             String said;
             boolean isFine = false;
             try {
                 List<String> without = office.withoutKey(draft);
-                if (!without.isEmpty() && isWritten && draft.canBeEncrypted()) {
+                if (!without.isEmpty() && isWritten && isTouched && draft.canBeEncrypted()) {
                     List<de.schliweb.carrier.pgp.Keys.Found> offered = office.findKeys(without);
                     if (!offered.isEmpty()) {
                         fetched.addAll(offered);
@@ -208,7 +211,8 @@ final class Writing {
                                 Ui.fingerprint(one.fingerprint()))).distinct().collect(java.util.stream.Collectors.joining("\n"));
                 isFine = draft.canBeEncrypted() && without.isEmpty();
                 said = !draft.canBeEncrypted() ? words.getString(R.string.write_bcc_encrypted)
-                        : without.isEmpty() ? taken : words.getString(R.string.write_nokey, String.join(", ", without)) + (taken.isEmpty() ? "" : "\n" + taken);
+                        : without.isEmpty() ? taken : words.getString(isTouched ? R.string.write_nokey : R.string.write_nokey_later, String.join(", ", without))
+                                + (taken.isEmpty() ? "" : "\n" + taken);
             } catch (IOException | RuntimeException e) {
                 said = words.getString(R.string.write_nokey_own, draft.from().address());
             }
@@ -858,6 +862,7 @@ final class Writing {
             return;
         }
         Draft draft = draft();
+        isChanged = true; // whoever sends means it: the keys are looked for now, if they were not yet
         Future<Exception> kept = keep(true); // if the app ends now, nobody knows whether it was sent
         isSending = true;
         isOnItsWay = true;
@@ -973,6 +978,11 @@ final class Writing {
         sign.setEnabled(is);
         encrypt.setEnabled(is);
         attach.setEnabled(is);
+    }
+
+    /** Something to know about how this letter was begun. */
+    void say(String words) {
+        tell(words, false);
     }
 
     private void tell(String words, boolean isBad) {
