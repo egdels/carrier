@@ -436,6 +436,12 @@ final class Window {
                 || settling.getStatus() == javafx.animation.Animation.Status.RUNNING;
     }
 
+    /** What {@link #isBusy} goes by, for a test that waited in vain. */
+    String busy() {
+        return "waiting for " + waiting.get() + ", seen " + seen.getStatus() + ", typing " + typing.getStatus() + ", settling "
+                + settling.getStatus();
+    }
+
     // ---- Beginning and end
 
     void open() {

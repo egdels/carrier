@@ -236,7 +236,8 @@ public class WindowTrial {
             }
         }
         picture("stuck");
-        throw new AssertionError("did not happen: " + what + "; " + get(window.status::getText));
+        throw new AssertionError("did not happen: " + what + "; " + get(window.status::getText) + "; " + get(() -> window.busy()
+                + (window.desk == null ? "" : ", " + window.desk.collectors().stream().map(c -> String.valueOf(c.state().doing())).toList())));
     }
 
     private void idle() {
