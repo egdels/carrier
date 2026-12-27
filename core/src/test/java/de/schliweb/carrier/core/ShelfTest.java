@@ -103,6 +103,38 @@ public class ShelfTest {
         }
     }
 
+    /** Who types on finds less: only what was found before is looked at again, until something changes here. */
+    @Test
+    public void typingOnLooksOnlyAtWhatWasFound() throws Exception {
+        try (Shelf shelf = filled(folder.getRoot().toPath())) {
+            List<Shelf.Fresh> some = new ArrayList<>();
+            for (int k = 10; k < 310; k++) {
+                some.add(fresh(1, k, "Brief " + k, k % 10 == 0 ? "die Zwiebelsuppe vom Mai" : k % 10 == 1 ? "der Zwieback im Keller" : "nichts weiter"));
+            }
+            shelf.add(some);
+            int all = find(shelf, List.of("zwie")).size();
+            int everything = shelf.lookedAt;
+            assertEquals(60, all);
+            assertEquals(30, find(shelf, List.of("zwiebe")).size());
+            assertEquals("only what was found for less", 60, shelf.lookedAt);
+            assertEquals(30, find(shelf, List.of("zwiebe", "mai")).size());
+            assertEquals(30, shelf.lookedAt);
+            // another question, or less of it, is asked of everything
+            assertEquals(30, find(shelf, List.of("zwieba")).size());
+            assertEquals(everything, shelf.lookedAt);
+            assertEquals(60, find(shelf, List.of("zwie")).size());
+            assertEquals(everything, shelf.lookedAt);
+            // and so is any after something has changed
+            shelf.add(List.of(fresh(1, 999, "Brief 999", "noch eine Zwiebel")));
+            assertEquals(31, find(shelf, List.of("zwiebe")).size());
+            assertEquals(everything + 1, shelf.lookedAt);
+            // a search that was given up is no ground for the next one
+            find(shelf, List.of("zwie"));
+            shelf.find(List.of("zwieb"), () -> true);
+            assertEquals(31, find(shelf, List.of("zwiebe")).size());
+        }
+    }
+
     /** As with every letter that is typed. */
     @Test
     public void aSearchGivenUpHarmsNothing() throws Exception {

@@ -251,11 +251,21 @@ public final class Shelf implements Closeable {
         void to(DataOutputStream out) throws IOException;
     }
 
+    /** What the last search found, and at which state of all this. */
+    private record Found(List<String> terms, List<Entry> all, long changes) {}
+
+    private Found lastFound;
+    /** Counts whatever changes here. */
+    private long changes;
+    /** How many letters the last search looked at. For the tests. */
+    volatile int lookedAt;
+
     /** First to the disk, then into the list, so that both can never differ. */
     private void happen(Writing writing) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         writing.to(new DataOutputStream(bytes));
         if (bytes.size() > 0) {
+            changes++;
             byte[] piece = bytes.toByteArray();
             letters.add(piece);
             replay(piece);
@@ -570,14 +580,28 @@ public final class Shelf implements Closeable {
         }
         Map<Integer, List<Entry>> byPiece = new TreeMap<>();
         Sealed from;
+        long state;
         synchronized (this) {
             from = texts;
-            for (TreeMap<Long, Entry> folder : entries.values()) {
-                for (Entry entry : folder.values()) {
+            state = changes;
+            // Who types on asks for less than before: what was not found then is not found now. So only what
+            // was found is looked at again, as long as nothing has changed here since.
+            Found before = lastFound;
+            if (before != null && before.changes == state
+                    && before.terms.stream().allMatch(old -> terms.stream().anyMatch(now -> now.contains(old)))) {
+                for (Entry entry : before.all) {
                     byPiece.computeIfAbsent(entry.place().piece(), k -> new ArrayList<>()).add(entry);
                 }
+            } else {
+                for (TreeMap<Long, Entry> folder : entries.values()) {
+                    for (Entry entry : folder.values()) {
+                        byPiece.computeIfAbsent(entry.place().piece(), k -> new ArrayList<>()).add(entry);
+                    }
+                }
             }
+            lookedAt = byPiece.values().stream().mapToInt(List::size).sum();
         }
+        java.util.concurrent.atomic.AtomicBoolean isGivenUp = new java.util.concurrent.atomic.AtomicBoolean();
         List<Map.Entry<Integer, List<Entry>>> pieces = List.copyOf(byPiece.entrySet());
         Finder finder = new Finder(terms);
         AtomicInteger next = new AtomicInteger();
@@ -593,8 +617,11 @@ public final class Shelf implements Closeable {
                 parts.add(threads.submit(() -> {
                     List<Entry> found = new ArrayList<>();
                     Sealed.Room room = new Sealed.Room();
-                    for (int p = next.getAndIncrement(); p < pieces.size() && !isOutdated.getAsBoolean();
-                            p = next.getAndIncrement()) {
+                    for (int p = next.getAndIncrement(); p < pieces.size(); p = next.getAndIncrement()) {
+                        if (isOutdated.getAsBoolean()) {
+                            isGivenUp.set(true);
+                            break;
+                        }
                         int size = from.get(pieces.get(p).getKey(), room);
                         for (Entry entry : pieces.get(p).getValue()) {
                             int at = entry.place().folded();
@@ -611,6 +638,11 @@ public final class Shelf implements Closeable {
                 all.addAll(part.get());
             }
             all.sort(NEWEST_FIRST);
+            if (!isGivenUp.get()) {
+                synchronized (this) {
+                    lastFound = changes == state ? new Found(List.copyOf(terms), List.copyOf(all), state) : null;
+                }
+            }
             return all;
         } catch (ExecutionException e) {
             throw e.getCause() instanceof IOException io ? io : new IOException(e.getCause());
@@ -625,6 +657,8 @@ public final class Shelf implements Closeable {
     // ---- Writing anew
 
     private void compact() throws IOException {
+        changes++;
+        lastFound = null;
         int next = generation + 1;
         Files.deleteIfExists(file("letters", next));
         Files.deleteIfExists(file("text", next));
