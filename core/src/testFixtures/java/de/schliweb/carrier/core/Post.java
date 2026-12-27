@@ -74,7 +74,7 @@ public final class Post implements Closeable {
     public final Map<String, Box> boxes = new LinkedHashMap<>();
     public final List<String> commands = new CopyOnWriteArrayList<>();
     /** What it says it can. */
-    public volatile String abilities = "IMAP4rev1 AUTH=PLAIN IDLE ENABLE CONDSTORE QRESYNC MOVE UIDPLUS";
+    public volatile String abilities = "IMAP4rev1 AUTH=PLAIN IDLE ENABLE CONDSTORE QRESYNC MOVE UIDPLUS COMPRESS=DEFLATE";
     /** Letters it says NO to. */
     public final TreeSet<Long> broken = new TreeSet<>();
     /** Letters at which it hangs up, as Dovecot does. */
@@ -338,6 +338,11 @@ public final class Post implements Closeable {
                 continue;
             }
             switch (what) {
+                case "COMPRESS" -> {
+                    say(out, tag + " OK from here on");
+                    in = new BufferedInputStream(new java.util.zip.InflaterInputStream(in, new java.util.zip.Inflater(true)));
+                    out = new java.util.zip.DeflaterOutputStream(out, new java.util.zip.Deflater(-1, true), 1 << 14, true);
+                }
                 case "CAPABILITY" -> {
                     say(out, "* CAPABILITY " + abilities);
                     say(out, tag + " OK done");
@@ -480,6 +485,7 @@ public final class Post implements Closeable {
                 case "IDLE" -> {
                     say(out, "+ idling");
                     Box watched = open;
+                    OutputStream wire = out;
                     long before = told;
                     long[] now = {told};
                     boolean[] isOver = {false};
@@ -490,7 +496,7 @@ public final class Post implements Closeable {
                                 if (modSeq != seen) {
                                     seen = modSeq;
                                     now[0] = seen;
-                                    say(out, "* " + watched.letters.size() + " EXISTS");
+                                    say(wire, "* " + watched.letters.size() + " EXISTS");
                                 }
                                 wait(1000);
                             }

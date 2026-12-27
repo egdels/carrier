@@ -74,8 +74,8 @@ final class Imap implements Closeable {
     static volatile int timeout = 60_000;
 
     private final SSLSocket socket;
-    private final InputStream in;
-    private final OutputStream out;
+    private InputStream in;
+    private OutputStream out;
     private Set<String> can = Set.of();
     private int number;
     private long literalLimit = 64 << 20;
@@ -99,6 +99,7 @@ final class Imap implements Closeable {
             command("CAPABILITY", null);
             logIn(user, password);
             command("CAPABILITY", null);
+            compress();
             if (can.contains("QRESYNC") && can.contains("ENABLE")) {
                 command("ENABLE QRESYNC", null);
                 changesAreNews = true;
@@ -107,6 +108,26 @@ final class Imap implements Closeable {
             socket.close();
             throw e;
         }
+    }
+
+    /**
+     * From here on both sides press what they say, if the server can do that: heads and texts shrink to a third
+     * or less, files in letters by a quarter. Only after the login, so that the password is never pressed
+     * together with anything somebody else has written.
+     */
+    private void compress() throws IOException {
+        if (!can.contains("COMPRESS=DEFLATE")) {
+            return;
+        }
+        try {
+            command("COMPRESS DEFLATE", null);
+        } catch (Refused e) {
+            return; // then as it is
+        }
+        // What the server has sent after its OK is pressed already, and may lie in the buffer: so around that.
+        in = new BufferedInputStream(new java.util.zip.InflaterInputStream(in, new java.util.zip.Inflater(true), 1 << 14), 1 << 16);
+        out = new java.util.zip.DeflaterOutputStream(out, new java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true),
+                1 << 14, true);
     }
 
     private void logIn(String user, String password) throws IOException {

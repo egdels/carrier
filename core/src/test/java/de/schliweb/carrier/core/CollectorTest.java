@@ -254,7 +254,7 @@ public class CollectorTest {
             collector.letter(entry);
         }
         for (String command : post.commands) {
-            assertTrue(command, command.matches("CAPABILITY|AUTHENTICATE PLAIN|ENABLE QRESYNC|LIST .*|EXAMINE .*|IDLE"
+            assertTrue(command, command.matches("CAPABILITY|AUTHENTICATE PLAIN|COMPRESS DEFLATE|ENABLE QRESYNC|LIST .*|EXAMINE .*|IDLE"
                     + "|UID FETCH [0-9:*,]+ \\(UID (FLAGS RFC822.SIZE INTERNALDATE|BODY\\.PEEK\\[\\](<0\\.\\d+>)?)\\)"));
         }
         assertFalse(post.box("INBOX").letters.get(1L).flags.contains("Seen"));
@@ -367,9 +367,36 @@ public class CollectorTest {
         assertFalse(collector.shelf().entry(number("INBOX"), 6).is(Entry.UNREADABLE));
     }
 
+    /** Where the server can, both sides press what they say; where it cannot, or will not, all goes on as before. */
+    @Test
+    public void whatIsSaidIsPressedWhereTheServerCan() throws Exception {
+        long[] bytes = new long[2];
+        for (int i = 0; i < 2; i++) {
+            post.abilities = "IMAP4rev1 AUTH=PLAIN IDLE CONDSTORE MOVE UIDPLUS" + (i == 0 ? "" : " COMPRESS=DEFLATE");
+            post.boxes.clear();
+            put("INBOX", 1, 300);
+            folder.delete();
+            folder.create();
+            long before = post.sent.get();
+            post.commands.clear();
+            start(Post.PASSWORD);
+            waiting();
+            isTheSame();
+            bytes[i] = post.sent.get() - before;
+            assertEquals(i == 1, post.commands.contains("COMPRESS DEFLATE"));
+            // and what comes while it waits is heard as well
+            put("INBOX", 301, 301);
+            until("heard while waiting", () -> collector.shelf().count(number("INBOX")) == 301);
+            collector.close();
+        }
+        System.out.println("COMPRESS, 300 letters: " + bytes[1] + " instead of " + bytes[0] + " bytes");
+        assertTrue(bytes[1] + " instead of " + bytes[0], bytes[1] < bytes[0] / 2);
+    }
+
     /** Of a letter with a file the file is not fetched for the list; a long text still is, to its end. */
     @Test
     public void ofLargeLettersTheTextsComeAndNotTheFiles() throws Exception {
+        post.abilities = "IMAP4rev1 AUTH=PLAIN IDLE CONDSTORE MOVE UIDPLUS"; // not pressed: the same letters over and over would be next to nothing
         String file = "QUJD".repeat(19) + "\r\n";
         for (int i = 1; i <= 20; i++) {
             post.put("INBOX", ("Subject: Mit Datei " + i + "\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nSiehe Anhang " + i
