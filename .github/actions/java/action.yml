@@ -42,7 +42,8 @@ runs:
         fi
         mkdir "$temp/java"
         case "$url" in
-          *.zip) unzip -q "$archive" -d "$temp/java" ;;
+          # Windows' own tar reads a zip as well; the shell there has no unzip.
+          *.zip) "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$temp/java")" ;;
           *) tar -xzf "$archive" -C "$temp/java" ;;
         esac
         rm "$archive"
