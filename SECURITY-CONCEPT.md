@@ -116,8 +116,8 @@ there; who can, on a rooted or unlocked device, can do more than that.
 
 ## Cryptography at a glance
 
-Everything comes from the platform (Java on the computer, Android's own providers on the phone); the app brings no
-cryptography of its own and none from others.
+Nearly everything comes from the platform (Java on the computer, Android's own providers on the phone). OpenPGP
+alone is done with Bouncy Castle, which the app brings along. The app has no cryptography of its own.
 
 | For what | With what | Remarks |
 |---|---|---|
