@@ -83,7 +83,7 @@ final class Imap implements Closeable {
     private boolean asksFlags;
 
     Imap(String host, int port, String pin, String user, String password) throws IOException {
-        socket = Tls.connect(host, port, pin, 20_000);
+        socket = Tls.connect(host, port, pin, 20_000, plain -> below = plain);
         try {
             socket.setSoTimeout(timeout);
             in = new BufferedInputStream(socket.getInputStream(), 1 << 16);
@@ -464,9 +464,61 @@ final class Imap implements Closeable {
                 throw new IOException("the server's answer cannot be understood");
             }
         }
-        out.write(letter);
+        hand(letter);
         send("");
         finish(tag, null);
+    }
+
+    private static final int PIECE = 1 << 16;
+    private volatile java.net.Socket below;
+    private volatile long moved;
+    private volatile boolean isStuck;
+
+    /** A write does not end by itself when nobody takes it: somebody has to watch, as in {@link Smtp}. */
+    private void hand(byte[] letter) throws IOException {
+        moved = System.nanoTime();
+        Thread guard = new Thread(() -> {
+            try {
+                while (true) {
+                    Thread.sleep(Math.max(10, Math.min(1000, timeout / 4)));
+                    if (System.nanoTime() - moved > timeout * 1_000_000L) {
+                        isStuck = true;
+                        cut();
+                        return;
+                    }
+                }
+            } catch (InterruptedException e) {
+                // done
+            }
+        }, "appending guard");
+        guard.setDaemon(true);
+        guard.start();
+        try {
+            for (int at = 0; at < letter.length; at += PIECE) {
+                out.write(letter, at, Math.min(PIECE, letter.length - at));
+                moved = System.nanoTime();
+            }
+            out.flush();
+        } catch (IOException e) {
+            if (isStuck) {
+                throw (IOException) new SocketTimeoutException("the server does not take the letter").initCause(e);
+            }
+            throw e;
+        } finally {
+            guard.interrupt();
+        }
+    }
+
+    /** Ends at once whatever this line waits for, from another thread: also a write, which closing would wait for. */
+    void cut() {
+        try {
+            java.net.Socket plain = below;
+            if (plain != null) {
+                plain.close();
+            }
+        } catch (IOException e) {
+            // closed is closed
+        }
     }
 
     // ---- Sending

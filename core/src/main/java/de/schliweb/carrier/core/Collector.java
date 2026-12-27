@@ -1348,9 +1348,15 @@ public final class Collector implements Closeable {
     }
 
     private void append(String role, byte[] letter) throws IOException {
+        append(role, letter, imap -> { });
+    }
+
+    /** @param line is told each connection before the letter goes over it */
+    private void append(String role, byte[] letter, java.util.function.Consumer<Imap> line) throws IOException {
         Shelf.Folder to = make(role);
         boolean isGone = false;
         try (Imap imap = connect()) {
+            line.accept(imap);
             try {
                 imap.append(to.name(), letter, role.equals("drafts"));
             } catch (Imap.Refused e) {
@@ -1364,6 +1370,7 @@ public final class Collector implements Closeable {
         if (isGone) { // deleted elsewhere, and not noticed here yet
             Shelf.Folder other = make(role);
             try (Imap imap = connect()) {
+                line.accept(imap);
                 imap.append(other.name(), letter, role.equals("drafts"));
             }
         }
@@ -1459,7 +1466,7 @@ public final class Collector implements Closeable {
     /**
      * Ends the sending of this letter, from another thread; does not wait. {@link #send} then fails with
      * {@link Smtp.Stopped} if the letter was not handed over whole, and with {@link Smtp.Unsure} if it was.
-     * Once it is sent, nothing happens.
+     * Once it is sent, what ends is the keeping of its copy, with {@link NoCopy}.
      */
     public void stopSending(String id) {
         stopped.add(id);
@@ -1467,11 +1474,22 @@ public final class Collector implements Closeable {
         if (smtp != null) {
             smtp.stop();
         }
+        Imap copy = copying.get(id);
+        if (copy != null) {
+            copy.cut(); // the letter is sent by then: what ends is the keeping of its copy, which says so
+        }
     }
+
+    private final java.util.Map<String, Imap> copying = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Puts the copy of a letter that was sent into the folder for that, and makes one if there is none. */
     public void copy(Draft draft, String id) throws IOException {
-        append("sent", draft.message(id, java.time.Instant.now(), true, sealer, false));
+        byte[] message = draft.message(id, java.time.Instant.now(), true, sealer, false);
+        try {
+            append("sent", message, imap -> copying.put(id, imap));
+        } finally {
+            copying.remove(id);
+        }
         refresh();
     }
 

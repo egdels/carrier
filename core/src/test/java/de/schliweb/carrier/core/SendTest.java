@@ -127,6 +127,62 @@ public class SendTest {
         assertEquals(List.of(), Draft.forward(letter, ME, "").to());
     }
 
+    /** The copy is written like the letter: a server that takes none of it must not hold the window for ever. */
+    @Test
+    public void aCopyTheServerDoesNotTakeIsGivenUpAndCanBeStopped() throws Exception {
+        office.abilities = "AUTH PLAIN"; // no limit for the size
+        post.put("INBOX", "Subject: x\n\nx", "", Instant.now());
+        post.box("Sent Items");
+        byte[] much = new byte[20_000_000]; // more than the system keeps on the way
+        new java.util.Random(1).nextBytes(much);
+        int before = Imap.timeout;
+        try (Collector collector = new Collector(account(), Post.PASSWORD, folder.newFolder().toPath(), new byte[32],
+                letters -> letters.stream().map(Digest::of).toList(), new Collector.Listener() {
+                    @Override
+                    public void state(Collector.State state) {}
+
+                    @Override
+                    public void changed() {}
+                })) {
+            collector.start();
+            until(() -> collector.state().doing() == Collector.Doing.WAITING);
+            Draft draft = new Draft(ME, Draft.addresses("a@example.org"), List.of(), List.of(), "Viel", "Text", "", List.of(),
+                    List.of(new Draft.File("viel.bin", "application/octet-stream", much)));
+            post.takesNothing = true;
+            // Nobody says stop: it is given up when nothing moves for as long as an answer may take.
+            Imap.timeout = 400;
+            String first = Draft.newId(ME);
+            long start = System.nanoTime();
+            Collector.NoCopy given = assertThrows(Collector.NoCopy.class, () -> collector.send(draft, first));
+            assertTrue(String.valueOf(given.getCause()), given.getCause() instanceof java.net.SocketTimeoutException);
+            assertTrue("soon", System.nanoTime() - start < 30_000_000_000L);
+            assertEquals("sent all the same", 1, office.taken.size());
+            // Somebody says stop while the copy hangs.
+            Imap.timeout = 600_000;
+            String second = Draft.newId(ME);
+            int appends = (int) post.commands.stream().filter(c -> c.startsWith("APPEND")).count();
+            Thread stopping = new Thread(() -> {
+                try {
+                    until(() -> post.commands.stream().filter(c -> c.startsWith("APPEND")).count() > appends);
+                    Thread.sleep(500);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                collector.stopSending(second);
+            });
+            stopping.start();
+            start = System.nanoTime();
+            assertThrows(Collector.NoCopy.class, () -> collector.send(draft, second));
+            assertTrue("at once", System.nanoTime() - start < 30_000_000_000L);
+            assertEquals(2, office.taken.size());
+            stopping.join();
+            assertEquals(0, post.box("Sent Items").letters.size());
+        } finally {
+            Imap.timeout = before;
+            post.takesNothing = false;
+        }
+    }
+
     private void whole(String abilities) throws Exception {
         office.abilities = abilities;
         post.put("INBOX", "Subject: x\n\nx", "", Instant.now());

@@ -73,6 +73,8 @@ public final class Post implements Closeable {
     public final java.util.Set<Long> silent = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** It has trouble with every letter for the moment. */
     public volatile boolean isInTrouble;
+    /** Says that a letter may be put in, and then takes none of it. */
+    public volatile boolean takesNothing;
     public volatile int logins;
     /** It does what begins like this, and is gone before it says so. */
     public volatile String hangsUpAfter;
@@ -501,6 +503,9 @@ public final class Post implements Closeable {
                     }
                     int size = Integer.parseInt(line.replaceAll(".*\\{(\\d+)\\}$", "$1"));
                     say(out, "+ go on");
+                    while (takesNothing && !isClosed) {
+                        Thread.sleep(20);
+                    }
                     byte[] raw = in.readNBytes(size);
                     line(in);
                     put(words.get(2), raw, line.replaceAll(".*\\((.*)\\).*", "$1"), Instant.now());
