@@ -760,9 +760,17 @@ public class ScreenTest {
                 && all().contains(Ui.fingerprint(desk.keys().ownKeys().get(0).fingerprint())));
         byte[] karls = file("karl-public.asc");
         byte[] notTheirs = file("karl-secret.asc");
-        new Thread(() -> main.keepKey(notTheirs, false, "")).start();
+        new Thread(() -> main.offerKey(notTheirs)).start();
         until("nobody's private key", () -> app.getString(R.string.keys_refused_private).equals(text("keys-said")));
-        new Thread(() -> main.keepKey(karls, false, "")).start();
+        // whom the key names is asked about first: from then on it is their key
+        new Thread(() -> main.offerKey(karls)).start();
+        answer(android.content.DialogInterface.BUTTON_NEGATIVE);
+        assertEquals("not taken without a yes", 0, desk.keys().otherKeys().size());
+        new Thread(() -> main.offerKey(karls)).start();
+        until("asked whose it is", () -> Asking.last() != null && Asking.last().getWindow().getDecorView().findViewWithTag("keys-take-for") != null);
+        assertEquals(app.getString(R.string.keys_take_for, "karl@example.org"),
+                onMain(() -> ((TextView) Asking.last().getWindow().getDecorView().findViewWithTag("keys-take-for")).getText().toString()));
+        answer(android.content.DialogInterface.BUTTON_POSITIVE);
         until("taken as well", () -> app.getString(R.string.keys_taken).equals(text("keys-said")) && all().contains("karl@example.org"));
         buildAnew(); // nothing of that is lost with the screen
         assertEquals(1, desk.keys().otherKeys().size());

@@ -2227,7 +2227,46 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 keysSay(getString(R.string.keys_toolarge));
                 return;
             }
-            keepKey(read, isOwn, "");
+            if (isOwn) {
+                keepKey(read, true, "");
+            } else {
+                offerKey(read);
+            }
+        });
+    }
+
+    /** Not on the screen's thread. Before a key of somebody else is kept: whom it names, since from then on it is the key of all of them. */
+    void offerKey(byte[] file) {
+        List<de.schliweb.carrier.pgp.Pgp.Key> offered;
+        try {
+            offered = de.schliweb.carrier.pgp.Keys.offered(file);
+        } catch (de.schliweb.carrier.pgp.Keys.Refused e) {
+            keysSay(getString(e.problem == de.schliweb.carrier.pgp.Keys.Problem.PRIVATE ? R.string.keys_refused_private : R.string.keys_refused_not_a_key));
+            return;
+        }
+        runOnUiThread(() -> {
+            if (isDestroyed()) {
+                return;
+            }
+            LinearLayout words = Ui.column(this);
+            Ui.pad(words, 24);
+            for (de.schliweb.carrier.pgp.Pgp.Key key : offered) {
+                words.addView(Ui.text(this, key.users().isEmpty() ? getString(R.string.keys_nouser) : String.join("\n", key.users()), false), Ui.wide(this, 8));
+                words.addView(Ui.text(this, Ui.fingerprint(key.fingerprint()), true), Ui.wide());
+            }
+            List<String> named = de.schliweb.carrier.pgp.Keys.addresses(offered);
+            TextView counts = Ui.text(this, named.isEmpty() ? getString(R.string.keys_take_nobody)
+                    : getString(R.string.keys_take_for, String.join(", ", named)), false);
+            counts.setTag("keys-take-for");
+            words.addView(counts, Ui.wide(this, 12));
+            words.addView(Ui.text(this, getString(R.string.keys_hint), true), Ui.wide(this, 8));
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(words);
+            AlertDialog asked = new Asking(this).setTitle(R.string.keys_take_title).setView(scroll)
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.keys_take_yes, (dialog, which) -> Carrier.WORK.execute(() -> keepKey(file, false, ""))).create();
+            asked.setCanceledOnTouchOutside(false);
+            asked.show();
         });
     }
 

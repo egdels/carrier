@@ -286,8 +286,13 @@ class Dialogs {
                     File chosen = pick(text("keys.others.take"), dialog.getDialogPane().getScene().getWindow());
                     if (chosen != null) {
                         try {
-                            desk.keepOtherKeys(keyFile(chosen));
-                            tell(said, text("keys.taken"), false);
+                            byte[] file = keyFile(chosen);
+                            if (takes(Keys.offered(file))) {
+                                desk.keepOtherKeys(file);
+                                tell(said, text("keys.taken"), false);
+                            } else {
+                                tell(said, "", false);
+                            }
                         } catch (Keys.Refused refused) {
                             tell(said, refused(refused.problem), true);
                         } catch (IOException problem) {
@@ -314,6 +319,21 @@ class Dialogs {
             case WRONG_PASSWORD -> text("keys.refused.wrong_password");
             case CANNOT_DECRYPT -> text("keys.refused.cannot_decrypt");
         };
+    }
+
+    /** Before a key of somebody else is kept: whom it names, since from then on it is the key of all of them. */
+    private boolean takes(List<de.schliweb.carrier.pgp.Pgp.Key> offered) {
+        List<Node> content = new java.util.ArrayList<>();
+        for (de.schliweb.carrier.pgp.Pgp.Key key : offered) {
+            Label users = words(key.users().isEmpty() ? text("keys.nouser") : String.join("\n", key.users()));
+            content.add(new VBox(2, users, words(fingerprint(key.fingerprint()), "mono", "quiet")));
+        }
+        List<String> named = Keys.addresses(offered);
+        Label counts = words(named.isEmpty() ? text("keys.take.nobody") : text("keys.take.for", String.join(", ", named)));
+        counts.setId("keys-take-for");
+        content.add(counts);
+        content.add(words(text("keys.hint"), "quiet"));
+        return ask(text("keys.take.title"), text("keys.take.yes"), content.toArray(Node[]::new));
     }
 
     /** No key is that large; a file picked by mistake may be. */

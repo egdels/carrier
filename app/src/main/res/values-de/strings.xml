@@ -252,6 +252,10 @@
     <string name="keys_others_none">Keine. Ohne sie lassen sich Signaturen nicht prüfen.</string>
     <string name="keys_others_take">Öffentlichen Schlüssel aus Datei einlesen …</string>
     <string name="keys_taken">Der Schlüssel ist aufgenommen. Signaturen damit werden ab jetzt geprüft.</string>
+    <string name="keys_take_title">Diesen Schlüssel aufnehmen?</string>
+    <string name="keys_take_yes">Aufnehmen</string>
+    <string name="keys_take_for">Er ist danach der Schlüssel von: %1$s. Mails an diese Adressen werden für ihn verschlüsselt, und was er signiert, gilt als von ihnen.</string>
+    <string name="keys_take_nobody">Er nennt keine Adresse: Für ihn wird nichts verschlüsselt, nur seine Signaturen werden geprüft.</string>
     <string name="keys_hint">Ein Schlüssel sagt, wen er nennt; jeder kann einen mit beliebigem Namen erzeugen. Vergleichen Sie den Fingerabdruck mit dem Besitzer, zum Beispiel am Telefon, bevor Sie sich darauf verlassen.</string>
     <string name="keys_forget">Vergessen</string>
     <string name="keys_forget_which">Schlüssel von %1$s vergessen</string>

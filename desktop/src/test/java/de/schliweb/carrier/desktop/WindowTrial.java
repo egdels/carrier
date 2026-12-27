@@ -895,7 +895,16 @@ public class WindowTrial {
             picked = own;
             ((Button) find(dialog, "keys-others")).fire();
             assertTrue(label(dialog, "keys-said").getText(), label(dialog, "keys-said").getText().contains("privaten Schl\u00fcssel"));
+            // whom the key names is asked about first: from then on it is their key
             picked = other;
+            nextNo();
+            ((Button) find(dialog, "keys-others")).fire();
+            assertTrue("not taken without a yes", all(dialog.getDialogPane()).stream().noneMatch(n -> n instanceof Label l && l.getText().contains("karl@example.org")));
+            next(asked -> {
+                assertTrue(label(asked, "keys-take-for").getText(), label(asked, "keys-take-for").getText().contains("der Schl\u00fcssel von: karl@example.org."));
+                assertTrue(all(asked.getDialogPane()).stream().anyMatch(n -> n instanceof Label l && l.getText().equals("4111 243B 1552 EAAD 016B 4BE9 346C 8811 CB0B 47C0")));
+                picture("pgp-take", asked);
+            });
             ((Button) find(dialog, "keys-others")).fire();
             List<String> lines = all(dialog.getDialogPane()).stream().filter(n -> n instanceof Label).map(n -> ((Label) n).getText()).toList();
             assertTrue(lines.toString(), lines.contains("Erika Musterfrau <erika@example.org>"));

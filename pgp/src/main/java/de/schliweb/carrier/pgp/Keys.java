@@ -363,6 +363,28 @@ public final class Keys {
         keyring.keep(own, keyring.others());
     }
 
+    /**
+     * The public keys in a file somebody chose, to be shown before they are kept: a key names whom it likes,
+     * and from then on it is the key of all of them.
+     */
+    public static List<Pgp.Key> offered(byte[] file) throws Refused {
+        List<Pgp.Key> all;
+        try {
+            all = Pgp.keys(file);
+        } catch (Pgp.Refused e) {
+            throw new Refused(Problem.NOT_A_KEY);
+        }
+        if (all.stream().anyMatch(Pgp.Key::isSecret)) {
+            throw new Refused(Problem.PRIVATE);
+        }
+        return all;
+    }
+
+    /** The addresses these keys would be the keys of. */
+    public static List<String> addresses(List<Pgp.Key> keys) {
+        return keys.stream().flatMap(key -> named(key).stream()).distinct().toList();
+    }
+
     /** Adds the public keys of others; one that is known already is replaced. */
     public synchronized void keepOtherKeys(byte[] file) throws IOException, Refused {
         try {
