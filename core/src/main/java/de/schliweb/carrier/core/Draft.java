@@ -239,7 +239,7 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
         if (withBcc) {
             people(head, "Bcc", bcc);
         }
-        head.append("Subject: ").append(words(Clean.line(subject))).append("\r\n");
+        head.append("Subject: ").append(words(Clean.line(subject), "Subject: ".length())).append("\r\n");
         head.append("Message-ID: ").append(ids(id).get(0)).append("\r\n");
         ids(answered).stream().limit(1).forEach(one -> head.append("In-Reply-To: ").append(one).append("\r\n"));
         List<String> before = references.stream().filter(one -> ID.matcher(one).matches()).toList();
@@ -333,13 +333,14 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
         if (all.isEmpty()) {
             return;
         }
+        int used = name.length() + 2;
         head.append(name).append(": ").append(String.join(",\r\n ", all.stream().map(one -> {
             String who = Clean.line(one.name());
             String address = exact(one.address());
             if (address.isEmpty()) { // not finished yet: only in drafts, others are not sent
-                return words(Clean.line((who + " " + one.address()).strip()).replaceAll("[<>,;:\"()@]", " "));
+                return words(Clean.line((who + " " + one.address()).strip()).replaceAll("[<>,;:\"()@]", " "), used);
             }
-            return who.isEmpty() ? address : (isPlain(who) ? '"' + who.replace("\\", "\\\\").replace("\"", "\\\"") + '"' : words(who))
+            return who.isEmpty() ? address : (isAscii(who) ? '"' + folded(who.replace("\\", "\\\\").replace("\"", "\\\""), used + 1) + '"' : words(who, used))
                     + "\r\n <" + address + '>';
         }).toList())).append("\r\n");
     }
@@ -348,18 +349,48 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
         return text.length() <= 60 && !text.contains("=?") && text.chars().allMatch(c -> c >= ' ' && c < 0x7F);
     }
 
-    /** As it is if it is short ASCII, else in encoded words (RFC 2047), none of which cuts a sign in two. */
-    static String words(String text) {
-        if (isPlain(text)) {
-            return text;
+    /** What can stand in a header as it is, however long: it is {@link #folded}. One word without end cannot. */
+    private static boolean isAscii(String text) {
+        return !text.contains("=?") && text.chars().allMatch(c -> c >= ' ' && c < 0x7F)
+                && java.util.Arrays.stream(text.split(" ")).allMatch(word -> word.length() <= 200);
+    }
+
+    /** With a new line in place of a space wherever a line would get longer than 76 signs. */
+    private static String folded(String text, int used) {
+        StringBuilder out = new StringBuilder();
+        int length = used;
+        for (String word : text.split(" ", -1)) {
+            if (out.length() > 0) {
+                boolean isNext = length + 1 + word.length() > 76 && !word.isEmpty();
+                out.append(isNext ? "\r\n " : " ");
+                length = isNext ? 0 : length;
+                length++;
+            }
+            out.append(word);
+            length += word.length();
+        }
+        return out.toString();
+    }
+
+    /**
+     * As it is if it is ASCII, with lines of 76 signs at most, else in encoded words (RFC 2047), none of which
+     * cuts a sign in two. Only what needs it is encoded: spam filters count a long plain subject in base64.
+     *
+     * @param used how much of the first line is taken already
+     */
+    static String words(String text, int used) {
+        if (isAscii(text)) {
+            return folded(text, used);
         }
         StringBuilder out = new StringBuilder();
         StringBuilder word = new StringBuilder();
         int bytes = 0;
+        // "=?utf-8?B?" and "?=" are twelve signs, and three bytes become four.
+        int first = Math.max(3, Math.min(42, (76 - used - 12) / 4 * 3));
         for (int i = 0; i <= text.length();) {
             int sign = i < text.length() ? text.codePointAt(i) : -1;
             int size = sign < 0 ? 0 : new String(Character.toChars(sign)).getBytes(StandardCharsets.UTF_8).length;
-            if (bytes > 0 && (sign < 0 || bytes + size > 42)) {
+            if (bytes > 0 && (sign < 0 || bytes + size > (out.length() == 0 ? first : 42))) {
                 out.append(out.length() == 0 ? "" : "\r\n ").append("=?utf-8?B?")
                         .append(Base64.getEncoder().encodeToString(word.toString().getBytes(StandardCharsets.UTF_8))).append("?=");
                 word.setLength(0);

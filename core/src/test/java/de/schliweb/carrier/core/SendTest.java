@@ -304,4 +304,30 @@ public class SendTest {
         assertThrows(Tls.Unknown.class, () -> Smtp.check(strange, Post.PASSWORD));
         assertEquals("nothing was said", List.of(), office.commands);
     }
+
+    /** Only what needs it is encoded, and no line of the head is longer than 76 signs. */
+    @Test
+    public void aLongSubjectStaysReadableAndNoLineIsTooLong() throws Exception {
+        String plain = "Protokoll der Sitzung vom Montag, mit allen Anlagen und den Anmerkungen aus der Runde danach, bitte lesen";
+        String umlauts = "Gr\u00fc\u00dfe aus K\u00f6ln und eine ganze Reihe weiterer W\u00f6rter, damit es \u00fcber mehrere Zeilen geht \ud83d\ude00 Ende";
+        Address longNamed = new Address("Abteilung fuer besonders lange Namen und Bezeichnungen in der Verwaltung, Zimmer 12", "amt@example.org");
+        for (String subject : List.of(plain, umlauts, "kurz", "x".repeat(150), "a  b", "Re: =?utf-8?Q?nicht_so?= gemeint")) {
+            Draft draft = new Draft(ME, List.of(longNamed, new Address("J\u00fcrgen " + "M\u00fcller ".repeat(8), "j@example.org")),
+                    List.of(), List.of(), subject, "Text", "", List.of(), List.of());
+            String message = new String(draft.message("<1@example.org>", java.time.Instant.now(), false, null, false), StandardCharsets.UTF_8);
+            String head = message.substring(0, message.indexOf("\r\n\r\n"));
+            for (String line : head.split("\r\n")) {
+                assertTrue(line.length() + ": " + line, line.length() <= 76 || subject.startsWith("xxx") && line.length() < 998);
+            }
+            Letter read = Letter.open(message.getBytes(StandardCharsets.UTF_8)).letter();
+            assertEquals(Clean.line(subject), read.subject());
+            assertEquals(longNamed, read.to().get(0));
+            assertEquals(2, read.to().size());
+            if (subject.equals(plain)) {
+                assertTrue(head, head.contains("Subject: Protokoll der Sitzung"));
+                assertFalse(head, head.contains("=?utf-8?B?UHJvdG9rb2xs"));
+                assertTrue(head, head.contains("\"Abteilung fuer"));
+            }
+        }
+    }
 }
