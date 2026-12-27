@@ -67,6 +67,8 @@ public final class Post implements Closeable {
     public final TreeSet<Long> broken = new TreeSet<>();
     /** Letters at which it hangs up, as Dovecot does. */
     public final TreeSet<Long> deadly = new TreeSet<>();
+    /** Letters that are listed, but left out when their text is asked for, without a word. */
+    public final java.util.Set<Long> silent = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** It has trouble with every letter for the moment. */
     public volatile boolean isInTrouble;
     public volatile int logins;
@@ -404,6 +406,9 @@ public final class Post implements Closeable {
                                 if (line.contains("BODY") && (isInTrouble || broken.contains(one.getKey()))) {
                                     isRefused = true;
                                     break;
+                                }
+                                if (line.contains("BODY") && silent.contains(one.getKey())) {
+                                    continue;
                                 }
                                 fetch(all, number, one.getKey(), one.getValue(), line);
                             }

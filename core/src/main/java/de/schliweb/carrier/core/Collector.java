@@ -662,6 +662,7 @@ public final class Collector implements Closeable {
                         try {
                             imap.fetchPieces(String.valueOf(seen.uid()), PIECE, heard);
                         } catch (Imap.Refused x) {
+                            batch.remove(seen.uid());
                             letters.add(seen);
                             bodies.add(new byte[0]);
                         }
@@ -672,6 +673,12 @@ public final class Collector implements Closeable {
                     before = null;
                     store(folder.number(), letters, bodies, isNews, isAgain); // those that came before
                     throw e;
+                }
+                // Some servers leave a letter out and say that all went well. It was listed, so it is there: it
+                // is shown as one that could not be had, and asked for again later, like one that was refused.
+                for (Seen seen : batch.values()) {
+                    letters.add(seen);
+                    bodies.add(new byte[0]);
                 }
                 finish(before); // one batch is read while the next one comes, not more
                 before = storing.submit(() -> {

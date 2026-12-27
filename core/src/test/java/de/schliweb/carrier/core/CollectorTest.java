@@ -670,6 +670,25 @@ public class CollectorTest {
         assertEquals(count, collector.shelf().count(number("INBOX")));
     }
 
+    /** Some servers leave a letter out of their answer and say that all went well. It is there all the same. */
+    @Test
+    public void aLetterLeftOutWithoutAWordIsShownAndComesLater() throws Exception {
+        put("INBOX", 1, 10);
+        post.silent.add(5L);
+        start(Post.PASSWORD);
+        waiting();
+        assertEquals(10, collector.shelf().count(number("INBOX")));
+        assertTrue(collector.shelf().entry(number("INBOX"), 5).is(Entry.UNREADABLE));
+        assertFalse(collector.shelf().entry(number("INBOX"), 6).is(Entry.UNREADABLE));
+        post.silent.clear();
+        Collector.again = 0;
+        collector.close();
+        start(Post.PASSWORD);
+        waiting();
+        isTheSame();
+        assertFalse(collector.shelf().entry(number("INBOX"), 5).is(Entry.UNREADABLE));
+    }
+
     @Test
     public void lettersNotHandedOutForAWhileComeLater() throws Exception {
         put("INBOX", 1, 20);
