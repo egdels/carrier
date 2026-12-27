@@ -161,6 +161,7 @@ public record Address(String name, String address) {
     /**
      * The address as it is shown. A server's name with letters of another writing than the Latin one, or of
      * two at once, can look exactly like a known one: it is shown the way the net spells it, with "xn--".
+     * So is one with Latin letters no language of Europe writes, such as those for sounds: "\u0251" is not "a".
      * Names with umlauts and the like stay as they are.
      */
     static String plain(String address) {
@@ -170,8 +171,8 @@ public record Address(String name, String address) {
             return address;
         }
         boolean isLatin = host.codePoints().allMatch(c -> {
-            Character.UnicodeScript in = Character.UnicodeScript.of(c);
-            return in == Character.UnicodeScript.LATIN || c < 128;
+            // Latin-1 and Latin Extended-A: what the languages of Europe are written with.
+            return c < 128 || c >= 0xC0 && c <= 0x17F && c != 0xD7 && c != 0xF7;
         });
         if (isLatin) {
             return address;

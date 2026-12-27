@@ -54,6 +54,29 @@ public class SenderTest {
         assertTrue(new Address("", "x@\u0440\u0430\u0441\u0441\u0430.com").toString().startsWith("x@xn--"));
     }
 
+    /** Latin is more than the letters of the languages here: some of the others look just like them. */
+    @Test
+    public void lettersThatOnlyLookLikeOursAreShownAsTheNetSpellsThem() {
+        assertTrue(new Address("", "x@p\u0251ypal.com").toString(), new Address("", "x@p\u0251ypal.com").toString().startsWith("x@xn--"));
+        assertTrue(new Address("", "x@\u0180ank.example").toString().startsWith("x@xn--"));
+        assertEquals("x@stra\u00dfe.example", new Address("", "x@stra\u00dfe.example").toString());
+        assertEquals("x@\u0142\u00f3d\u017a.example", new Address("", "x@\u0142\u00f3d\u017a.example").toString());
+    }
+
+    /** What cannot be seen does not stay in a name, and no name is a device of Windows. */
+    @Test
+    public void whatIsNotSeenAndWhatWindowsTakesForADevice() {
+        assertEquals("Bank", Clean.line("B\u034Fa\uFE00n\u180Bk\u17B4\u17B5\u180F"));
+        assertEquals("Bank", Clean.line("Ba" + new String(Character.toChars(0x1D173)) + "nk" + new String(Character.toChars(0x1BCA0))));
+        assertEquals("an emoji keeps what makes it one", "\u2764\uFE0F", Clean.line("\u2764\uFE0F"));
+        assertEquals("_CON .txt", Clean.fileName("CON .txt"));
+        assertEquals("_COM\u00b9.txt", Clean.fileName("COM\u00b9.txt"));
+        assertEquals("_conin$", Clean.fileName("conin$"));
+        assertEquals("_LPT\u00b3.tar.gz", Clean.fileName("LPT\u00b3.tar.gz"));
+        assertEquals("Konto.txt", Clean.fileName("Konto.txt"));
+        assertEquals("comet.txt", Clean.fileName("comet.txt"));
+    }
+
     /** Every part of an answer has its limit, and so have all of them together. */
     @Test
     public void anAnswerOfVeryManyPartsIsNotReadToTheEnd() throws Exception {

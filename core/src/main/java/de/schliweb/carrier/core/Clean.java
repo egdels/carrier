@@ -45,8 +45,10 @@ public final class Clean {
                     if (Character.isHighSurrogate(c) && i + 1 < text.length()
                             && Character.isLowSurrogate(text.charAt(i + 1))) {
                         int whole = Character.toCodePoint(c, text.charAt(++i));
-                        // U+E0000 and on: tags, a second text nobody sees
-                        if (whole < 0xE0000 || whole > 0xE0FFF) {
+                        // U+E0000 and on: tags, a second text nobody sees; and signs for music and shorthand that
+                        // only say how others are to be drawn
+                        if ((whole < 0xE0000 || whole > 0xE0FFF) && (whole < 0x1D173 || whole > 0x1D17A)
+                                && (whole < 0x1BCA0 || whole > 0x1BCA3)) {
                             out.appendCodePoint(whole);
                         }
                     } else {
@@ -64,6 +66,10 @@ public final class Clean {
         return c < 0x20
                 || c >= 0x7F && c < 0xA0
                 || c == 0xAD
+                || c == 0x034F
+                || c == 0x17B4 || c == 0x17B5
+                || c >= 0x180B && c <= 0x180D || c == 0x180F
+                || c >= 0xFE00 && c <= 0xFE0D // not the two after them: they say whether a sign is drawn as an emoji
                 || c == 0x061C
                 || c == 0x180E
                 || c == 0x115F || c == 0x1160 || c == 0x3164 || c == 0xFFA0 // nothing, as wide as a sign
@@ -100,8 +106,9 @@ public final class Clean {
             }
             clean = clean.substring(0, cut).strip() + end;
         }
-        String first = clean.contains(".") ? clean.substring(0, clean.indexOf('.')) : clean;
-        if (first.matches("(?i)con|prn|aux|nul|com[0-9]|lpt[0-9]")) { // devices on Windows
+        // Devices on Windows, which also takes the small raised digits for digits and ignores spaces at the end.
+        String first = (clean.contains(".") ? clean.substring(0, clean.indexOf('.')) : clean).strip();
+        if (first.matches("(?i)con|prn|aux|nul|conin\\$|conout\\$|(com|lpt)[0-9\u00b9\u00b2\u00b3]")) {
             clean = "_" + clean;
         }
         return clean.isEmpty() ? "attachment" : clean;
