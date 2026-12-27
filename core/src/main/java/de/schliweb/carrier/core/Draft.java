@@ -324,7 +324,8 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
             if (type.toLowerCase(Locale.ROOT).startsWith("text/")) { // the reader would take it for ASCII
                 type = isUtf8(file.content()) ? type + "; charset=utf-8" : "application/octet-stream";
             }
-            out.writeBytes(ascii("\r\n--" + boundary + "\r\nContent-Type: " + type + "\r\nContent-Disposition: attachment"
+            out.writeBytes(ascii("\r\n--" + boundary + "\r\nContent-Type: " + type + typeName(Clean.fileName(file.name()))
+                    + "\r\nContent-Disposition: attachment"
                     + fileName(Clean.fileName(file.name())) + "\r\nContent-Transfer-Encoding: base64\r\n\r\n"));
             out.writeBytes(Base64.getMimeEncoder().encode(file.content()));
         }
@@ -420,6 +421,16 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
             i += Character.charCount(sign);
         }
         return out.toString();
+    }
+
+    /**
+     * The name once more beside the kind, where it stood before RFC 2231: some programs look only there, and show
+     * a file without a name otherwise. With other signs than ASCII in encoded words, which the rules do not
+     * allow between quotes and everybody reads.
+     */
+    private static String typeName(String name) {
+        int used = " name=\"".length();
+        return ";\r\n name=\"" + (isAscii(name) ? folded(name.replace("\\", "\\\\").replace("\"", "\\\""), used) : words(name, used)) + '"';
     }
 
     /** RFC 2231, in pieces if it is long. */

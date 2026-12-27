@@ -131,8 +131,8 @@ public class ReviewTest {
     public void whatIsSentSaysWhatItIs() {
         String all = sent(draft("a@example.org", "", "x", new Draft.File("a.txt", "text/plain", "ä".getBytes(StandardCharsets.UTF_8)),
                 new Draft.File("b.txt", "text/plain", new byte[] {(byte) 0xE4})));
-        assertTrue(all.contains("Content-Type: text/plain; charset=utf-8\r\nContent-Disposition: attachment;\r\n filename=\"a.txt\""));
-        assertTrue(all.contains("Content-Type: application/octet-stream\r\nContent-Disposition: attachment;\r\n filename=\"b.txt\""));
+        assertTrue(all.contains("Content-Type: text/plain; charset=utf-8;\r\n name=\"a.txt\"\r\nContent-Disposition: attachment;\r\n filename=\"a.txt\""));
+        assertTrue(all.contains("Content-Type: application/octet-stream;\r\n name=\"b.txt\"\r\nContent-Disposition: attachment;\r\n filename=\"b.txt\""));
         assertTrue(sent(draft("", "b@example.org", "x")).contains("To: undisclosed-recipients:;\r\n"));
         assertFalse(sent(draft("a@example.org", "b@example.org", "x")).contains("undisclosed"));
         assertEquals(List.of(), Address.list("undisclosed-recipients:;"));

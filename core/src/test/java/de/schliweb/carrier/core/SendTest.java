@@ -183,6 +183,29 @@ public class SendTest {
         }
     }
 
+    /** Some programs know a file's name only from the old place for it, beside its kind. */
+    @Test
+    public void aFileIsNamedInTheOldPlaceAsWell() throws Exception {
+        String long1 = "Übersicht der Kosten für das dritte Quartal, vorläufige Fassung mit Anmerkungen.pdf";
+        Draft draft = new Draft(ME, List.of(ME), List.of(), List.of(), "x", "x", "", List.of(),
+                List.of(new Draft.File(long1, "application/pdf", new byte[10]), new Draft.File("a b c.txt", "text/plain", "x".getBytes(StandardCharsets.UTF_8)),
+                        new Draft.File("einfach.txt", "text/plain", "x".getBytes(StandardCharsets.UTF_8))));
+        String raw = new String(draft.message(Draft.newId(ME), Instant.EPOCH, false), StandardCharsets.US_ASCII);
+        assertTrue(raw, raw.contains("Content-Type: application/pdf;\r\n name=\"=?utf-8?B?"));
+        assertTrue(raw, raw.contains("Content-Type: text/plain; charset=utf-8;\r\n name=\"a b c.txt\""));
+        assertTrue(raw, raw.contains(" name=\"einfach.txt\""));
+        for (String line : raw.substring(0, raw.lastIndexOf("Content-Transfer-Encoding: base64")).split("\r\n")) {
+            assertTrue(line, line.length() <= 76);
+        }
+        // Read without the newer place, as such a program does.
+        String old = raw.replaceAll("Content-Disposition: attachment;(\r\n [^\r]*)+", "Content-Disposition: attachment");
+        assertFalse(old.contains("filename"));
+        Letter letter = Letter.open(old.getBytes(StandardCharsets.US_ASCII)).letter();
+        assertEquals(List.of(long1, "a b c.txt", "einfach.txt"), letter.attachments().stream().map(Letter.Attachment::name).toList());
+        assertEquals(List.of(long1, "a b c.txt", "einfach.txt"),
+                Letter.open(raw.getBytes(StandardCharsets.US_ASCII)).letter().attachments().stream().map(Letter.Attachment::name).toList());
+    }
+
     private void whole(String abilities) throws Exception {
         office.abilities = abilities;
         post.put("INBOX", "Subject: x\n\nx", "", Instant.now());
