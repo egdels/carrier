@@ -36,6 +36,7 @@ public class CollectorTest {
     public void close() throws IOException {
         Collector.again = 9 * 60_000;
         Collector.inboxEvery = 60_000;
+        Collector.idle = 2 * 60_000;
         if (collector != null) {
             collector.close();
         }
@@ -670,6 +671,27 @@ public class CollectorTest {
 
     private void isThere(int count) {
         assertEquals(count, collector.shelf().count(number("INBOX")));
+    }
+
+    /** A router forgets a line that was quiet for long: nothing is closed, and nothing comes any more. */
+    @Test
+    public void aLineThatDiedWithoutAWordIsNoticedSoon() throws Exception {
+        int before = Imap.timeout;
+        Imap.timeout = 2000;
+        Collector.idle = 300;
+        try {
+            put("INBOX", 1, 2);
+            start(Post.PASSWORD);
+            waiting();
+            assertEquals(1, post.logins);
+            post.dead.set(true);
+            until("noticed", () -> collector.state().doing() == Doing.OFFLINE);
+            put("INBOX", 3, 3);
+            until("back", () -> collector.shelf().count(number("INBOX")) == 3);
+            assertEquals(2, post.logins);
+        } finally {
+            Imap.timeout = before;
+        }
     }
 
     /** A large folder takes hours the first time. New letters do not wait for it. */

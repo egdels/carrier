@@ -279,7 +279,7 @@ final class Imap implements Closeable {
             }
         } finally {
             isWoken = false; // not at the beginning: it may have been called just before
-            socket.setSoTimeout(timeout / 2);
+            socket.setSoTimeout(Math.min(timeout / 2, 15_000)); // a server that is there answers this at once
         }
         send("DONE");
         finish(tag, more -> isNews[0] |= isNews(more));

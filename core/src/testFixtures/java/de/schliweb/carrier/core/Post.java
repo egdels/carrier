@@ -67,6 +67,8 @@ public final class Post implements Closeable {
     public final TreeSet<Long> broken = new TreeSet<>();
     /** Letters at which it hangs up, as Dovecot does. */
     public final TreeSet<Long> deadly = new TreeSet<>();
+    /** The line that next ends its waiting gets no answer any more and is not closed either, as behind a router that has forgotten it. */
+    public final java.util.concurrent.atomic.AtomicBoolean dead = new java.util.concurrent.atomic.AtomicBoolean();
     /** Letters that are listed, but left out when their text is asked for, without a word. */
     public final java.util.Set<Long> silent = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** It has trouble with every letter for the moment. */
@@ -453,6 +455,12 @@ public final class Post implements Closeable {
                         told = now[0];
                         visible = watched.next;
                         notifyAll();
+                    }
+                    if (dead.getAndSet(false)) {
+                        while (line(in) != null) {
+                            // nothing is said to whatever comes
+                        }
+                        return;
                     }
                     say(out, tag + " OK done");
                 }

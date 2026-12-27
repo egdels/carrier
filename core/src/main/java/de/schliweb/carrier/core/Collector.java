@@ -67,8 +67,14 @@ public final class Collector implements Closeable {
     private static final int BATCH_LETTERS = 100;
     private static final long CACHE = 300L << 20;
 
-    /** Servers may hang up after 30 minutes, and routers forget a silent connection much sooner. */
-    private static final long IDLE = 9 * 60_000;
+    /**
+     * Servers may hang up after 30 minutes, and routers forget a silent connection much sooner.
+     *
+     * <p>How long the server is waited for before it is asked whether it is still there. A line that a router has
+     * forgotten says nothing, and no new letter either: it is noticed when the question gets no answer.
+     * Shorter for tests.
+     */
+    static volatile long idle = 2 * 60_000;
     private static final long EVERYTHING = 10 * 60_000;
     private static final long WITHOUT_IDLE = 60_000;
     private static final long NEW = 24 * 3600_000L;
@@ -363,7 +369,7 @@ public final class Collector implements Closeable {
             if (imap.can("IDLE")) {
                 boolean isNews = false;
                 while (!isNews && !isClosed && !isWanted() && System.currentTimeMillis() - lastTime < EVERYTHING) {
-                    isNews = imap.idle(IDLE);
+                    isNews = imap.idle(idle);
                     closeReading(2 * 60_000);
                 }
             } else {
