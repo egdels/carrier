@@ -22,9 +22,12 @@ Releases and Security alerts on GitHub. Releases that close a hole say so in the
 ## If something goes wrong (for the maintainer)
 
 **Before that.** The signing key, its passwords and its certificate are kept a second time, offline and in
-another place. On GitHub the key is only in the environment `release`, which asks before every use and
-accepts only `main` and tags `v*`. `main` and the tags are protected, releases cannot be changed
-afterwards, and the account has a second factor with recovery codes on paper.
+another place. On GitHub the key is only in the environment `release`, which asks before every use,
+accepts only `main` and tags `v*`, and lets nobody skip the question, administrators included. `main` and
+the tags `v*` cannot be deleted or overwritten, and a tag that is made cannot be moved; releases cannot be
+changed afterwards. That is all the rules do: whoever can write to the repository can still push to `main`,
+make a tag and answer the question. This is one account, which has a second factor with recovery codes on
+paper.
 
 **A faulty release.** Mark it as a pre-release and write in its first line what is wrong and what to do.
 Raise `appVersion` and release the correction; Android's number of the version follows from it. Never put another file under the same
