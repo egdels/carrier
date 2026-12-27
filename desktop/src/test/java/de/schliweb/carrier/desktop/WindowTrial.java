@@ -964,8 +964,26 @@ public class WindowTrial {
         run(() -> sentOn.text.insertText(0, "x"));
         until("asked now", () -> early.contains("openpgpkey.evil.example"));
         until("said", () -> get(sentOn.sealed::getText).contains("Auch die Domain der Adresse bietet keinen an"));
+        // A domain that takes its time holds nobody up: the window closes while it is still being asked.
+        java.util.concurrent.CountDownLatch slow = new java.util.concurrent.CountDownLatch(1);
+        window.desk.setWeb(where -> {
+            early.add(where.getHost());
+            try {
+                slow.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return null;
+        });
+        int asked = early.size();
+        run(() -> sentOn.cc.setText("langsam@halt.example"));
+        until("being asked", () -> early.size() > asked);
         nextLeave(Dialogs.Leave.DISCARD);
+        long closing = System.nanoTime();
         run(sentOn::close);
+        assertFalse(get(sentOn.stage::isShowing));
+        assertTrue("without waiting for the domain", System.nanoTime() - closing < 5_000_000_000L);
+        slow.countDown();
         writings.remove(sentOn); // the windows that follow are counted
         window.desk.setWeb(where -> null);
         select(0);

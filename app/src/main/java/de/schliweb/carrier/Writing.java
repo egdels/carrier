@@ -84,6 +84,8 @@ final class Writing {
     private final List<de.schliweb.carrier.pgp.Keys.Found> fetched = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** Beside the keeping: other people's servers are waited for here. */
     private final ExecutorService checking = Executors.newSingleThreadExecutor(run -> new Thread(run, "check keys"));
+    /** The last looking for keys; sending waits for it. */
+    private volatile Future<?> checked;
     /** The status says that a key is missing: no longer true once the letter is changed. */
     private boolean saysNoKey;
 
@@ -192,7 +194,7 @@ final class Writing {
         // letter, and their domain would learn that somebody is about to answer, and from where.
         boolean isTouched = isChanged;
         android.content.Context words = screen.getApplicationContext();
-        checking.execute(() -> {
+        checked = checking.submit(() -> {
             String said;
             boolean isFine = false;
             try {
@@ -877,6 +879,15 @@ final class Writing {
                 if (notKept != null) {
                     // Without that mark a letter that may have gone would later be offered as one that has not.
                     throw new IOException(screen.getString(R.string.write_notkept, Ui.why(notKept)));
+                }
+                // A key that is being fetched right now is there for the letter that is about to go.
+                Future<?> last = checked;
+                try {
+                    if (last != null) {
+                        last.get();
+                    }
+                } catch (java.util.concurrent.ExecutionException | java.util.concurrent.CancellationException e) {
+                    // then it goes with the keys there are, or says which is missing
                 }
                 office.send(draft, id);
                 drop();

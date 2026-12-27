@@ -114,6 +114,17 @@ final class Writing {
         thread.setDaemon(true);
         return thread;
     });
+    /**
+     * Asking domains for keys takes as long as their servers do. Not with the keeping: closing the window waits
+     * for that, on the thread that draws it.
+     */
+    private final java.util.concurrent.ExecutorService checking = java.util.concurrent.Executors.newSingleThreadExecutor(run -> {
+        Thread thread = new Thread(run, "check keys");
+        thread.setDaemon(true);
+        return thread;
+    });
+    /** The last looking for keys; sending waits for it. */
+    private volatile java.util.concurrent.Future<?> checked;
     final List<Suggest> suggests = new ArrayList<>();
     /** Nobody knows whether it was sent already. */
     private boolean isUnsure;
@@ -312,7 +323,7 @@ final class Writing {
         // Not for an answer nobody has written a word of yet: where it goes was chosen by whoever sent the
         // letter, and their domain would learn that somebody is about to answer, and from where.
         boolean isTouched = isChanged;
-        keeping.submit(() -> {
+        checked = checking.submit(() -> {
             String words;
             String fine = null;
             try {
@@ -409,6 +420,7 @@ final class Writing {
         isEnded = true;
         keepSoon.stop();
         keeping.shutdown();
+        checking.shutdown();
         stage.close();
         office.ended(isKept);
     }
@@ -625,6 +637,7 @@ final class Writing {
                     // Without the mark nobody would know after a crash that it may have gone: not sent then.
                     throw notKept;
                 }
+                awaitKeys();
                 office.send(draft, id);
                 drop();
             } catch (Throwable e) {
@@ -633,6 +646,18 @@ final class Writing {
             Exception e = problem;
             Platform.runLater(() -> sent(draft, e));
         }, "send").start();
+    }
+
+    /** A key that is being fetched right now is there for the letter that is about to go. */
+    private void awaitKeys() throws InterruptedException {
+        java.util.concurrent.Future<?> last = checked;
+        try {
+            if (last != null) {
+                last.get();
+            }
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.CancellationException e) {
+            // then it goes with the keys there are, or says which is missing
+        }
     }
 
     /** What is thrown when the memory is full is no {@link Exception}. */
