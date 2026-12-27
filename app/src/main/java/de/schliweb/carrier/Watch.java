@@ -73,8 +73,19 @@ public final class Watch extends JobService {
                 plan(context, false);
                 return;
             }
+            if (Carrier.opened() == null) {
+                // Opened for this look alone: the inbox, where what is told of comes in, and not every folder.
+                Collector.brief = true;
+                try {
+                    Carrier.desk(context);
+                } finally {
+                    Collector.brief = false;
+                }
+                Carrier.lookedBriefly();
+            } else {
+                Carrier.desk(context).glance(); // open already, by a screen or by another look: the inbox, now
+            }
             Desk desk = Carrier.desk(context);
-            desk.refresh();
             long begun = System.currentTimeMillis();
             while (!isStopped.getAsBoolean() && System.currentTimeMillis() - begun < longest) {
                 Thread.sleep(200);

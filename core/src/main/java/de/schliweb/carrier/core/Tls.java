@@ -114,6 +114,41 @@ public final class Tls {
             "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
             "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256");
 
+    /** Says where a name leads. The tests have their own. */
+    interface Resolver {
+        java.net.InetAddress[] all(String host) throws IOException;
+    }
+
+    static volatile Resolver resolver = java.net.InetAddress::getAllByName;
+    private static final int MOST_ADDRESSES = 6;
+
+    /**
+     * A name may lead to several addresses, and not every one of them need be reachable from here: where IPv6
+     * is set up but leads nowhere, the first one is of no use. So one after the other, each with its share of
+     * the time, at least five seconds.
+     */
+    private static Socket reach(String host, int port, int timeout, java.util.function.Consumer<Socket> below) throws IOException {
+        java.net.InetAddress[] all = resolver.all(host);
+        int count = Math.min(all.length, MOST_ADDRESSES);
+        IOException first = null;
+        for (int i = 0; i < count; i++) {
+            Socket plain = new Socket();
+            below.accept(plain);
+            try {
+                plain.connect(new InetSocketAddress(all[i], port), Math.max(timeout / count, Math.min(timeout, 5_000)));
+                return plain;
+            } catch (IOException e) {
+                plain.close();
+                if (first == null) {
+                    first = e;
+                } else {
+                    first.addSuppressed(e);
+                }
+            }
+        }
+        throw first != null ? first : new java.net.UnknownHostException(host);
+    }
+
     /** @param pin the fingerprint of the certificate the user has accepted, or empty */
     static SSLSocket connect(String host, int port, String pin, int timeout) throws IOException {
         return connect(host, port, pin, timeout, below -> { });
@@ -133,10 +168,8 @@ public final class Tls {
         } catch (GeneralSecurityException e) {
             throw new IOException(e);
         }
-        Socket plain = new Socket();
-        below.accept(plain);
+        Socket plain = reach(host, port, timeout, below);
         try {
-            plain.connect(new InetSocketAddress(host, port), timeout);
             plain.setSoTimeout(timeout);
             plain.setTcpNoDelay(true);
             plain.setKeepAlive(true);

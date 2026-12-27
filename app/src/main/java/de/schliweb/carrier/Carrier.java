@@ -249,7 +249,18 @@ final class Carrier {
         }
     }
 
+    /** The accounts were opened for a look at the inbox alone: who comes to see them wants all of it. */
+    private static volatile boolean isBrief;
+
+    static void lookedBriefly() {
+        isBrief = true;
+    }
+
     static void add(Listener listener) {
+        if (isBrief) {
+            isBrief = false;
+            WORK.execute(Carrier::refresh);
+        }
 
         MAIN.removeCallbacks(REST);
         LISTENERS.add(listener);
@@ -359,6 +370,7 @@ final class Carrier {
 
     /** For the tests, and before everything is thrown away. */
     static synchronized void close() throws IOException {
+        isBrief = false;
         typed = null;
         settings = null; // the tests keep theirs elsewhere
         written = null;

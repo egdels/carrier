@@ -83,6 +83,12 @@ public final class Collector implements Closeable {
     /** While another folder is fetched the inbox is looked at this often; shorter for tests. */
     static volatile long inboxEvery = 60_000;
     /**
+     * Set while collectors are made for a short look, as the one Android allows now and then while the app is
+     * not open: they begin with the inbox alone instead of the list of folders and every one of them.
+     */
+    public static volatile boolean brief;
+    private final boolean isBrief = brief;
+    /**
      * How long the line for opening letters is kept after its last use: a new one costs some nine questions and
      * answers before the letter comes.
      */
@@ -113,6 +119,7 @@ public final class Collector implements Closeable {
     private volatile Imap line;
     private volatile State state = State.of(Doing.CONNECTING, null);
     private boolean isWanted;
+    private boolean isGlanced;
     private volatile String mark;
     private int anewDone;
 
@@ -133,7 +140,21 @@ public final class Collector implements Closeable {
     // Of the collecting thread only: letters at which the server hangs up.
     private int most = BATCH_LETTERS;
     private String doubtful = "";
-    private final Set<String> hopeless = new java.util.HashSet<>();
+    /**
+     * Letters at which the line broke twice, and until when they are left alone. Not for good: it may have
+     * been the net both times, and then the letter is a healthy one.
+     */
+    private final Map<String, Long> hopeless = new HashMap<>();
+    static volatile long hopelessFor = 60 * 60_000;
+
+    private boolean isHopeless(String name) {
+        Long until = hopeless.get(name);
+        if (until != null && System.currentTimeMillis() >= until) {
+            hopeless.remove(name);
+            return false;
+        }
+        return until != null;
+    }
     private boolean isNarrowed;
     private volatile long againAt;
 
@@ -206,6 +227,24 @@ public final class Collector implements Closeable {
         if (now != null) {
             now.wake();
         }
+    }
+
+    /** Looks at the inbox now, without going through the other folders as {@link #refresh} does. */
+    public void glance() {
+        synchronized (this) {
+            isGlanced = true;
+            notifyAll();
+        }
+        Imap now = line;
+        if (now != null) {
+            now.wake();
+        }
+    }
+
+    private synchronized boolean takeGlanced() {
+        boolean was = isGlanced;
+        isGlanced = false;
+        return was;
     }
 
     /** After {@link Doing#LOGIN_REFUSED} or {@link Doing#NO_PASSWORD}. */
@@ -336,7 +375,9 @@ public final class Collector implements Closeable {
     }
 
     private void collect(Imap imap) throws IOException, InterruptedException {
-        long lastTime = 0;
+        // A short look goes to the inbox alone, if the folders are known from before: the others wait for a
+        // round that somebody asks for, or for the time they are due anyway.
+        long lastTime = isBrief && folder("inbox") != null ? System.currentTimeMillis() : 0;
         while (!isClosed) {
             long now = System.currentTimeMillis();
             boolean isEverything = now - lastTime >= EVERYTHING || takeWanted();
@@ -377,7 +418,7 @@ public final class Collector implements Closeable {
             tell(State.of(Doing.WAITING, null));
             if (imap.can("IDLE")) {
                 boolean isNews = false;
-                while (!isNews && !isClosed && !isWanted() && System.currentTimeMillis() - lastTime < EVERYTHING) {
+                while (!isNews && !isClosed && !isWanted() && !takeGlanced() && System.currentTimeMillis() - lastTime < EVERYTHING) {
                     isNews = imap.idle(idle);
                     closeReading(READING_KEPT);
                 }
@@ -403,9 +444,10 @@ public final class Collector implements Closeable {
     }
 
     private synchronized void pauseShortly() throws InterruptedException {
-        if (!isWanted && !isClosed) {
+        if (!isWanted && !isGlanced && !isClosed) {
             wait(WITHOUT_IDLE);
         }
+        isGlanced = false;
     }
 
     // ---- Folders
@@ -595,7 +637,7 @@ public final class Collector implements Closeable {
         againAt = System.currentTimeMillis() + again;
         for (Shelf.Folder one : shelf.folders()) {
             List<Entry> all = shelf.list(one.number()).stream().filter(e -> e.is(Entry.NOT_FETCHED)
-                    && !hopeless.contains(cached(one, e.uid()))).limit(1000).toList();
+                    && !isHopeless(cached(one, e.uid()))).limit(1000).toList();
             Shelf.Folder folder = shelf.folder(one.number());
             if (all.isEmpty() || folder == null) {
                 continue;
@@ -712,7 +754,7 @@ public final class Collector implements Closeable {
                 for (; at < missing.size() && !isDoubtful && batch.size() < most && bytes < BATCH_BYTES; at++) {
                     Seen one = missing.get(at);
                     String name = cached(folder, one.uid());
-                    if (hopeless.contains(name)) {
+                    if (isHopeless(name)) {
                         letters.add(one);
                         bodies.add(new byte[0]);
                         continue;
@@ -754,7 +796,7 @@ public final class Collector implements Closeable {
                         }
                     }
                 } catch (IOException e) {
-                    broken(folder, batch, isDoubtful);
+                    broken(folder, batch, isDoubtful, e);
                     finish(before);
                     before = null;
                     store(folder.number(), letters, bodies, isNews, isAgain); // those that came before
@@ -820,13 +862,13 @@ public final class Collector implements Closeable {
      * so it is most likely the first one missing. That is asked for by itself next time; hangs the server up again,
      * it does without.
      */
-    private void broken(Shelf.Folder folder, Map<Long, Seen> batch, boolean isDoubtful) {
-        if (isClosed || batch.isEmpty()) {
-            return;
+    private void broken(Shelf.Folder folder, Map<Long, Seen> batch, boolean isDoubtful, IOException why) {
+        if (isClosed || batch.isEmpty() || why instanceof java.net.SocketTimeoutException) {
+            return; // silence is the net's doing, not the answer of a server to a letter
         }
         String first = cached(folder, batch.keySet().stream().mapToLong(uid -> uid).min().orElseThrow());
         if (isDoubtful) {
-            hopeless.add(first);
+            hopeless.put(first, System.currentTimeMillis() + hopelessFor);
             doubtful = "";
         } else {
             doubtful = first;

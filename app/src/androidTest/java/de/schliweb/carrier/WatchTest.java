@@ -119,9 +119,12 @@ public class WatchTest {
         Carrier.close();
         comes("Über Nacht");
         comes("Noch eins");
+        post.commands.clear();
         Watch.look(app, () -> false);
         until("told", () -> told() != null && told().number == 2);
         assertFalse(Carrier.isOpen());
+        // the inbox alone, not the list of folders and every one of them
+        assertFalse(post.commands.toString(), post.commands.stream().anyMatch(one -> one.startsWith("LIST")));
         assertTrue(post.box("INBOX").letters.lastEntry().getValue().flags.isEmpty()); // looking has changed nothing there
 
         // Not wanted any more: the next turn only tells the system to leave it.

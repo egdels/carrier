@@ -803,6 +803,30 @@ public class CollectorTest {
         settled();
     }
 
+    /** The line may have broken twice for another reason: such a letter is not given up for good. */
+    @Test
+    public void aLetterAtWhichTheLineBrokeTwiceIsAskedForAgainLater() throws Exception {
+        long before = Collector.hopelessFor;
+        long again = Collector.again;
+        Collector.hopelessFor = 2_000;
+        Collector.again = 0;
+        try {
+            put("INBOX", 1, 10);
+            post.deadly.add(4L);
+            start(Post.PASSWORD);
+            waiting();
+            assertTrue(collector.shelf().entry(number("INBOX"), 4).is(Entry.UNREADABLE));
+            post.deadly.clear(); // it was the net
+            Thread.sleep(2_100);
+            collector.refresh();
+            until("it comes after all", () -> !collector.shelf().entry(number("INBOX"), 4).is(Entry.UNREADABLE));
+            assertEquals("Betreff 4", collector.shelf().entry(number("INBOX"), 4).subject());
+        } finally {
+            Collector.hopelessFor = before;
+            Collector.again = again;
+        }
+    }
+
     private void isThere(int count) {
         assertEquals(count, collector.shelf().count(number("INBOX")));
     }
@@ -826,6 +850,79 @@ public class CollectorTest {
         } finally {
             Imap.timeout = before;
         }
+    }
+
+    /** A name that leads to several addresses: one that cannot be reached does not keep the others away. */
+    @Test
+    public void anAddressThatLeadsNowhereDoesNotKeepTheOthersAway() throws Exception {
+        Tls.Resolver before = Tls.resolver;
+        java.net.InetAddress nowhere = java.net.InetAddress.getByAddress("localhost", new byte[] {(byte) 240, 0, 0, 1});
+        try {
+            Tls.resolver = host -> {
+                List<java.net.InetAddress> all = new ArrayList<>(List.of(nowhere));
+                all.addAll(List.of(java.net.InetAddress.getAllByName(host)));
+                return all.toArray(new java.net.InetAddress[0]);
+            };
+            Tls.connect("localhost", post.port(), post.fingerprint(), 2_000).close();
+            put("INBOX", 1, 3);
+            start(Post.PASSWORD);
+            waiting();
+            isTheSame();
+            Tls.resolver = host -> new java.net.InetAddress[] {nowhere};
+            try {
+                Tls.connect("localhost", post.port(), post.fingerprint(), 2_000).close();
+                org.junit.Assert.fail("reached what cannot be reached");
+            } catch (java.io.IOException e) {
+                // as it was with the first address alone
+            }
+        } finally {
+            Tls.resolver = before;
+        }
+    }
+
+    /** A short look, as Android allows it now and then, goes to the inbox alone; the rest comes when it is asked for. */
+    @Test
+    public void aShortLookGoesToTheInboxAlone() throws Exception {
+        post.abilities = "IMAP4rev1 AUTH=PLAIN IDLE MOVE UIDPLUS"; // a server that makes nothing easier
+        put("INBOX", 1, 5);
+        for (int i = 1; i <= 12; i++) {
+            put("Ablage " + i, 1, 2);
+        }
+        start(Post.PASSWORD);
+        waiting();
+        collector.close();
+        put("INBOX", 6, 6);
+        put("Ablage 3", 3, 3);
+        post.commands.clear();
+        start(Post.PASSWORD);
+        waiting();
+        int whole = post.commands.size();
+        collector.close();
+        put("INBOX", 7, 7);
+        put("Ablage 4", 3, 3);
+        post.commands.clear();
+        Collector.brief = true;
+        try {
+            start(Post.PASSWORD);
+        } finally {
+            Collector.brief = false;
+        }
+        waiting();
+        List<String> brief = List.copyOf(post.commands);
+        assertEquals(7, collector.shelf().count(number("INBOX")));
+        assertEquals("not yet", 2, collector.shelf().count(number("Ablage 4")));
+        assertFalse(brief.toString(), brief.stream().anyMatch(one -> one.startsWith("LIST") || one.contains("Ablage")));
+        System.out.println("a short look: " + brief.size() + " commands instead of " + whole);
+        assertTrue(brief.size() + " instead of " + whole, brief.size() * 3 < whole);
+        // a glance while it is open looks at the inbox again, and at nothing else
+        post.commands.clear();
+        collector.glance();
+        until("looked", () -> post.commands.stream().filter(one -> one.startsWith("EXAMINE \"INBOX\"")).count() >= 1
+                && collector.state().doing() == Doing.WAITING && post.commands.get(post.commands.size() - 1).equals("IDLE"));
+        assertFalse(post.commands.toString(), post.commands.stream().anyMatch(one -> one.startsWith("LIST") || one.contains("Ablage")));
+        collector.refresh();
+        until("the rest when asked for", () -> collector.shelf().count(number("Ablage 4")) == 3);
+        isTheSame();
     }
 
     /** The line letters are opened on is kept for a while. If it died meanwhile, nobody waits a minute for it. */

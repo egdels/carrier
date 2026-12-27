@@ -355,6 +355,10 @@ final class Desk implements AutoCloseable {
         Stored.deleteAll(folder(id));
     }
 
+    void glance() {
+        collectors().forEach(Collector::glance);
+    }
+
     void refresh() {
         collectors().forEach(Collector::refresh);
     }
