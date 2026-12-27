@@ -1,0 +1,59 @@
+# The Java that builds the packages and goes along in them: one archive for each system, named in
+# java.sha256 with its checksum. Whatever else is offered under the same name or as "the latest" is
+# not taken. For a newer Java change those five lines, after comparing the checksums with what
+# https://adoptium.net says; the lines can be made with
+#   gh api repos/adoptium/temurin25-binaries/releases/latest \
+#     -q '.assets[] | select(.name | test("^OpenJDK25U-jdk_(x64|aarch64)_(linux|mac|windows)_hotspot_[0-9._]+\\.(tar\\.gz|zip)$")) | "\(.digest | sub("sha256:"; ""))  \(.browser_download_url)"'
+name: Java
+description: Installs the one Java whose checksum is written down here
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) system=x64_linux ;;
+          Linux-ARM64) system=aarch64_linux ;;
+          macOS-X64) system=x64_mac ;;
+          macOS-ARM64) system=aarch64_mac ;;
+          Windows-X64) system=x64_windows ;;
+          *) echo "::error::There is no Java written down for $RUNNER_OS $RUNNER_ARCH"; exit 1 ;;
+        esac
+        list=$GITHUB_ACTION_PATH/java.sha256
+        temp=$RUNNER_TEMP
+        if [ "$RUNNER_OS" = Windows ]; then
+          list=$(cygpath -u "$list")
+          temp=$(cygpath -u "$temp")
+        fi
+        test "$(grep -c "jdk_${system}_hotspot" "$list")" = 1
+        expected=$(grep "jdk_${system}_hotspot" "$list" | cut -d' ' -f1)
+        url=$(grep "jdk_${system}_hotspot" "$list" | sed 's/^[0-9a-f]*  *//')
+        archive=$temp/java-archive
+        curl --fail --silent --show-error --location --retry 3 --proto '=https' --output "$archive" "$url"
+        if command -v sha256sum > /dev/null; then
+          found=$(sha256sum "$archive" | cut -d' ' -f1)
+        else
+          found=$(shasum -a 256 "$archive" | cut -d' ' -f1)
+        fi
+        if [ "$found" != "$expected" ]; then
+          echo "::error::$url has the checksum $found, written down is $expected"
+          exit 1
+        fi
+        mkdir "$temp/java"
+        case "$url" in
+          *.zip) unzip -q "$archive" -d "$temp/java" ;;
+          *) tar -xzf "$archive" -C "$temp/java" ;;
+        esac
+        rm "$archive"
+        java=$(find "$temp/java" -maxdepth 5 \( -path '*/bin/java' -o -path '*/bin/java.exe' \) | head -1)
+        home=${java%/bin/*}
+        test -n "$java" && test -d "$home/lib"
+        if [ "$RUNNER_OS" = Windows ]; then
+          home=$(cygpath -w "$home")
+          echo "$home\\bin" >> "$GITHUB_PATH"
+        else
+          echo "$home/bin" >> "$GITHUB_PATH"
+        fi
+        echo "JAVA_HOME=$home" >> "$GITHUB_ENV"
+        "$java" -version

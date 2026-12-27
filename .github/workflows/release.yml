@@ -47,12 +47,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 25
-          check-latest: true
-          verify-signature: true
+      - uses: ./.github/actions/java # one Java, with its checksum
       - uses: ./.github/actions/maven-central-mirror
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y fakeroot xvfb libgtk-3-0
@@ -85,12 +80,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 25
-          check-latest: true
-          verify-signature: true
+      - uses: ./.github/actions/java # one Java, with its checksum
       - uses: ./.github/actions/maven-central-mirror
       - run: |
           # v1.4.0-rc3 is the stage rc3, v1.4.0 the stage final; app/build.gradle makes Android's number of it.
@@ -103,8 +93,6 @@ jobs:
           ./gradlew :core:build :pgp:build :app:lintRelease :app:assembleRelease ${stage:+"-PappStage=$stage"}
           mkdir unsigned
           cp app/build/outputs/apk/release/app-release-unsigned.apk "unsigned/Carrier-$name.apk"
-          # Which certificate it has to be.
-          cp app/certificate.sha256 unsigned/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned
@@ -119,6 +107,37 @@ jobs:
         with:
           name: unsigned
           path: apk
+      # Not from what the build handed over: which certificate it has to be says the repository itself.
+      - name: The certificate that is expected
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/contents/app/certificate.sha256?ref=$GITHUB_SHA" \
+            -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/certificate.sha256"
+      - name: Only this app in this version gets signed
+        run: |
+          tools=$ANDROID_HOME/build-tools
+          aapt=$tools/$(ls "$tools" | grep -E '^[0-9.]+$' | sort -V | tail -1)/aapt2
+          test -x "$aapt"
+          test "$(ls apk | grep -c '\.apk$')" = 1
+          found=$("$aapt" dump badging apk/*.apk |
+            sed -n "1s/^\\(package: name='[^']*' versionCode='[^']*' versionName='[^']*'\\).*/\\1/p")
+          echo "$found"
+          case "$found" in
+            "package: name='de.schliweb.carrier' versionCode='"*) ;;
+            *) echo "::error::This is not the app"; exit 1 ;;
+          esac
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            # The same numbers as in app/build.gradle, counted here once more.
+            name=${GITHUB_REF_NAME#v}
+            numbers=${name%%-*}
+            major=${numbers%%.*}; rest=${numbers#*.}; minor=${rest%%.*}; patch=${rest#*.}
+            case "$name" in *-rc*) step=${name##*-rc} ;; *) step=99 ;; esac
+            code=$((major * 1000000 + minor * 10000 + patch * 100 + step))
+            expected="package: name='de.schliweb.carrier' versionCode='$code' versionName='$name'"
+            test "$found" = "$expected" || { echo "::error::Expected was: $expected"; exit 1; }
+            test -f "apk/Carrier-$name.apk"
+          fi
       - name: Sign
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -139,7 +158,7 @@ jobs:
             "$signer" verify --print-certs "$apk" > certificate
             cat certificate
             found=$(sed -n 's/^.*certificate SHA-256 digest: //p' certificate | sort -u)
-            expected=$(tr -d '[:space:]' < apk/certificate.sha256)
+            expected=$(tr -d '[:space:]' < "$RUNNER_TEMP/certificate.sha256")
             if [ "$found" != "$expected" ]; then
               message="The certificate is $found, but app/certificate.sha256 says '$expected'"
               if [ -n "$expected" ] || [ "$GITHUB_REF_TYPE" = tag ]; then
@@ -149,7 +168,6 @@ jobs:
               echo "::warning::$message"
             fi
           done
-          rm -f apk/certificate.sha256
           rm -f apk/*.idsig
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
