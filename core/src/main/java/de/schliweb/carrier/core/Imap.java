@@ -528,8 +528,9 @@ final class Imap implements Closeable {
     private static String quoted(String text) throws IOException {
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
-            if (c < 0x20 || c > 0xFF) {
-                throw new IOException("a sign that cannot be sent");
+            if (c == 0 || c == '\r' || c == '\n' || c > 0xFF) { // all else may stand between quotes
+                // Not a broken line: asking again would end the same way, and the other folders are fine.
+                throw new Refused("CANNOT", "a name that cannot be sent");
             }
         }
         return '"' + text.replace("\\", "\\\\").replace("\"", "\\\"") + '"';
@@ -642,7 +643,8 @@ final class Imap implements Closeable {
         int brackets = 0;
         while (true) {
             int c = next();
-            if (brackets > 0 && c != '\n') { // BODY[HEADER.FIELDS (DATE)] is one word
+            // BODY[HEADER.FIELDS (DATE)] is one word; a bracket that is never closed, as in a folder's name, ends with the line.
+            if (brackets > 0 && c != '\n' && c != '\r') {
                 brackets += c == '[' ? 1 : c == ']' ? -1 : 0;
                 atom.append((char) c);
                 continue;

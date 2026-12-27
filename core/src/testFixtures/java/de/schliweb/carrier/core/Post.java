@@ -73,6 +73,8 @@ public final class Post implements Closeable {
     /** It does what begins like this, and is gone before it says so. */
     public volatile String hangsUpAfter;
     public volatile String delimiter = "/";
+    /** Folders whose names go out as they are, without quotes. */
+    public final java.util.Set<String> bare = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Letters that went with a folder. */
     public volatile int lost;
     /** After every MOVE another letter comes into the box moved from, as often as this says. */
@@ -332,7 +334,8 @@ public final class Post implements Closeable {
                 case "LIST" -> {
                     synchronized (this) {
                         for (Map.Entry<String, Box> box : boxes.entrySet()) {
-                            say(out, "* LIST (" + box.getValue().marks + ") \"" + delimiter + "\" \"" + box.getKey() + "\"");
+                            String name = bare.contains(box.getKey()) ? box.getKey() : '"' + box.getKey() + '"';
+                            say(out, "* LIST (" + box.getValue().marks + ") \"" + delimiter + "\" " + name);
                         }
                     }
                     say(out, tag + " OK done");

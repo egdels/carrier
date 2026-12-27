@@ -206,6 +206,23 @@ public class CollectorTest {
     }
 
     @Test
+    public void aFolderWithAStrangeNameKeepsNoOtherAway() throws Exception {
+        put("INBOX", 1, 2);
+        put("Alpha[x", 1, 3);
+        post.bare.add("Alpha[x");
+        put("Klingel\u0007", 1, 1);
+        put("Zeile\rzwei", 1, 1); // this one cannot be asked for
+        put("Zuletzt", 1, 1);
+        start(Post.PASSWORD);
+        waiting();
+        assertEquals(1, post.logins);
+        assertEquals(1, collector.shelf().count(number("Klingel\u0007")));
+        assertEquals(2, collector.shelf().count(number("INBOX")));
+        assertEquals(3, collector.shelf().count(number("Alpha[x")));
+        assertEquals(1, collector.shelf().count(number("Zuletzt")));
+    }
+
+    @Test
     public void aLostConnectionComesBack() throws Exception {
         put("INBOX", 1, 2);
         start(Post.PASSWORD);
