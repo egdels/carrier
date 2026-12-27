@@ -539,6 +539,8 @@ final class Window {
     /** Letters come in crowds at first: the lists follow a few times in a second at most. */
     private void settle() {
         if (settling.getStatus() != javafx.animation.Animation.Status.RUNNING) {
+            // What was searched for is searched for anew, in all there is: that less often.
+            settling.setDuration(Duration.millis(search.getText().isBlank() ? 250 : 1500));
             settling.playFromStart();
         }
     }
@@ -960,7 +962,11 @@ final class Window {
             List<Item> items = hidden.isEmpty() ? listed.items() : withoutHidden(listed.items());
             count.setText(!terms.isEmpty() ? text(items.size() == 1 ? "search.one" : "search.count", items.size())
                     : place != null && place.folder() != null ? place.name() + " – " + items.size() : "");
-            show(items, isOther);
+            // While letters are fetched something changes a few times in a second, mostly elsewhere: a list
+            // that is the same as the one shown is left as it is, with what is chosen in it and where it stands.
+            if (isOther || !isShown(items)) {
+                show(items, isOther);
+            }
         });
     }
 
@@ -987,7 +993,25 @@ final class Window {
         return new Listed(items);
     }
 
+    /** How often the list was filled. For the tests. */
+    int fills;
+
+    private boolean isShown(List<Item> items) {
+        List<Item> shown = list.getItems();
+        if (shown == null || shown.size() != items.size()) {
+            return false;
+        }
+        for (int i = 0; i < items.size(); i++) {
+            // the very same: an entry of which anything has changed is another one
+            if (shown.get(i).entry() != items.get(i).entry() || shown.get(i).collector() != items.get(i).collector()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void show(List<Item> items, boolean isOther) {
+        fills++;
         ObservableList<Item> all = javafx.collections.FXCollections.observableList(items);
         List<Item> before = selected();
         int at = -1;

@@ -406,6 +406,26 @@ public class WindowTrial {
         return get(() -> runs(window).stream().filter(t -> t.getText().equals(words)).findFirst().orElseThrow());
     }
 
+    /** What changes elsewhere leaves the list as it is: it is not filled anew with the same letters. */
+    @Test
+    public void theListIsFilledAnewOnlyWhenItIsAnother() throws Exception {
+        letters();
+        withAccount();
+        select(3);
+        int before = get(() -> window.fills);
+        post.put("Sent", "From: erika@example.org\nTo: karl@example.org\nSubject: Noch etwas\n\nBis bald.\n", "\\Seen", NOW);
+        run(() -> window.desk.refresh());
+        until("fetched elsewhere", () -> window.desk.collectors().get(0).shelf().count(window.desk.collectors().get(0).folder("sent").number()) == 2);
+        upToDate();
+        assertEquals("not filled anew", before, (int) get(() -> window.fills));
+        assertEquals(3, (int) get(() -> window.list.getSelectionModel().getSelectedIndex()));
+        post.put("INBOX", "From: neu@example.org\nTo: erika@example.org\nSubject: Ganz neu\n\nHallo.\n", "", NOW);
+        run(() -> window.desk.refresh());
+        until("shown", () -> window.list.getItems().size() == 42);
+        assertTrue(get(() -> window.fills) > before);
+        assertEquals("what was chosen stays chosen", 4, (int) get(() -> window.list.getSelectionModel().getSelectedIndex()));
+    }
+
     /** A letter that is long in coming shows what is kept of it here meanwhile, and then itself. */
     @Test
     public void whatIsKeptIsShownWhileTheLetterComes() throws Exception {
