@@ -15,6 +15,7 @@ jobs:
   java:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 10 # a job that hangs is ended; waiting for a runner does not count
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,6 +32,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45 # a job that hangs is ended; waiting for a runner does not count
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,6 +58,7 @@ jobs:
             */build/reports/tests
   android:
     runs-on: ubuntu-latest
+    timeout-minutes: 30 # a job that hangs is ended; waiting for a runner does not count
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
