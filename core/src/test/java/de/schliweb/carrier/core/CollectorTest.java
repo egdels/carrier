@@ -10,6 +10,7 @@ import de.schliweb.carrier.core.Collector.Doing;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import org.junit.After;
@@ -34,6 +35,7 @@ public class CollectorTest {
     @After
     public void close() throws IOException {
         Collector.again = 9 * 60_000;
+        Collector.inboxEvery = 60_000;
         if (collector != null) {
             collector.close();
         }
@@ -668,6 +670,29 @@ public class CollectorTest {
 
     private void isThere(int count) {
         assertEquals(count, collector.shelf().count(number("INBOX")));
+    }
+
+    /** A large folder takes hours the first time. New letters do not wait for it. */
+    @Test
+    public void theInboxIsLookedAtWhileAnotherFolderIsFetched() throws Exception {
+        Collector.inboxEvery = 0;
+        put("INBOX", 1, 2);
+        put("Archiv", 1, 300);
+        start(Post.PASSWORD);
+        waiting();
+        isTheSame();
+        List<String> commands = List.copyOf(post.commands);
+        List<Integer> opened = new ArrayList<>();
+        for (int i = 0; i < commands.size(); i++) {
+            if (commands.get(i).startsWith("EXAMINE \"Archiv\"")) {
+                opened.add(i);
+            }
+        }
+        assertTrue(commands.toString(), opened.size() > 1);
+        int first = opened.get(0);
+        int last = opened.get(opened.size() - 1);
+        assertTrue("the inbox in between", commands.subList(first, last).stream().anyMatch(one -> one.startsWith("EXAMINE \"INBOX\"")));
+        assertTrue("and then on with the folder", commands.subList(last, commands.size()).stream().anyMatch(one -> one.contains("BODY.PEEK")));
     }
 
     /** Some servers leave a letter out of their answer and say that all went well. It is there all the same. */

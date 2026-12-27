@@ -74,6 +74,10 @@ public final class Collector implements Closeable {
     private static final long NEW = 24 * 3600_000L;
     /** So long until a letter that was not handed out is asked for again. The tests have less patience. */
     static volatile long again = 9 * 60_000;
+    /** While another folder is fetched the inbox is looked at this often; shorter for tests. */
+    static volatile long inboxEvery = 60_000;
+    /** When the inbox was last looked at; only the collecting thread asks. */
+    private long inboxAt;
     /** So many are read once more before it is looked for new ones. */
     private static final int ANEW = 300;
 
@@ -368,6 +372,11 @@ public final class Collector implements Closeable {
         }
     }
 
+    /** Sooner if somebody has asked for new letters, but not after every handful. */
+    private boolean isTimeForInbox() {
+        return System.currentTimeMillis() - inboxAt >= (isWanted() ? Math.min(inboxEvery, 3_000) : inboxEvery);
+    }
+
     private synchronized boolean isWanted() {
         return isWanted;
     }
@@ -459,6 +468,9 @@ public final class Collector implements Closeable {
     private record Seen(long uid, int flags, int size, long arrived) {}
 
     private void collect(Imap imap, Shelf.Folder folder) throws IOException, InterruptedException {
+        if (folder.role().equals("inbox")) {
+            inboxAt = System.currentTimeMillis();
+        }
         Map<Long, Integer> flags = new HashMap<>();
         List<long[]> gone = new ArrayList<>();
         Imap.Opened opened;
@@ -618,6 +630,24 @@ public final class Collector implements Closeable {
             while (at < missing.size()) {
                 if (isClosed) {
                     throw new InterruptedException();
+                }
+                if (at > 0 && !isAgain && !folder.role().equals("inbox") && isTimeForInbox()) {
+                    // A large folder takes hours the first time: new letters do not wait for it, nor does
+                    // whoever asks for them.
+                    finish(before);
+                    before = null;
+                    Shelf.Folder inbox = folder("inbox");
+                    if (inbox != null) {
+                        collect(imap, inbox);
+                    }
+                    inboxAt = System.currentTimeMillis();
+                    try {
+                        if (imap.examine(folder.name(), null, new Imap.Heard() {}).uidValidity() != folder.uidValidity()) {
+                            return; // another folder by now: the next round begins it anew
+                        }
+                    } catch (Imap.Refused e) {
+                        return;
+                    }
                 }
                 if (!isAgain) {
                     tell(new State(Doing.FETCHING, folder.shown(), at, missing.size(), null));
