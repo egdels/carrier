@@ -106,7 +106,11 @@ interface Notices {
             try {
                 // the body may hold markup there
                 String plain = body.replace("&", "&amp;").replace("<", "&lt;");
-                new ProcessBuilder(List.of("notify-send", "-a", "Carrier", "--", title, plain)).redirectErrorStream(true)
+                String program = Programs.find("notify-send"); // by its whole path, see there
+                if (program == null) {
+                    return;
+                }
+                new ProcessBuilder(List.of(program, "-a", "Carrier", "--", title, plain)).redirectErrorStream(true)
                         .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
             } catch (IOException e) {
                 // not there: then not

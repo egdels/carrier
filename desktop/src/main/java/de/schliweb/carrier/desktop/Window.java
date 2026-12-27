@@ -1804,8 +1804,14 @@ final class Window {
     /** Only http and https get here, see {@link de.schliweb.carrier.core.Links}. */
     private static void browse(String link) {
         String os = System.getProperty("os.name", "");
-        List<String> command = os.startsWith("Mac") ? List.of("/usr/bin/open", "-u", link)
-                : os.startsWith("Windows") ? List.of("rundll32", "url.dll,FileProtocolHandler", link) : List.of("xdg-open", link);
+        // By its whole path, see Programs.
+        String program = os.startsWith("Mac") ? "/usr/bin/open" : os.startsWith("Windows") ? Programs.ofWindows("rundll32.exe") : Programs.find("xdg-open");
+        if (program == null) {
+            System.getLogger("Window").log(System.Logger.Level.WARNING, "nothing here opens a link");
+            return;
+        }
+        List<String> command = os.startsWith("Mac") ? List.of(program, "-u", link)
+                : os.startsWith("Windows") ? List.of(program, "url.dll,FileProtocolHandler", link) : List.of(program, link);
         try {
             new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
         } catch (IOException e) {

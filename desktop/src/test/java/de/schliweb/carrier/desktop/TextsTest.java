@@ -54,4 +54,23 @@ public class TextsTest {
         Pattern.compile("\\btext\\(\"([a-z.]+)\"").matcher(code).results().map(r -> r.group(1))
                 .filter(key -> !key.equals("folder.")).forEach(Texts::text);
     }
+    /** A program of the system is started from where the system has it, never from a folder that happens to be the current one. */
+    @Test
+    public void helpersAreFoundByTheirWholePath() throws Exception {
+        java.nio.file.Path folder = java.nio.file.Files.createTempDirectory("programs");
+        try {
+            java.io.File tool = folder.resolve("carrier-tool").toFile();
+            org.junit.Assert.assertTrue(tool.createNewFile() && tool.setExecutable(true));
+            String sep = java.io.File.pathSeparator;
+            org.junit.Assert.assertEquals(tool.getPath(), Programs.find("carrier-tool", java.util.List.of(), "." + sep + "bin" + sep + folder));
+            org.junit.Assert.assertNull("the current folder does not count", Programs.find("carrier-tool", java.util.List.of(), "." + sep + sep + "bin"));
+            org.junit.Assert.assertEquals("the usual places first", tool.getPath(),
+                    Programs.find("carrier-tool", java.util.List.of(folder.toString()), "/nowhere"));
+            org.junit.Assert.assertNull(Programs.find("carrier-tool", java.util.List.of(), null));
+        } finally {
+            try (var all = java.nio.file.Files.walk(folder)) {
+                all.sorted(java.util.Comparator.reverseOrder()).forEach(one -> one.toFile().delete());
+            }
+        }
+    }
 }
