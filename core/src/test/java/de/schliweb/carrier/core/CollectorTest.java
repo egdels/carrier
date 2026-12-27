@@ -367,6 +367,44 @@ public class CollectorTest {
         assertFalse(collector.shelf().entry(number("INBOX"), 6).is(Entry.UNREADABLE));
     }
 
+    /** Of a letter with a file the file is not fetched for the list; a long text still is, to its end. */
+    @Test
+    public void ofLargeLettersTheTextsComeAndNotTheFiles() throws Exception {
+        String file = "QUJD".repeat(19) + "\r\n";
+        for (int i = 1; i <= 20; i++) {
+            post.put("INBOX", ("Subject: Mit Datei " + i + "\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nSiehe Anhang " + i
+                    + "\r\n--b\r\nContent-Type: application/pdf; name=a.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                    + file.repeat(5_000) + "--b--\r\n").getBytes(StandardCharsets.UTF_8), "", Instant.ofEpochSecond(1_700_000_000L + i));
+        }
+        post.put("INBOX", ("Subject: Lang\r\n\r\n" + "Zeile um Zeile steht hier.\r\n".repeat(5_000) + "Schlusswort\r\n")
+                .getBytes(StandardCharsets.UTF_8), "", Instant.ofEpochSecond(1_700_000_100L));
+        post.put("INBOX", ("Subject: Beides\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: multipart/alternative; boundary=c\r\n\r\n"
+                + "--c\r\n\r\n" + "Schlicht.\r\n".repeat(4_000) + "--c\r\nContent-Type: text/html\r\n\r\n" + "<p>Bunt.</p>\r\n".repeat(4_000)
+                + "--c--\r\n--b\r\nContent-Type: application/zip; name=b.zip\r\nContent-Disposition: attachment\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                + file.repeat(5_000) + "--b--\r\n").getBytes(StandardCharsets.UTF_8), "", Instant.ofEpochSecond(1_700_000_200L));
+        long before = post.sent.get();
+        start(Post.PASSWORD);
+        waiting();
+        long bytes = post.sent.get() - before;
+        List<Entry> list = collector.shelf().list(number("INBOX"));
+        assertEquals(22, list.size());
+        assertEquals("Beides", list.get(0).subject());
+        assertTrue(list.get(0).is(Entry.HAS_ATTACHMENTS));
+        String both = collector.shelf().text(list.get(0));
+        assertTrue(both.length() + " " + Digest.cut(both, 80), both.strip().endsWith("Bunt.") || both.strip().endsWith("Schlicht."));
+        assertEquals("Lang", list.get(1).subject());
+        assertFalse(list.get(1).is(Entry.HAS_ATTACHMENTS));
+        String lang = collector.shelf().text(list.get(1));
+        assertTrue("to its end: " + lang.length() + " " + lang.substring(Math.max(0, lang.length() - 60)), lang.strip().endsWith("Schlusswort"));
+        for (Entry one : list.subList(2, 22)) {
+            assertTrue(one.subject(), one.is(Entry.HAS_ATTACHMENTS));
+            assertTrue(one.preview(), one.preview().startsWith("Siehe Anhang"));
+            assertFalse(one.is(Entry.UNREADABLE));
+        }
+        System.out.println("pieces, 22 large letters: " + bytes + " bytes");
+        assertTrue(bytes + " bytes", bytes < 700_000);
+    }
+
     @Test
     public void largeLettersComeInTheirFirstPieceAndWholeWhenOpened() throws Exception {
         byte[] raw = ("Subject: Dick\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nvorne\r\n--b\r\nContent-Type: a/b\r\n\r\n"

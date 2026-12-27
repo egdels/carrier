@@ -638,11 +638,36 @@ public final class Post implements Closeable {
     private static final DateTimeFormatter DATE =
             DateTimeFormatter.ofPattern("dd-MMM-yyyy HH:mm:ss Z", Locale.US).withZone(ZoneOffset.UTC);
 
+    private static String structure(Part part) {
+        String[] type = (part.type + "/x").split("/");
+        if (type[0].equals("multipart") && !part.parts.isEmpty()) {
+            StringBuilder all = new StringBuilder("(");
+            part.parts.forEach(one -> all.append(structure(one)));
+            return all.append(" \"").append(type[1]).append("\" NIL NIL NIL)").toString();
+        }
+        return "(\"" + type[0] + "\" \"" + type[1] + "\" NIL NIL NIL \"7bit\" " + part.length() + (type[0].equals("text") ? " 1" : "")
+                + " NIL NIL NIL)";
+    }
+
     private static void fetch(OutputStream out, int number, long uid, Kept kept, String what) throws IOException {
         StringBuilder text = new StringBuilder("* " + number + " FETCH (UID " + uid);
         if (what.contains("FLAGS")) {
             text.append(" FLAGS (").append(kept.flags).append(") RFC822.SIZE ").append(kept.raw.length)
                     .append(" INTERNALDATE \"").append(DATE.format(Instant.ofEpochMilli(kept.arrived))).append('"');
+        }
+        if (what.contains("BODYSTRUCTURE")) {
+            text.append(" BODYSTRUCTURE ").append(structure(Part.of(kept.raw)));
+        }
+        if (what.contains("BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0.")) {
+            int head = new String(kept.raw, StandardCharsets.ISO_8859_1).indexOf("\r\n\r\n");
+            head = head < 0 ? kept.raw.length : head + 4;
+            int size = Math.min(Integer.parseInt(what.replaceAll(".*<0\\.(\\d+)>.*", "$1")), kept.raw.length - head);
+            text.append(" BODY[HEADER] {").append(head).append("}\r\n");
+            out.write(text.toString().getBytes(StandardCharsets.ISO_8859_1));
+            out.write(kept.raw, 0, head);
+            out.write((" BODY[TEXT]<0> {" + size + "}\r\n").getBytes(StandardCharsets.ISO_8859_1));
+            out.write(kept.raw, head, size);
+            text.setLength(0);
         }
         if (what.contains("BODY.PEEK[]")) {
             int most = what.contains("<0.") ? Integer.parseInt(what.replaceAll(".*<0\\.(\\d+)>.*", "$1")) : Integer.MAX_VALUE;

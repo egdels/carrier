@@ -723,9 +723,13 @@ public final class Collector implements Closeable {
                     }
                 };
                 try {
-                    if (!batch.isEmpty()) {
-                        imap.fetchPieces(batch.keySet().stream().sorted().map(String::valueOf).collect(Collectors.joining(",")),
-                            PIECE, heard);
+                    for (Map.Entry<Integer, List<Long>> some : pieces(imap, batch.values()).entrySet()) {
+                        String uids = some.getValue().stream().sorted().map(String::valueOf).collect(Collectors.joining(","));
+                        if (some.getKey() == 0) {
+                            imap.fetchPieces(uids, PIECE, heard);
+                        } else {
+                            imap.fetchBeginnings(uids, some.getKey(), PIECE, heard);
+                        }
                     }
                     most = Math.min(BATCH_LETTERS, most * 2);
                     doubtful = isDoubtful ? "" : doubtful;
@@ -762,6 +766,44 @@ public final class Collector implements Closeable {
         } finally {
             finish(before);
         }
+    }
+
+    /** Up to this size a letter is fetched without asking how it is built. */
+    private static final int SMALL = 64 << 10;
+    /** What is allowed for the head of each part of a letter, and the line before it. */
+    private static final int PART_HEAD = 2 << 10;
+
+    /**
+     * How much of each letter is fetched after its head, and which letters go together; 0 for those of which
+     * the first piece is fetched as it is. Of a large one it is the texts it begins with and the head of what
+     * follows them, so that it is known to carry a file: the file itself, which the list and the search have no
+     * use for, is most of what would come otherwise.
+     */
+    private static Map<Integer, List<Long>> pieces(Imap imap, java.util.Collection<Seen> letters) throws IOException {
+        Map<Integer, List<Long>> all = new java.util.TreeMap<>();
+        List<Long> large = letters.stream().filter(one -> one.size() > SMALL).map(Seen::uid).sorted().toList();
+        Map<Long, long[]> texts = Map.of();
+        if (!large.isEmpty()) {
+            try {
+                texts = imap.texts(large.stream().map(String::valueOf).collect(Collectors.joining(",")));
+            } catch (Imap.Refused e) {
+                // a server that cannot say it: then as much as ever
+            }
+        }
+        for (Seen one : letters) {
+            long[] its = texts.get(one.uid());
+            int size = 0;
+            if (its != null) {
+                long wanted = its[0] + (its[1] + 1) * PART_HEAD;
+                size = 4 << 10; // few sizes, so that few questions do: 4, 6, 8, 12, 16 ... KB
+                while (size < wanted && size < PIECE) {
+                    size = Integer.bitCount(size) == 1 ? size / 2 * 3 : size / 3 * 4;
+                }
+                size = Math.min(size, PIECE);
+            }
+            all.computeIfAbsent(size, any -> new ArrayList<>()).add(one.uid());
+        }
+        return all;
     }
 
     /**

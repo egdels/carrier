@@ -177,6 +177,11 @@ final class Part {
         return java.util.Arrays.copyOfRange(raw, first, end);
     }
 
+    /** How many bytes its content has as it came. */
+    int length() {
+        return end - start;
+    }
+
     /** About as many bytes as {@link #content} has. */
     int size() {
         return first(header("content-transfer-encoding")).equals("base64")

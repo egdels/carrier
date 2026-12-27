@@ -227,6 +227,69 @@ final class Imap implements Closeable {
         return all;
     }
 
+    /**
+     * How the letters are built: for each how many bytes the texts it begins with have as they are sent, and how
+     * many parts come up to the first one that is no text. A letter the server says nothing about is not in it.
+     */
+    Map<Long, long[]> texts(String uids) throws IOException {
+        Map<Long, long[]> found = new HashMap<>();
+        command("UID FETCH " + uids + " (UID BODYSTRUCTURE)", reply -> {
+            if (!reply.kind.equals("FETCH") || reply.values.isEmpty() || !(reply.values.get(0) instanceof List<?> pairs)) {
+                return;
+            }
+            long uid = -1;
+            long[] its = null;
+            for (int i = 0; i + 1 < pairs.size(); i += 2) {
+                String name = string(pairs.get(i)).toUpperCase(Locale.ROOT);
+                if (name.equals("UID")) {
+                    uid = number(string(pairs.get(i + 1)));
+                } else if (name.equals("BODYSTRUCTURE") && pairs.get(i + 1) instanceof List<?> built) {
+                    its = new long[3];
+                    texts(built, its);
+                }
+            }
+            if (uid >= 0 && its != null) {
+                found.put(uid, its);
+            }
+        });
+        return found;
+    }
+
+    /** @param its the bytes of the texts so far, the parts so far, and 1 once something else than a text was met */
+    private static void texts(List<?> built, long[] its) {
+        if (built.isEmpty() || its[2] != 0) {
+            return;
+        }
+        its[1]++;
+        if (built.get(0) instanceof List<?>) { // several parts, and after them what they are together
+            for (Object one : built) {
+                if (one instanceof List<?> part) {
+                    texts(part, its);
+                }
+            }
+        } else if (string(built.get(0)).equalsIgnoreCase("text") && built.size() > 6 && number(string(built.get(6))) >= 0) {
+            its[0] += number(string(built.get(6)));
+        } else {
+            its[2] = 1;
+        }
+    }
+
+    /**
+     * How letters begin: the head, whatever its size, and the first bytes of what follows it.
+     *
+     * @param size of what follows the head
+     * @param most what a head may have
+     */
+    void fetchBeginnings(String uids, int size, int most, Heard heard) throws IOException {
+        long before = literalLimit;
+        literalLimit = Math.max(size, most) + 1024;
+        try {
+            fetch(uids, "(UID BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0." + size + ">)", heard);
+        } finally {
+            literalLimit = before;
+        }
+    }
+
     /** The first bytes of letters; more than that is not taken. */
     void fetchPieces(String uids, int size, Heard heard) throws IOException {
         long before = literalLimit;
@@ -822,6 +885,8 @@ final class Imap implements Closeable {
         int size = -1;
         long arrived = -1;
         byte[] body = null;
+        byte[] head = null;
+        byte[] rest = null;
         for (int i = 0; i + 1 < pairs.size(); i += 2) {
             String name = string(pairs.get(i)).toUpperCase(Locale.ROOT);
             Object value = pairs.get(i + 1);
@@ -846,10 +911,23 @@ final class Imap implements Closeable {
                 }
                 default -> {
                     if (name.startsWith("BODY[")) {
-                        body = value instanceof byte[] bytes ? bytes
+                        byte[] its = value instanceof byte[] bytes ? bytes
                                 : string(value).equals("NIL") ? new byte[0] : string(value).getBytes(StandardCharsets.ISO_8859_1);
+                        if (name.startsWith("BODY[HEADER]")) {
+                            head = its;
+                        } else if (name.startsWith("BODY[TEXT]")) {
+                            rest = its;
+                        } else {
+                            body = its;
+                        }
                     }
                 }
+            }
+        }
+        if (head != null) { // asked for in two pieces, see fetchBeginnings: together they are how the letter begins
+            body = java.util.Arrays.copyOf(head, head.length + (rest == null ? 0 : rest.length));
+            if (rest != null) {
+                System.arraycopy(rest, 0, body, head.length, rest.length);
             }
         }
         if (uid > 0) {
