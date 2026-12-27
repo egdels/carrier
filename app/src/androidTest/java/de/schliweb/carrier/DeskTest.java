@@ -128,7 +128,7 @@ public class DeskTest {
         String said = "Geheim: Gr\u00fc\u00dfe aus K\u00f6ln.";
         try (Desk desk = new Desk(folder, new Secrets(file, ALIAS), HERE, NOBODY);
                 Workshop reading = new Workshop(CoreOnAndroid.app, "testSealed")) {
-            reading.setKeys(() -> desk.keys().forReading());
+            reading.setKeys(toOpen -> desk.keys().forReading(toOpen));
             de.schliweb.carrier.core.Letter closed = reading.open(encrypted("to-erika-signed.asc"));
             assertEquals(de.schliweb.carrier.core.Envelope.Lock.NO_KEY, closed.seal().lock());
             assertFalse(de.schliweb.carrier.core.Block.text(closed.blocks()).contains("Geheim"));
@@ -158,7 +158,7 @@ public class DeskTest {
         assertFalse(new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1).contains("geheim-12345"));
         try (Desk desk = new Desk(folder, new Secrets(file, ALIAS), HERE, NOBODY);
                 Workshop reading = new Workshop(CoreOnAndroid.app, "testSealedAgain")) {
-            reading.setKeys(() -> desk.keys().forReading());
+            reading.setKeys(toOpen -> desk.keys().forReading(toOpen));
             assertEquals(1, desk.keys().ownKeys().size());
             assertEquals(1, desk.keys().otherKeys().size());
             assertEquals(de.schliweb.carrier.core.Envelope.Proof.GOOD, reading.open(encrypted("to-erika-signed.asc")).seal().proof());

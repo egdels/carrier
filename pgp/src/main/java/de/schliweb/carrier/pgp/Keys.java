@@ -39,17 +39,27 @@ public final class Keys {
         return sealer;
     }
 
-    /** For the process that reads letters. Null if there are none, or they cannot be had right now: then such a letter is shown as without them. */
-    public Seals forReading() {
+    /**
+     * For the process that reads letters. Null if there are none, or they cannot be had right now: then such a letter is shown as without them.
+     *
+     * @param toOpen whether the letter is encrypted. One that is only signed is checked with public keys: of
+     *     one's own keys only that part is given then, and no password
+     */
+    public Seals forReading(boolean toOpen) {
         try {
             List<Seals.Own> own = new ArrayList<>();
             for (byte[] one : keyring.own()) {
-                String password = password(first(one));
-                own.add(new Seals.Own(one, (password == null ? "" : password).toCharArray()));
+                if (toOpen) {
+                    String password = password(first(one));
+                    own.add(new Seals.Own(one, (password == null ? "" : password).toCharArray()));
+                } else {
+                    own.add(new Seals.Own(Pgp.together(null, one), new char[0]));
+                    java.util.Arrays.fill(one, (byte) 0);
+                }
             }
             byte[] others = keyring.others();
             return own.isEmpty() && others.length == 0 ? null : new Seals(own, others);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | Pgp.Refused | RuntimeException e) {
             return null;
         }
     }

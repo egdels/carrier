@@ -244,6 +244,49 @@ public class PgpTest {
         assertEquals(4, asked[0]);
     }
 
+    /** A letter that is only signed is checked with public keys: nothing private goes to where it is read. */
+    @Test
+    public void aSignedLetterIsCheckedWithoutPrivateKeys() throws Exception {
+        java.util.Map<String, String> passwords = new java.util.HashMap<>();
+        int[] asked = {0};
+        Keys keys = new Keys(new de.schliweb.carrier.core.Keyring(temporary.getRoot().toPath().resolve("keys.bin"), new byte[32]), new Keys.Passwords() {
+            @Override
+            public String get(String name) {
+                asked[0]++;
+                return passwords.get(name);
+            }
+
+            @Override
+            public void put(String name, String value) {
+                passwords.put(name, value);
+            }
+
+            @Override
+            public void remove(String name) {
+                passwords.remove(name);
+            }
+        });
+        keys.keepOwnKey(file("erika-secret.asc"), new String(PASSWORD));
+        keys.keepOtherKeys(file("karl-public.asc"));
+        asked[0] = 0;
+        Seals signed = keys.forReading(false);
+        assertEquals("no password is fetched", 0, asked[0]);
+        assertEquals(1, signed.own().size());
+        assertEquals(0, signed.own().get(0).password().length);
+        assertTrue(Pgp.keys(signed.own().get(0).key()).stream().noneMatch(Pgp.Key::isSecret));
+        assertFalse(new String(signed.own().get(0).key(), StandardCharsets.US_ASCII).contains("PRIVATE"));
+        // What one has signed oneself is still known, and so is what others have.
+        byte[] data = "Text\r\n".getBytes(StandardCharsets.UTF_8);
+        assertEquals(de.schliweb.carrier.core.Envelope.Proof.GOOD,
+                signed.check(data, Pgp.sign(data, file("erika-secret.asc"), PASSWORD).armored()).proof());
+        assertEquals(de.schliweb.carrier.core.Envelope.Proof.GOOD,
+                signed.check(data, Pgp.sign(data, file("karl-secret.asc"), PASSWORD).armored()).proof());
+
+        Seals locked = keys.forReading(true);
+        assertTrue(Pgp.keys(locked.own().get(0).key()).stream().allMatch(Pgp.Key::isSecret));
+        assertArrayEquals(PASSWORD, locked.own().get(0).password());
+    }
+
     /** A key nobody has seen is not used: sending asks no domain, it says whom there is no key for. */
     @Test
     public void sendingFetchesNoKey() throws Exception {

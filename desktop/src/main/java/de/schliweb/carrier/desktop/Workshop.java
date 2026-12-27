@@ -306,10 +306,13 @@ class Workshop implements AutoCloseable, Digest.Maker {
         }
     }
 
-    /** Asked when a letter turns out to be encrypted or signed; may give null. */
-    private volatile java.util.function.Supplier<Keys> keys = () -> null;
+    /**
+     * Asked when a letter turns out to be encrypted (true) or only signed (false); may give null. For a signed
+     * one nothing private is to come: the process has read a stranger's letter by then.
+     */
+    private volatile java.util.function.Function<Boolean, Keys> keys = toOpen -> null;
 
-    void setKeys(java.util.function.Supplier<Keys> keys) {
+    void setKeys(java.util.function.Function<Boolean, Keys> keys) {
         this.keys = keys;
     }
 
@@ -320,7 +323,7 @@ class Workshop implements AutoCloseable, Digest.Maker {
         // Only a letter that needs them gets the keys into the process that reads it.
         if (letter != null && (letter.seal().lock() == de.schliweb.carrier.core.Envelope.Lock.NO_KEY
                 || letter.seal().proof() == de.schliweb.carrier.core.Envelope.Proof.UNCHECKED)) {
-            Keys known = keys.get();
+            Keys known = keys.apply(letter.seal().lock() == de.schliweb.carrier.core.Envelope.Lock.NO_KEY);
             if (known != null && !known.isEmpty()) {
                 try {
                     Letter sealed = openSealed(raw, known);

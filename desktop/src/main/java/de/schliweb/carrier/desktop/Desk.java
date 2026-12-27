@@ -356,8 +356,8 @@ final class Desk implements AutoCloseable {
         Files.write(folder.resolve("settings.properties"), settings);
     }
 
-    private Workshop.Keys keysForReading() {
-        Seals seals = keys.forReading();
+    private Workshop.Keys keysForReading(boolean toOpen) {
+        Seals seals = keys.forReading(toOpen);
         return seals == null ? null : new Workshop.Keys(seals.own(), seals.others());
     }
 

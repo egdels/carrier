@@ -335,15 +335,21 @@ final class Workshop implements AutoCloseable, Digest.Maker {
         });
     }
 
-    /** Asked when a letter turns out to be encrypted or signed; may give null. What it gives is overwritten after use. */
-    private volatile java.util.function.Supplier<de.schliweb.carrier.pgp.Seals> keys = () -> null;
+    /**
+     * Asked when a letter turns out to be encrypted (true) or only signed (false); may give null. For a signed
+     * one nothing private is to come: the process has read a stranger's letter by then. What it gives is
+     * overwritten after use.
+     */
+    private volatile java.util.function.Function<Boolean, de.schliweb.carrier.pgp.Seals> keys = toOpen -> null;
 
-    void setKeys(java.util.function.Supplier<de.schliweb.carrier.pgp.Seals> keys) {
+    void setKeys(java.util.function.Function<Boolean, de.schliweb.carrier.pgp.Seals> keys) {
         this.keys = keys;
     }
 
     /** Whether the letter that is open was opened with the keys; then it is opened with them again if the process was lost. */
     private boolean isOpenedSealed;
+    /** Whether that letter was encrypted: only then the private keys went along. */
+    private boolean wasLocked;
 
     /** Null if nothing can be made of it. */
     synchronized Letter open(byte[] raw) throws NoWorker {
@@ -353,18 +359,20 @@ final class Workshop implements AutoCloseable, Digest.Maker {
         // Only a letter that needs them gets the keys into the process that reads it.
         if (letter != null && (letter.seal().lock() == de.schliweb.carrier.core.Envelope.Lock.NO_KEY
                 || letter.seal().proof() == de.schliweb.carrier.core.Envelope.Proof.UNCHECKED)) {
-            Letter sealed = openSealed(raw);
+            boolean isLocked = letter.seal().lock() == de.schliweb.carrier.core.Envelope.Lock.NO_KEY;
+            Letter sealed = openSealed(raw, isLocked);
             if (sealed != null) {
                 letter = sealed;
                 isOpenedSealed = true;
+                wasLocked = isLocked;
             }
         }
         openedRaw = letter == null ? null : raw;
         return letter;
     }
 
-    private Letter openSealed(byte[] raw) throws NoWorker {
-        de.schliweb.carrier.pgp.Seals known = keys.get();
+    private Letter openSealed(byte[] raw, boolean toOpen) throws NoWorker {
+        de.schliweb.carrier.pgp.Seals known = keys.apply(toOpen);
         if (known == null || known.own().isEmpty() && known.others().length == 0) {
             return null;
         }
@@ -431,7 +439,7 @@ final class Workshop implements AutoCloseable, Digest.Maker {
             return false;
         }
         Line mine = line;
-        return mine != null && !mine.isLeft || (isOpenedSealed ? openSealed(openedRaw) : openNow(openedRaw)) != null;
+        return mine != null && !mine.isLeft || (isOpenedSealed ? openSealed(openedRaw, wasLocked) : openNow(openedRaw)) != null;
     }
 
     /** What is attached to the letter opened last; null if it cannot be had. */
