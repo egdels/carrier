@@ -308,7 +308,7 @@ final class Imap implements Closeable {
      */
     void fetchBeginnings(String uids, int size, int most, Heard heard) throws IOException {
         long before = literalLimit;
-        literalLimit = Math.max(size, most) + 1024;
+        literalLimit = (long) size + most + 1024; // both come in one answer, and the limit is for all of it
         try {
             fetch(uids, "(UID BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0." + size + ">)", heard);
         } finally {

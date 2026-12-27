@@ -432,6 +432,29 @@ public class CollectorTest {
         assertTrue(bytes + " bytes", bytes < 700_000);
     }
 
+    /** Head and text come as two pieces of one answer: together they may be more than either alone. */
+    @Test
+    public void aLetterWithAVeryLongTextAndALongHeadComes() throws Exception {
+        String head = "Subject: Sehr lang\r\n" + ("X-Spur: " + "a".repeat(900) + "\r\n").repeat(40);
+        for (int size : new int[] {70_000, 180_000, 250_000, 400_000}) {
+            post.put("INBOX", (head + "\r\n" + "Zeile um Zeile steht hier.\r\n".repeat(size / 28) + "Schlusswort\r\n")
+                    .getBytes(StandardCharsets.UTF_8), "", Instant.ofEpochSecond(1_700_000_000L + size));
+        }
+        post.put("INBOX", ("Subject: Mit Datei\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\n" + "Vorweg.\r\n".repeat(27_000)
+                + "--b\r\nContent-Type: application/zip; name=a.zip\r\nContent-Transfer-Encoding: base64\r\n\r\n" + ("QUJD".repeat(19) + "\r\n").repeat(5_000)
+                + "--b--\r\n").getBytes(StandardCharsets.UTF_8), "", Instant.ofEpochSecond(1_800_000_000L));
+        start(Post.PASSWORD);
+        waiting();
+        List<Entry> list = collector.shelf().list(number("INBOX"));
+        assertEquals(5, list.size());
+        for (Entry one : list) {
+            assertFalse(one.subject() + " " + one.size(), one.is(Entry.UNREADABLE));
+            assertTrue(one.subject().startsWith("Sehr lang") || one.subject().equals("Mit Datei"));
+        }
+        assertTrue(list.get(0).is(Entry.HAS_ATTACHMENTS));
+        assertEquals(1, post.logins);
+    }
+
     @Test
     public void largeLettersComeInTheirFirstPieceAndWholeWhenOpened() throws Exception {
         byte[] raw = ("Subject: Dick\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nvorne\r\n--b\r\nContent-Type: a/b\r\n\r\n"
