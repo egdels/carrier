@@ -244,6 +244,47 @@ public class PgpTest {
         assertEquals(4, asked[0]);
     }
 
+    /** A key nobody has seen is not used: sending asks no domain, it says whom there is no key for. */
+    @Test
+    public void sendingFetchesNoKey() throws Exception {
+        java.util.Map<String, String> passwords = new java.util.HashMap<>();
+        Keys keys = new Keys(new de.schliweb.carrier.core.Keyring(temporary.getRoot().toPath().resolve("keys.bin"), new byte[32]), new Keys.Passwords() {
+            @Override
+            public String get(String name) {
+                return passwords.get(name);
+            }
+
+            @Override
+            public void put(String name, String value) {
+                passwords.put(name, value);
+            }
+
+            @Override
+            public void remove(String name) {
+                passwords.remove(name);
+            }
+        });
+        keys.keepOwnKey(file("erika-secret.asc"), new String(PASSWORD));
+        int[] asked = {0};
+        byte[] karl = file("karl-public.asc");
+        keys.setWeb(where -> {
+            asked[0]++;
+            return karl;
+        });
+        de.schliweb.carrier.core.Address erika = new de.schliweb.carrier.core.Address("Erika", "erika@example.org");
+        try {
+            keys.sealer().encrypt(erika, List.of("karl@example.org"), false, "Text".getBytes(StandardCharsets.UTF_8));
+            org.junit.Assert.fail("encrypted to a key that was never shown");
+        } catch (de.schliweb.carrier.core.Envelope.NoKey e) {
+            // as it should be
+        }
+        assertEquals("no domain is asked while sending", 0, asked[0]);
+        assertEquals(List.of(), keys.otherKeys());
+        // Asked for while writing, where it is shown, it is there for sending.
+        assertEquals(List.of(new Keys.Found("karl@example.org", KARL)), keys.findKeys(List.of("karl@example.org")));
+        assertTrue(keys.sealer().encrypt(erika, List.of("karl@example.org"), false, "Text".getBytes(StandardCharsets.UTF_8)).length > 0);
+    }
+
     /** A key can name anybody. What a domain offers is a key for the address that was asked about, and for no other it names. */
     @Test
     public void aKeyFetchedForOneAddressIsNotOneForTheOthersItNames() throws Exception {

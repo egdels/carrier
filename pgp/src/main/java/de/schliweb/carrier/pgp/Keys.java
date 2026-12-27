@@ -256,12 +256,9 @@ public final class Keys {
             if (own == null) {
                 throw new Envelope.NoKey(List.of(from.address()), true);
             }
+            // No domain is asked here: a key fetched while sending would be used before anybody has seen whose it
+            // is. Writing asks, and says what it found.
             Known known = known();
-            List<String> unknown = to.stream().filter(one -> !known.byAddress().containsKey(plain(one))).toList();
-            if (!unknown.isEmpty() && !findKeys(unknown).isEmpty()) {
-                java.util.Arrays.fill(known.all(), (byte) 0);
-                return encrypt(from, to, isSigned, part); // with what their domains have offered
-            }
             try {
                 // one's own first: without it the copy one keeps could not be read
                 List<String> keys = new ArrayList<>(shown(own.clone()).stream().filter(key -> key.canDecrypt() && isValid(key))
