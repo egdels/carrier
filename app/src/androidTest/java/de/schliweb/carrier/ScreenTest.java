@@ -378,7 +378,8 @@ public class ScreenTest {
             collect(screen.findViewById(android.R.id.content), words);
             return words.toString();
         });
-        assertTrue(all, all.contains("<x@evil.example>"));
+        assertTrue(all, all.contains("Von: x@evil.example\n"));
+        assertFalse("a name with an address in it is not shown", all.contains("service@bank.example"));
         assertTrue(all, all.contains("www.bank.example"));
         assertFalse(all, all.contains("alert"));
 

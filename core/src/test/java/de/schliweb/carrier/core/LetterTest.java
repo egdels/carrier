@@ -50,7 +50,7 @@ public class LetterTest {
     public void aNameCannotPassForAnAddress() {
         Letter letter = letter("From: =?utf-8?Q?chef=40bank.de_=3Cchef=40bank.de=3E?= <evil@example.net>\nFrom: chef@bank.de\n\nx");
         assertEquals("evil@example.net", letter.from().get(0).address());
-        assertTrue(letter.from().get(0).toString().endsWith("<evil@example.net>"));
+        assertEquals("such a name is not shown at all", "evil@example.net", letter.from().get(0).toString());
         assertEquals("the first one counts", 1, letter.from().size());
     }
 

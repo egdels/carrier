@@ -146,11 +146,15 @@ public record Address(String name, String address) {
         return name.isEmpty() ? address : name;
     }
 
-    /** Always with the address: a name can be anything, also somebody else's address. */
+    /**
+     * Always with the address: a name can be anything, also somebody else's address. One that holds an address
+     * or its brackets only serves to be taken for the sender, also by whoever reads this line again: it is left out.
+     */
     @Override
     public String toString() {
         String shown = plain(address);
-        return name.isEmpty() || name.equalsIgnoreCase(address) ? shown
+        boolean isOdd = name.indexOf('@') >= 0 || name.indexOf('<') >= 0 || name.indexOf('>') >= 0;
+        return name.isEmpty() || name.equalsIgnoreCase(address) || isOdd && !address.isEmpty() ? shown
                 : address.isEmpty() ? name : name + " <" + shown + ">";
     }
 

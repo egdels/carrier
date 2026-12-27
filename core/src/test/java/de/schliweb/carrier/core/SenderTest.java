@@ -16,8 +16,27 @@ public class SenderTest {
         assertEquals("x@evil.example", all.get(0).address());
         assertTrue(all.get(0).name().length() <= Address.LONGEST_NAME);
         assertTrue(all.get(0).name().endsWith("…"));
-        assertTrue(all.get(0).toString().endsWith("<x@evil.example>"));
-        assertTrue(all.get(0).toString().length() < 150);
+        assertEquals("a name with an address in it is not shown", "x@evil.example", all.get(0).toString());
+        Address longNamed = Address.list("\"" + "x".repeat(5000) + "\" <x@evil.example>").get(0);
+        assertTrue(longNamed.toString().endsWith("<x@evil.example>"));
+        assertTrue(longNamed.toString().length() < 150);
+    }
+
+    /** A name that holds an address is there to be taken for the sender: only the real address is shown then. */
+    @Test
+    public void aNameCannotPassForTheAddress() {
+        byte[] raw = "From: \"Bank <service@bank.example>,\" <echt@evil.example>\nSubject: x\n\nText\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Letter letter = Letter.open(raw).letter();
+        assertEquals(1, letter.from().size());
+        assertEquals("echt@evil.example", letter.from().get(0).toString());
+        // What the list and a notification get, and what they make of it when they read it again.
+        String kept = Digest.of(raw).from();
+        assertEquals("echt@evil.example", kept);
+        assertEquals(List.of(new Address("", "echt@evil.example")), Draft.addresses(kept));
+        assertEquals("x@evil.example", new Address("service@bank.example", "x@evil.example").toString());
+        // An ordinary name stays, with its comma.
+        assertEquals("B\u00f6ll, J. <j@example.org>", new Address("B\u00f6ll, J.", "j@example.org").toString());
+        assertEquals("nur ein Name", new Address("nur ein Name", "").toString());
     }
 
     @Test
