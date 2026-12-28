@@ -54,6 +54,17 @@ public class TextsTest {
         Pattern.compile("\\btext\\(\"([a-z.]+)\"").matcher(code).results().map(r -> r.group(1))
                 .filter(key -> !key.equals("folder.")).forEach(Texts::text);
     }
+    /** What another program hands over is a link to an address, or nothing. */
+    @Test
+    public void onlyLinksToAddressesAreHeard() {
+        org.junit.Assert.assertEquals("mailto:a@example.org?subject=x", Called.link("mailto:a@example.org?subject=x"));
+        org.junit.Assert.assertEquals("MailTo:a@example.org", Called.link("MailTo:a@example.org"));
+        for (String none : new String[] {null, "", "mailto", "https://example.org", "file:///etc/passwd", " mailto:a@example.org",
+                "mailto:a@example.org\r\nBcc: b@example.org", "mailto:a@example.org\u0000", "mailto:" + "a".repeat(Called.LONGEST)}) {
+            org.junit.Assert.assertNull(String.valueOf(none), Called.link(none));
+        }
+    }
+
     /** A program of the system is started from where the system has it, never from a folder that happens to be the current one. */
     @Test
     public void helpersAreFoundByTheirWholePath() throws Exception {

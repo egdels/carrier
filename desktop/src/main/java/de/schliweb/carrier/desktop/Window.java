@@ -491,7 +491,34 @@ final class Window {
             if (desk.collectors().isEmpty()) {
                 Platform.runLater(() -> newAccount(true));
             }
+            String link = calledFor;
+            calledFor = null;
+            if (link != null) {
+                called(link);
+            }
         });
+    }
+
+    /** What another program asked for before the letters were open; the last one counts. */
+    private String calledFor;
+
+    /**
+     * Another program asks for a letter to an address: a mailto link in a browser. It gets what such a link
+     * gets inside a letter, the address and the subject, and nothing is sent without the user.
+     */
+    void called(String link) {
+        if (Called.link(link) == null || isClosed) {
+            return;
+        }
+        if (desk == null) {
+            calledFor = link;
+            return;
+        }
+        if (stage.isIconified()) {
+            stage.setIconified(false);
+        }
+        stage.toFront();
+        writeTo(link);
     }
 
     /** Letters being written are asked about first; one that stays keeps the app open. */

@@ -33,6 +33,20 @@
   <string>DEPLOY_BUNDLE_CFBUNDLE_VERSION</string>
   <key>NSHumanReadableCopyright</key>
   <string>DEPLOY_BUNDLE_COPYRIGHT</string>DEPLOY_FILE_ASSOCIATIONS
+  <!-- Carrier can be chosen as the program for mail: it writes to the address of a mailto link. -->
+  <key>CFBundleURLTypes</key>
+  <array>
+   <dict>
+    <key>CFBundleURLName</key>
+    <string>E-mail address</string>
+    <key>CFBundleTypeRole</key>
+    <string>Editor</string>
+    <key>CFBundleURLSchemes</key>
+    <array>
+     <string>mailto</string>
+    </array>
+   </dict>
+  </array>
   <key>NSHighResolutionCapable</key>
   <string>true</string>
   <!-- macOS 15 and newer ask before an app reaches the local network, where one's own mail server may

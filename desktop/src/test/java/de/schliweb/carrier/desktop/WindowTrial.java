@@ -1438,6 +1438,25 @@ public class WindowTrial {
         assertEquals(List.of(), browsed);
     }
 
+    /** A click on an address in a browser: the same as in a letter, and only links to addresses. */
+    @Test
+    public void anotherProgramAsksForALetter() throws Exception {
+        withSender();
+        for (String none : new String[] {"https://example.org/", "file:///etc/passwd", "mailto:a@example.org\nBcc: evil@example.net",
+                "mailto:" + "a".repeat(2000) + "@example.org", ""}) {
+            run(() -> window.called(none));
+        }
+        idle();
+        assertEquals(List.of(), writings);
+        run(() -> window.called("MAILTO:b%40example.org,evil@example.net?Subject=Von%20au%C3%9Fen&bcc=evil@example.net&body=x&attach=/etc/passwd"));
+        Writing writing = writing();
+        assertEquals("b@example.org", get(writing.to::getText));
+        assertEquals("Von außen", get(writing.subject::getText));
+        assertEquals("", get(writing.bcc::getText) + get(writing.cc::getText) + get(writing.text::getText));
+        assertEquals(0, (int) get(() -> writing.attached.getChildren().size()));
+        assertEquals("nothing went out", 0, office.taken.size());
+    }
+
     @Test
     public void whatIsMissingIsSaid() throws Exception {
         withSender();
