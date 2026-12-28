@@ -176,7 +176,11 @@
     <string name="sender_address">Your e-mail address</string>
     <string name="sender_address_hint">name@example.org</string>
     <string name="sender_host">SMTP server</string>
-    <string name="sender_login">User name and password are the same as for receiving. Now only the login is checked, and nothing is sent.</string>
+    <string name="sender_user">User name</string>
+    <string name="sender_user_hint">empty: as for receiving</string>
+    <string name="sender_password_kept">empty: the one so far</string>
+    <string name="sender_password_missing">The password is needed for this user name.</string>
+    <string name="sender_login">If the user name stays empty, user name and password are those for receiving. Only the login is checked now, and nothing is sent.</string>
     <string name="sender_check">Check and save</string>
     <string name="sender_incomplete">A complete e-mail address, the server and the port are needed.</string>
     <string name="sender_signature">Signature</string>

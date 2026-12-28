@@ -430,7 +430,7 @@ class Dialogs {
         said.setId("said");
         AtomicBoolean isGone = new AtomicBoolean();
         if (before == null) {
-            seek(address, () -> host.getText().isBlank(), said, isGone, found -> {
+            seek(address, () -> host.getText().isBlank(), true, said, isGone, found -> {
                 host.setText(found.host());
                 port.setText(String.valueOf(found.port()));
                 if (user.getText().isBlank()) {
@@ -506,7 +506,7 @@ class Dialogs {
      * Once an address stands in the field and the field is left, its domain is asked for the servers: only if
      * they are still wanted, and only once for an address.
      */
-    private static void seek(TextField address, java.util.function.BooleanSupplier isWanted, Label said, AtomicBoolean isGone,
+    private static void seek(TextField address, java.util.function.BooleanSupplier isWanted, boolean isEmpty, Label said, AtomicBoolean isGone,
             java.util.function.Consumer<Setup.Found> fill) {
         String[] asked = {""};
         Runnable seek = () -> {
@@ -524,7 +524,8 @@ class Dialogs {
                         return;
                     }
                     if (found == null || !isWanted.getAsBoolean()) {
-                        tell(said, found == null ? text("account.found.none", domain) : "", false);
+                        // where a server already stands, nothing found is nothing to say
+                        tell(said, found == null && isEmpty ? text("account.found.none", domain) : "", false);
                         return;
                     }
                     fill.accept(found);
@@ -588,12 +589,16 @@ class Dialogs {
     }
 
     interface SenderCheck {
-        void check(Account account) throws Exception;
+        /** @param password for a server with a login of its own; null: the one that is kept */
+        void check(Account account, String password) throws Exception;
     }
 
+    /** @param password for a server with a login of its own, if one was typed; else null */
+    record Sending(Account account, String password) {}
+
     /** Asks how letters are sent, and only gives it once the server has let in. */
-    Optional<Account> sender(Account account, SenderCheck check) {
-        Dialog<Account> dialog = dialog(text("sender.title"));
+    Optional<Sending> sender(Account account, SenderCheck check) {
+        Dialog<Sending> dialog = dialog(text("sender.title"));
         ButtonType ok = new ButtonType(text("sender.check"), ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().addAll(ok, CANCEL);
         Account.Sender before = account.sender();
@@ -609,9 +614,21 @@ class Dialogs {
         signature.setId("signature");
         signature.setPrefRowCount(3);
         signature.setPromptText(text("sender.signature.hint"));
+        // Only where the server for sending knows its users by other names: empty, it is the login for reading.
+        TextField user = field("senderuser", before == null ? "" : before.user(), text("sender.user.hint"));
+        PasswordField password = new PasswordField();
+        password.setId("senderpassword");
+        password.disableProperty().bind(user.textProperty().map(String::isBlank));
+        password.setPromptText(before != null && before.hasOwnLogin() ? text("sender.password.kept") : "");
+        Label userLabel = new Label(text("sender.user"));
+        userLabel.setLabelFor(user);
+        Label passwordLabel = new Label(text("account.password"));
+        passwordLabel.setLabelFor(password);
+        grid.addRow(4, userLabel, user);
+        grid.addRow(5, passwordLabel, password);
         Label its = new Label(text("sender.signature"));
         its.setLabelFor(signature);
-        grid.addRow(4, its, signature);
+        grid.addRow(6, its, signature);
         Label said = words("");
         said.setId("said");
         VBox box = new VBox(12, words(text("sender.words", account.name())), grid, words(text("sender.login"), "quiet"), said);
@@ -620,14 +637,14 @@ class Dialogs {
         Button connect = (Button) dialog.getDialogPane().lookupButton(ok);
         AtomicBoolean isGone = new AtomicBoolean();
         if (before == null) { // as long as the guess stands there, what the domain says is better
-            seek(address, () -> host.getText().strip().equals(guessed), said, isGone, found -> {
+            seek(address, () -> host.getText().strip().equals(guessed), false, said, isGone, found -> {
                 if (!found.sendHost().isEmpty()) {
                     host.setText(found.sendHost());
                     port.setText(String.valueOf(found.sendPort()));
                 }
             });
         }
-        Account[] result = {null};
+        Sending[] result = {null};
         dialog.setResultConverter(button -> button == ok ? result[0] : null);
         dialog.setOnHidden(e -> isGone.set(true));
         connect.addEventFilter(ActionEvent.ACTION, event -> {
@@ -638,20 +655,27 @@ class Dialogs {
             int number = port(port);
             String where = host.getText().strip();
             String who = address.getText().strip();
+            String own = user.getText().strip();
+            String secret = own.isEmpty() || password.getText().isEmpty() ? null : password.getText();
+            boolean isSameLogin = before != null && before.user().equals(own) && before.host().equalsIgnoreCase(where) && before.port() == number;
+            if (!own.isEmpty() && secret == null && !isSameLogin) {
+                tell(said, text("sender.password.missing"), true); // the one kept is for another login
+                return;
+            }
             if (where.isEmpty() || number == 0 || !Draft.isGood(new Address("", who))) {
                 tell(said, text("sender.incomplete"), true);
                 return;
             }
             Account.Sender wanted = new Account.Sender(name.getText().strip(), who, where, number, "",
-                    signature.getText().strip());
+                    signature.getText().strip(), own);
             String pin = before != null && before.host().equalsIgnoreCase(where) && before.port() == number ? before.pin() : "";
             grid.setDisable(true);
             connect.setDisable(true);
             tell(said, text("account.trying"), false);
-            attempt(where, pin, before != null && before.pin().isEmpty() && before.host().equalsIgnoreCase(where) && before.port() == number, now -> check.check(account.withSender(wanted.withPin(now))), isGone, new Outcome() {
+            attempt(where, pin, before != null && before.pin().isEmpty() && before.host().equalsIgnoreCase(where) && before.port() == number, now -> check.check(account.withSender(wanted.withPin(now)), secret), isGone, new Outcome() {
                 @Override
                 public void good(String accepted) {
-                    result[0] = account.withSender(wanted.withPin(accepted));
+                    result[0] = new Sending(account.withSender(wanted.withPin(accepted)), secret);
                     dialog.setResult(result[0]);
                     dialog.close();
                 }

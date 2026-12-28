@@ -175,7 +175,11 @@
     <string name="sender_address">Ihre E-Mail-Adresse</string>
     <string name="sender_address_hint">name@example.org</string>
     <string name="sender_host">SMTP-Server</string>
-    <string name="sender_login">Benutzername und Kennwort sind dieselben wie beim Empfangen. Jetzt wird nur die Anmeldung geprüft und nichts gesendet.</string>
+    <string name="sender_user">Benutzername</string>
+    <string name="sender_user_hint">leer: wie beim Empfangen</string>
+    <string name="sender_password_kept">leer: das bisherige</string>
+    <string name="sender_password_missing">Für diesen Benutzernamen wird das Kennwort gebraucht.</string>
+    <string name="sender_login">Bleibt der Benutzername leer, gelten Benutzername und Kennwort vom Empfangen. Jetzt wird nur die Anmeldung geprüft und nichts gesendet.</string>
     <string name="sender_check">Prüfen und speichern</string>
     <string name="sender_incomplete">Eine vollständige E-Mail-Adresse, der Server und der Port werden gebraucht.</string>
     <string name="sender_signature">Signatur</string>

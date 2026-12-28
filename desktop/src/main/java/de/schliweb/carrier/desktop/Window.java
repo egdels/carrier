@@ -1597,13 +1597,13 @@ final class Window {
 
     /** Asks how to send if it is not known yet, and goes on afterwards. */
     private void askSender(Account account, java.util.function.Consumer<Account> then) {
-        dialogs.sender(account, desk::checkSender).ifPresent(known -> work(lists, () -> {
-            desk.put(known, null);
+        dialogs.sender(account, desk::checkSender).ifPresent(sending -> work(lists, () -> {
+            desk.put(sending.account(), null, sending.password());
             return null;
         }, (nothing, problem) -> {
             accountsChanged(problem);
             if (problem == null && then != null) {
-                then.accept(known);
+                then.accept(sending.account());
             }
         }));
     }

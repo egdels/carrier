@@ -539,6 +539,43 @@ public class ScreenTest {
         assertEquals(null, text("unsent"));
     }
 
+    /** A server for sending may know its users by another name and password. */
+    @Test
+    public void sendingMayHaveALoginOfItsOwn() throws Exception {
+        office.letsIn = "versand";
+        office.withPassword = "geheim für den Versand";
+        post.box("Sent", "\\Sent");
+        Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        click("write");
+        until("asked how to send", () -> view0("check") != null);
+        assertFalse("as long as there is no name, there is no password to give", onMain(() -> view0("senderpassword").isEnabled()));
+        type("sendername", "Erika Muster");
+        type("address", "erika@example.org");
+        type("senderhost", "localhost");
+        type("senderport", String.valueOf(office.port()));
+        type("senderuser", "versand");
+        click("check");
+        assertEquals(app.getString(R.string.sender_password_missing), text("said"));
+        type("senderpassword", office.withPassword);
+        click("check");
+        answer(android.content.DialogInterface.BUTTON_POSITIVE); // the certificate
+        until("writing", () -> view0("send") != null);
+        Account known = Carrier.desk(app).collectors().get(0).account();
+        assertEquals("versand", known.sender().user());
+        type("to", "karl@example.org");
+        type("subject", "Mit eigenem Zugang");
+        click("send");
+        until("taken", () -> office.taken.size() == 1);
+        // without the name it is the login for reading again, which this server does not know
+        Account plain = known.withSender(new Account.Sender("Erika Muster", "erika@example.org", "localhost", office.port(), known.sender().pin()));
+        Carrier.desk(app).put(plain, null);
+        org.junit.Assert.assertThrows(java.io.IOException.class, () -> Carrier.desk(app).checkSender(plain));
+        // and the name alone does not bring the password back
+        org.junit.Assert.assertThrows(java.io.IOException.class, () -> Carrier.desk(app).checkSender(known));
+    }
+
     /** An answer goes to who wrote, quotes the letter and marks it; without a folder for sent ones that is asked about. */
     @Test
     public void anAnswerMarksTheLetterAndTheCopyIsAskedAbout() throws Exception {

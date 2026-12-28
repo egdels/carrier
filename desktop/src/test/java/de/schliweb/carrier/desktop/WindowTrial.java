@@ -900,7 +900,8 @@ public class WindowTrial {
         run(window.write::fire);
         until("let in", () -> dialog.get().getResult() != null);
         picture2("sender", dialog.get());
-        Account known = (Account) dialog.get().getResult();
+        Account known = ((Dialogs.Sending) dialog.get().getResult()).account();
+        assertNull("the login for reading", ((Dialogs.Sending) dialog.get().getResult()).password());
         assertEquals(post.fingerprint(), known.sender().pin());
         assertEquals("nothing is sent for that", 0, office.taken.size());
         assertEquals(0, writings.size());
@@ -914,6 +915,68 @@ public class WindowTrial {
         start();
         upToDate();
         assertEquals("kept", known.sender(), window.desk.collectors().get(0).account().sender());
+    }
+
+    /** A server for sending may know its users by another name and password. */
+    @Test
+    public void sendingMayHaveALoginOfItsOwn() throws Exception {
+        office.letsIn = "versand";
+        office.withPassword = "geheim für den Versand";
+        letters();
+        withAccount();
+        AtomicReference<Dialog<?>> dialog = new AtomicReference<>();
+        fillers.add(asked -> {
+            setUp(asked, "erika@example.org");
+            assertTrue("as long as there is no name, there is no password to give", find(asked, "senderpassword").isDisabled());
+            field(asked, "senderuser").setText("versand");
+            connect(asked);
+            assertTrue(label(asked, "said").getText(), label(asked, "said").getText().contains("Kennwort gebraucht"));
+            field(asked, "senderpassword").setText(office.withPassword);
+            connect(asked);
+            dialog.set(asked);
+            return false;
+        });
+        next(asked -> { }); // the certificate
+        run(window.write::fire);
+        until("let in", () -> dialog.get().getResult() != null);
+        picture2("sender-login", dialog.get());
+        Dialogs.Sending sending = (Dialogs.Sending) dialog.get().getResult();
+        assertEquals("versand", sending.account().sender().user());
+        run(() -> {
+            try {
+                window.desk.put(sending.account(), null, sending.password());
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        String kept = java.nio.file.Files.readString(data.resolve("accounts.properties"));
+        assertTrue(kept, kept.contains("sender.user=versand"));
+        assertFalse(kept, kept.contains("geheim"));
+        start(); // it is kept, with the password
+        upToDate();
+        Account known = window.desk.collectors().get(0).account();
+        assertEquals(sending.account().sender(), known.sender());
+        window.desk.checkSender(known);
+        run(window.write::fire);
+        Writing writing = writing();
+        run(() -> {
+            writing.to.setText("b@example.org");
+            writing.subject.setText("Mit eigenem Zugang");
+            writing.send.fire();
+        });
+        sent(1);
+        // without the name it is the login for reading again, which this server does not know
+        Account plain = known.withSender(new Account.Sender("Erika Müller", "erika@example.org", "localhost", office.port(), known.sender().pin()));
+        run(() -> {
+            try {
+                window.desk.put(plain, null);
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        org.junit.Assert.assertThrows(java.io.IOException.class, () -> window.desk.checkSender(plain));
+        // and the name alone does not bring the password back
+        org.junit.Assert.assertThrows(java.io.IOException.class, () -> window.desk.checkSender(known));
     }
 
     private static String resource(String name) throws Exception {

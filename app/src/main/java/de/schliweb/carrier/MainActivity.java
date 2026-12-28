@@ -440,7 +440,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
      * Once an address stands in the field and the field is left, its domain is asked for the servers: only if
      * they are still wanted, and only once for an address.
      */
-    private void seek(EditText address, java.util.function.BooleanSupplier isWanted, TextView said, java.util.function.Consumer<Setup.Found> fill) {
+    private void seek(EditText address, java.util.function.BooleanSupplier isWanted, boolean isEmpty, TextView said,
+            java.util.function.Consumer<Setup.Found> fill) {
         String[] asked = {""};
         Runnable seek = () -> {
             String whose = address.getText().toString().trim();
@@ -457,7 +458,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                         return;
                     }
                     if (found == null || !isWanted.getAsBoolean()) {
-                        said.setText(found == null ? getString(R.string.account_found_none, domain) : "");
+                        // where a server already stands, nothing found is nothing to say
+                        said.setText(found == null && isEmpty ? getString(R.string.account_found_none, domain) : "");
                         return;
                     }
                     fill.accept(found);
@@ -535,7 +537,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         form.addView(said, Ui.wide(this, 12));
         if (address != null) {
             address.setTag("mailaddress");
-            seek(address, () -> host.getText().toString().trim().isEmpty(), said, found -> {
+            seek(address, () -> host.getText().toString().trim().isEmpty(), true, said, found -> {
                 host.setText(found.host());
                 port.setText(String.valueOf(found.port()));
                 if (user.getText().toString().trim().isEmpty()) {
@@ -2443,6 +2445,25 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         EditText host = field(form, R.string.sender_host, 0, known == null ? its.host() : known.host(), plain | InputType.TYPE_TEXT_VARIATION_URI);
         EditText port = field(form, R.string.sender_port, 0, String.valueOf(known == null ? Account.Sender.PORT : known.port()),
                 InputType.TYPE_CLASS_NUMBER);
+        // Only where the server for sending knows its users by other names: empty, it is the login for reading.
+        EditText own = field(form, R.string.sender_user, R.string.sender_user_hint, known == null ? "" : known.user(), plain);
+        EditText ownPassword = field(form, R.string.account_password, known != null && known.hasOwnLogin() ? R.string.sender_password_kept : 0, "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        own.setTag("senderuser");
+        ownPassword.setTag("senderpassword");
+        ownPassword.setEnabled(known != null && known.hasOwnLogin());
+        own.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(android.text.Editable text) {
+                ownPassword.setEnabled(!text.toString().trim().isEmpty());
+            }
+        });
         EditText signature = field(form, R.string.sender_signature, R.string.sender_signature_hint, known == null ? "" : known.signature(),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         signature.setMinLines(2);
@@ -2456,7 +2477,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         said.setTag("said");
         form.addView(said, Ui.wide(this, 12));
         if (known == null) { // as long as the guess stands there, what the domain says is better
-            seek(address, () -> host.getText().toString().trim().equals(its.host()), said, found -> {
+            seek(address, () -> host.getText().toString().trim().equals(its.host()), false, said, found -> {
                 if (!found.sendHost().isEmpty()) {
                     host.setText(found.sendHost());
                     port.setText(String.valueOf(found.sendPort()));
@@ -2484,18 +2505,25 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             }
             // The accepted certificate counts only for the server it was accepted for.
             boolean isSame = known != null && known.host().equalsIgnoreCase(server) && known.port() == number;
+            String user = own.getText().toString().trim();
+            String secret = user.isEmpty() || ownPassword.getText().length() == 0 ? null : ownPassword.getText().toString();
+            if (!user.isEmpty() && secret == null && !(isSame && known.user().equals(user))) {
+                said.setText(R.string.sender_password_missing); // the one kept is for another login
+                return;
+            }
             checkSender(its.withSender(new Account.Sender(from.name(), from.address(), server, number, isSame ? known.pin() : "",
-                    signature.getText().toString().strip())), check, said, host, then);
+                    signature.getText().toString().strip(), user)), secret, check, said, host, then);
         });
         show(Showing.SENDER, scroll);
     }
 
-    private void checkSender(Account wanted, Button check, TextView said, EditText host, Consumer<Account> then) {
+    /** @param secret for a server with a login of its own, if one was typed; else null */
+    private void checkSender(Account wanted, String secret, Button check, TextView said, EditText host, Consumer<Account> then) {
         check.setEnabled(false);
         said.setText(R.string.sender_trying);
         Carrier.WORK.execute(() -> {
             try {
-                desk.checkSender(wanted);
+                desk.checkSender(wanted, secret);
             } catch (Tls.Unknown e) {
                 runOnUiThread(() -> {
                     check.setEnabled(true);
@@ -2506,7 +2534,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                         Account.Sender before = desk.collector(wanted.id()) == null ? null : desk.collector(wanted.id()).account().sender();
                         boolean wasGood = before != null && before.pin().isEmpty() && before.host().equalsIgnoreCase(wanted.sender().host())
                                 && before.port() == wanted.sender().port();
-                        askCertificate(e, wasGood, () -> checkSender(wanted.withSender(wanted.sender().withPin(e.fingerprint())), check, said, host, then));
+                        askCertificate(e, wasGood, () -> checkSender(wanted.withSender(wanted.sender().withPin(e.fingerprint())), secret, check, said, host, then));
                     }
                 });
                 return;
@@ -2518,7 +2546,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 return;
             }
             try {
-                desk.put(wanted, null);
+                desk.put(wanted, null, secret);
                 runOnUiThread(() -> {
                     if (showing != Showing.SENDER) {
                         return;

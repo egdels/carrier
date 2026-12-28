@@ -257,6 +257,42 @@ public class SendTest {
         assertTrue(reached.getAsBoolean());
     }
 
+    /** A server for sending may know its users by other names and passwords than the one for reading. */
+    @Test
+    public void theServerForSendingMayHaveALoginOfItsOwn() throws Exception {
+        office.letsIn = "versand";
+        office.withPassword = "ein anderes";
+        post.box("Sent Items");
+        Account own = account().withSender(new Account.Sender(ME.name(), ME.address(), "localhost", office.port(), post.fingerprint(), "", "versand"));
+        assertEquals(own.sender(), own.sender().withPin(post.fingerprint()));
+        org.junit.Assert.assertThrows(Imap.LoginRefused.class, () -> Smtp.check(own, Post.PASSWORD));
+        org.junit.Assert.assertThrows(Imap.LoginRefused.class, () -> Smtp.check(account(), Post.PASSWORD));
+        Smtp.check(own, "ein anderes");
+        try (Collector collector = new Collector(own, Post.PASSWORD, folder.newFolder().toPath(), new byte[32],
+                letters -> letters.stream().map(Digest::of).toList(), new Collector.Listener() {
+                    @Override
+                    public void state(Collector.State state) {}
+
+                    @Override
+                    public void changed() {}
+                })) {
+            collector.start();
+            until(() -> collector.state().doing() == Collector.Doing.WAITING);
+            Draft draft = draft("b@example.org", "Eigener Zugang", "Hallo");
+            int before = office.commands.size();
+            IOException none = org.junit.Assert.assertThrows(IOException.class, () -> collector.send(draft, Draft.newId(ME)));
+            assertEquals("the password for reading is not tried there", "no password", none.getMessage());
+            assertEquals("nobody was asked", before, office.commands.size());
+            collector.setSendPassword("ein anderes");
+            collector.send(draft, Draft.newId(ME));
+            assertEquals(1, office.taken.size());
+            // back to the login for reading: the other password is not used any more
+            collector.setSender(account().sender());
+            org.junit.Assert.assertThrows(Imap.LoginRefused.class, () -> collector.send(draft, Draft.newId(ME)));
+            assertEquals(1, office.taken.size());
+        }
+    }
+
     @Test
     public void aLetterIsSentAndKept() throws Exception {
         whole("SIZE 1000000|AUTH PLAIN LOGIN");

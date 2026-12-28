@@ -954,7 +954,7 @@ public class CollectorTest {
         long quiet = Collector.readingQuiet;
         int patience = Collector.readingPatience;
         int before = Imap.timeout;
-        Collector.readingQuiet = 0;
+        Collector.readingQuiet = -1; // also when both letters are asked for in the same millisecond
         Collector.readingPatience = 300;
         Imap.timeout = 20_000;
         try {

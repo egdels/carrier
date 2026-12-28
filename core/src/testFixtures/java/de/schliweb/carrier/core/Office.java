@@ -24,6 +24,9 @@ public final class Office implements Closeable {
     public record Taken(String from, List<String> to, byte[] raw) {}
 
     public final List<Taken> taken = new CopyOnWriteArrayList<>();
+    /** Who is let in. */
+    public volatile String letsIn = Post.USER;
+    public volatile String withPassword = Post.PASSWORD;
     public final List<String> commands = new CopyOnWriteArrayList<>();
     /** Whom it takes no letters for. */
     public final Set<String> unknown = ConcurrentHashMap.newKeySet();
@@ -110,7 +113,7 @@ public final class Office implements Closeable {
                         say(out, "334 UGFzc3dvcmQ6");
                         password = clear(line(in));
                     }
-                    isIn = user.equals(Post.USER) && password.equals(Post.PASSWORD);
+                    isIn = user.equals(letsIn) && password.equals(withPassword);
                     say(out, isIn ? "235 welcome" : "535 5.7.8 Error: authentication failed");
                 }
                 case "MAIL" -> {

@@ -145,7 +145,8 @@ final class Desk implements AutoCloseable {
                             : new Account.Sender(all.getProperty(i + ".sender.name", ""), all.getProperty(i + ".sender.address"),
                                     all.getProperty(i + ".sender.host", ""),
                                     Integer.parseInt(all.getProperty(i + ".sender.port", "465")),
-                                    all.getProperty(i + ".sender.pin", ""), all.getProperty(i + ".sender.signature", ""))));
+                                    all.getProperty(i + ".sender.pin", ""), all.getProperty(i + ".sender.signature", ""),
+                                    all.getProperty(i + ".sender.user", ""))));
         }
         return accounts;
     }
@@ -167,6 +168,9 @@ final class Desk implements AutoCloseable {
                 all.setProperty(i + ".sender.port", String.valueOf(one.sender().port()));
                 all.setProperty(i + ".sender.pin", one.sender().pin());
                 all.setProperty(i + ".sender.signature", one.sender().signature());
+                if (one.sender().hasOwnLogin()) {
+                    all.setProperty(i + ".sender.user", one.sender().user());
+                }
             }
         }
         Files.write(file(), all);
@@ -184,7 +188,7 @@ final class Desk implements AutoCloseable {
     private static String binding(Account a) {
         Account.Sender s = a.sender();
         String all = String.join("\0", a.id(), a.host(), String.valueOf(a.port()), a.user(), a.pin(), s == null ? ""
-                : String.join("\0", s.address(), s.host(), String.valueOf(s.port()), s.pin()));
+                : String.join("\0", s.address(), s.host(), String.valueOf(s.port()), s.pin()) + (s.hasOwnLogin() ? "\0" + s.user() : ""));
         try {
             return Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256")
                     .digest(all.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
@@ -195,6 +199,16 @@ final class Desk implements AutoCloseable {
 
     private void keepPassword(Account account, String password) throws IOException {
         secrets.put("password:" + account.id(), BOUND + binding(account) + "\n" + password);
+    }
+
+    /** The password for sending, where that server has a login of its own: kept for these settings as the other one is. */
+    private String sendPassword(Account account) throws IOException {
+        String kept = account.sender() == null || !account.sender().hasOwnLogin() ? null : secrets.get("sendpassword:" + account.id());
+        if (kept == null || !kept.startsWith(BOUND)) {
+            return null;
+        }
+        String[] parts = kept.substring(BOUND.length()).split("\n", 2);
+        return parts.length == 2 && parts[0].equals(binding(account)) ? parts[1] : null;
     }
 
     /** Only for the settings it was kept for; else null, as if there were none. */
@@ -296,6 +310,7 @@ final class Desk implements AutoCloseable {
                         listener.arrived(id, fresh);
                     }
                 });
+        collector.setSendPassword(isOdd ? null : sendPassword(account));
         synchronized (this) {
             collector.setSealer(keys.sealer());
             collectors.put(id, collector);
@@ -417,6 +432,11 @@ final class Desk implements AutoCloseable {
 
     /** Adds the account, or changes the one with its id. */
     void put(Account account, String password) throws IOException {
+        put(account, password, null);
+    }
+
+    /** @param sendPassword for a server for sending with a login of its own; null: the one kept for it */
+    void put(Account account, String password, String sendPassword) throws IOException {
         Collector before = collector(account.id());
         List<Account> all = new ArrayList<>(collectors().stream().map(Collector::account).toList());
         int at = -1;
@@ -429,12 +449,20 @@ final class Desk implements AutoCloseable {
             all.set(at, account);
         }
         String its = password != null ? password : before == null ? null : password(before.account());
+        String forSending = account.sender() == null || !account.sender().hasOwnLogin() ? null
+                : sendPassword != null ? sendPassword : before == null ? null : sendPassword(before.account());
         if (its != null) {
             keepPassword(account, its);
+        }
+        if (forSending != null) {
+            secrets.put("sendpassword:" + account.id(), BOUND + binding(account) + "\n" + forSending);
+        } else {
+            secrets.remove("sendpassword:" + account.id());
         }
         save(all);
         if (before != null && password == null && before.account().withSender(account.sender()).equals(account)) {
             before.setSender(account.sender()); // what is being read stays open
+            before.setSendPassword(forSending);
             return;
         }
         if (before != null) {
@@ -449,8 +477,14 @@ final class Desk implements AutoCloseable {
 
     /** Whether letters can be sent with this; nothing is sent. */
     void checkSender(Account account) throws IOException {
+        checkSender(account, null);
+    }
+
+    /** @param sendPassword for a server for sending with a login of its own; null: the one kept for it */
+    void checkSender(Account account, String sendPassword) throws IOException {
         Collector known = collector(account.id()); // what is to be checked is not kept yet
-        String password = known == null ? null : password(known.account());
+        String password = known == null ? null : !account.sender().hasOwnLogin() ? password(known.account())
+                : sendPassword != null ? sendPassword : sendPassword(known.account());
         if (password == null) {
             throw new IOException(Texts.text("state.nopassword"));
         }
@@ -468,6 +502,7 @@ final class Desk implements AutoCloseable {
             gone.close();
         }
         secrets.remove("password:" + id);
+        secrets.remove("sendpassword:" + id);
         for (Drafts.Kept one : drafts.all()) {
             if (one.account().equals(id)) {
                 drafts.remove(one.key());

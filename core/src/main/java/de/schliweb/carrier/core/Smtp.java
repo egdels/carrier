@@ -109,14 +109,18 @@ public final class Smtp implements Closeable {
                     mostBytes = Long.parseLong(ability.substring(5));
                 }
             }
-            logIn(account.user(), password);
+            logIn(sender.hasOwnLogin() ? sender.user() : account.user(), password);
         } catch (IOException | RuntimeException e) {
             socket.close();
             throw e;
         }
     }
 
-    /** Whether one gets in with this; fails with what is in the way. Nothing is sent. */
+    /**
+     * Whether one gets in with this; fails with what is in the way. Nothing is sent.
+     *
+     * @param password the one for sending if that server has a login of its own, else the one for reading
+     */
     public static void check(Account account, String password) throws IOException {
         try (Smtp smtp = new Smtp(account, password)) {
             smtp.leave();

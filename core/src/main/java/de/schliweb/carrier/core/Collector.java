@@ -194,6 +194,13 @@ public final class Collector implements Closeable {
         account = account.withSender(sender);
     }
 
+    /** The password for sending where that server has a login of its own, see {@link Account.Sender#user}; null if there is none. */
+    public void setSendPassword(String other) {
+        sendPassword = other == null ? null : other.toCharArray();
+    }
+
+    private volatile char[] sendPassword;
+
     /**
      * How far the files here have come, when they were opened or closed last. To be kept where nobody can put back an
      * older one: files from before that are not taken for good then.
@@ -1565,8 +1572,9 @@ public final class Collector implements Closeable {
      * @param id see {@link Draft#newId}; the same if the same letter is sent again
      */
     public void send(Draft draft, String id) throws IOException {
-        char[] secret = password;
-        if (secret == null || account.sender() == null) {
+        Account.Sender sender = account.sender();
+        char[] secret = sender != null && sender.hasOwnLogin() ? sendPassword : password;
+        if (secret == null || sender == null) {
             throw new IOException("no password");
         }
         java.time.Instant now = java.time.Instant.now();
