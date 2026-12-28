@@ -77,6 +77,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     private String account;
     /** The folder shown, by its name on the server; null: the inbox. */
     private String folder;
+    /** The inboxes of all accounts are shown as one list; it only counts while there is more than one account. */
+    private boolean isAll = true;
 
     // The list
     private TextView title;
@@ -143,6 +145,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         if (before != null) {
             account = before.getString(ACCOUNT);
             folder = before.getString(FOLDER);
+            isAll = before.getBoolean("all", true);
             openFolder = before.getInt(OPEN_FOLDER, -1);
             openUid = before.getLong(OPEN_UID, 0);
         }
@@ -154,6 +157,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         super.onSaveInstanceState(out);
         out.putString(ACCOUNT, account);
         out.putString(FOLDER, folder);
+        out.putBoolean("all", isAll);
         out.putInt(OPEN_FOLDER, showing == Showing.LETTER ? openFolder : -1);
         out.putLong(OPEN_UID, openUid);
     }
@@ -272,7 +276,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
     private String filledOf;
 
     private String listed() {
-        return account + "\n" + folder + "\n" + (search == null ? "" : search.getText());
+        return (isAll(desk == null ? List.of() : desk.collectors()) ? "all" : account + "\n" + folder) + "\n" + (search == null ? "" : search.getText());
     }
 
     private void show(Showing what, View view) {
@@ -687,6 +691,11 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         return chosen;
     }
 
+    /** Whether the inboxes of all accounts are shown as one list. */
+    private boolean isAll(List<Collector> all) {
+        return isAll && all.size() > 1;
+    }
+
     /** The one chosen, else the inbox; null as long as the server has not said which there are. */
     private static Shelf.Folder folder(Collector collector, String name) {
         List<Shelf.Folder> all = Collector.order(collector.shelf().folders());
@@ -887,7 +896,14 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         if (first > 0 || offset != 0) {
             list.setSelectionFromTop(first, offset);
         }
-        list.setOnItemClickListener((parent, view, position, id) -> showLetter(letters.entries.get(position)));
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            Collector whose = letters.owner(position);
+            if (whose != null && !whose.account().id().equals(account)) {
+                account = whose.account().id(); // the letter is read, answered and moved in its own mailbox
+                folder = null;
+            }
+            showLetter(letters.entries.get(position));
+        });
         // Back to the first letter: only there while the list stands well below it.
         View toTop = Ui.round(this, R.drawable.ic_down, getString(R.string.list_top));
         toTop.setTag("totop");
@@ -933,22 +949,46 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         String asked = search.getText().toString();
         String chosen = folder;
         String of = listed();
+        List<Collector> every = desk.collectors();
+        boolean isOfAll = isAll(every);
         Carrier.SEARCH.execute(() -> {
             try {
                 Shelf shelf = collector.shelf();
                 List<String> terms = Folded.terms(asked);
                 Shelf.Folder in = folder(collector, chosen);
-                List<Entry> found = !terms.isEmpty() ? shelf.find(terms, () -> wanted.get() != mine)
-                        : in == null ? List.of() : shelf.list(in.number());
-                String heading = in == null ? collector.account().name() : Ui.name(this, in);
-                int unread = in == null ? 0 : shelf.unread(in.number());
+                List<Entry> found;
+                List<Collector> owners = null;
+                String heading;
+                int unread;
+                if (isOfAll) {
+                    // Who has several mailboxes wants to see what has come, not to look into each of them.
+                    List<Object[]> both = new ArrayList<>();
+                    int count = 0;
+                    for (Collector one : every) {
+                        Shelf.Folder inbox = one.folder("inbox");
+                        count += inbox == null ? 0 : one.shelf().unread(inbox.number());
+                        List<Entry> its = !terms.isEmpty() ? one.shelf().find(terms, () -> wanted.get() != mine)
+                                : inbox == null ? List.of() : one.shelf().list(inbox.number());
+                        its.forEach(entry -> both.add(new Object[] {entry, one}));
+                    }
+                    both.sort(java.util.Comparator.comparingLong((Object[] pair) -> ((Entry) pair[0]).arrived()).reversed());
+                    found = both.stream().map(pair -> (Entry) pair[0]).toList();
+                    owners = both.stream().map(pair -> (Collector) pair[1]).toList();
+                    heading = getString(R.string.places_all);
+                    unread = count;
+                } else {
+                    found = !terms.isEmpty() ? shelf.find(terms, () -> wanted.get() != mine) : in == null ? List.of() : shelf.list(in.number());
+                    heading = in == null ? collector.account().name() : Ui.name(this, in);
+                    unread = in == null ? 0 : shelf.unread(in.number());
+                }
+                List<Collector> whose = owners;
                 runOnUiThread(() -> {
                     if (wanted.get() != mine || showing != Showing.LIST) {
                         return;
                     }
                     title.setText((unread > 0 ? heading + " (" + unread + ")" : heading));
                     title.setContentDescription(getString(R.string.title_says, heading, unread));
-                    letters.set(found, !terms.isEmpty(), collector);
+                    letters.set(found, !terms.isEmpty(), collector, whose);
                     if (!of.equals(filledOf)) { // another folder or another search begins at its top
                         ListView list = root.findViewWithTag("list");
                         if (filledOf != null && list != null) {
@@ -1034,15 +1074,26 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         Collector shown = collector();
         Shelf.Folder open = shown == null ? null : folder(shown, folder);
         List<Collector> all = desk.collectors();
+        boolean isOfAll = isAll(all);
+        if (all.size() > 1) {
+            sheet.row("folder-all", R.drawable.ic_inbox, getString(R.string.places_all), all.stream().mapToInt(one -> one.folder("inbox") == null ? 0
+                    : one.shelf().unread(one.folder("inbox").number())).sum(), isOfAll, () -> {
+                        isAll = true;
+                        search.setText("");
+                        reload();
+                        tell();
+                    });
+        }
         for (Collector one : all) {
             Account its = one.account();
             sheet.group(its.name(), getString(R.string.menu_account, its.name()), () -> accountMenu(its));
             for (Shelf.Folder each : Collector.order(one.shelf().folders())) {
-                boolean isOpen = one == shown && open != null && open.number() == each.number();
+                boolean isOpen = !isOfAll && one == shown && open != null && open.number() == each.number();
                 sheet.row("folder-" + (all.size() > 1 ? its.name() + "/" : "") + each.name(), Sheet.sign(each), Ui.name(this, each),
                         one.shelf().unread(each.number()), isOpen, () -> {
                             account = its.id();
                             folder = each.name();
+                            isAll = false;
                             search.setText("");
                             reload();
                             tell();
@@ -1147,11 +1198,19 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         private boolean isSearch;
         private Collector from;
 
-        void set(List<Entry> all, boolean found, Collector collector) {
+        /** Whose each entry is, where the list shows letters of several accounts; else null. */
+        private List<Collector> owners;
+
+        void set(List<Entry> all, boolean found, Collector collector, List<Collector> whose) {
             entries = all;
             isSearch = found;
             from = collector;
+            owners = whose;
             notifyDataSetChanged();
+        }
+
+        Collector owner(int position) {
+            return owners == null || position >= owners.size() ? null : owners.get(position);
         }
 
         @Override
@@ -1211,8 +1270,12 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             TextView who = (TextView) first.getChildAt(0);
             who.setText(Ui.sender(MainActivity.this, entry.from().isEmpty() ? getString(R.string.letter_nosender) : entry.from(), isNew));
             who.setCompoundDrawablesRelativeWithIntrinsicBounds(isNew ? R.drawable.dot : 0, 0, 0, 0); // and said in words below
-            Shelf.Folder in = isSearch && from != null ? from.shelf().folder(entry.folder()) : null;
-            ((TextView) first.getChildAt(1)).setText((in == null ? "" : Ui.name(MainActivity.this, in) + " · ")
+            Collector whose = owner(position);
+            Collector its = whose != null ? whose : from;
+            Shelf.Folder in = isSearch && its != null ? its.shelf().folder(entry.folder()) : null;
+            // Among the letters of several accounts each one says whose it is.
+            ((TextView) first.getChildAt(1)).setText((whose == null ? "" : whose.account().name() + " · ")
+                    + (in == null ? "" : Ui.name(MainActivity.this, in) + " · ")
                     + Ui.when(MainActivity.this, entry.arrived()));
             TextView subject = (TextView) row.getChildAt(1);
             String about = entry.is(Entry.UNREADABLE) ? getString(R.string.letter_unreadable)

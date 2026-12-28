@@ -91,6 +91,11 @@ final class Window {
 
     /** A line on the left: an account ({@code folder} is null) or one of its folders. */
     record Place(String account, String name, Shelf.Folder folder, int unread) {
+        /** The inboxes of all accounts in one list; there where there is more than one account. */
+        boolean isAll() {
+            return account.isEmpty();
+        }
+
         boolean isSame(Place other) {
             return other != null && account.equals(other.account) && (folder == null ? other.folder == null
                     : other.folder != null && folder.number() == other.folder.number());
@@ -758,6 +763,17 @@ final class Window {
         TreeItem<Place> top = new TreeItem<>();
         TreeItem<Place> again = null;
         TreeItem<Place> inbox = null;
+        int unreadInAll = desk.collectors().stream().mapToInt(one -> one.folder("inbox") == null ? 0
+                : one.shelf().unread(one.folder("inbox").number())).sum();
+        if (desk.collectors().size() > 1) {
+            // Who has several mailboxes wants to see what has come, not to look into each of them.
+            TreeItem<Place> all = new TreeItem<>(new Place("", text("places.all"), null, unreadInAll));
+            top.getChildren().add(all);
+            inbox = all;
+            if (all.getValue().isSame(selected)) {
+                again = all;
+            }
+        }
         for (Collector collector : desk.collectors()) {
             Account account = collector.account();
             TreeItem<Place> item = new TreeItem<>(new Place(account.id(), account.name(), null, 0));
@@ -779,8 +795,7 @@ final class Window {
             }
             top.getChildren().add(item);
         }
-        notices.badge(desk.collectors().stream().mapToInt(one -> one.folder("inbox") == null ? 0
-                : one.shelf().unread(one.folder("inbox").number())).sum());
+        notices.badge(unreadInAll);
         boolean isNew = again == null;
         isFilling = true;
         places.setRoot(top);
@@ -984,11 +999,13 @@ final class Window {
             }
             boolean isNew = desk != null && desk.collectors().isEmpty();
             first.setVisible(isNew);
+            boolean isAll = place != null && place.isAll();
+            isAllShown = isAll && terms.isEmpty();
             nothing.setText(isNew ? text("start.none") : !terms.isEmpty() ? text("search.nothing")
-                    : place == null || place.folder() == null ? text("list.choose") : text("list.empty"));
+                    : place == null || place.folder() == null && !isAll ? text("list.choose") : text("list.empty"));
             List<Item> items = hidden.isEmpty() ? listed.items() : withoutHidden(listed.items());
             count.setText(!terms.isEmpty() ? text(items.size() == 1 ? "search.one" : "search.count", items.size())
-                    : place != null && place.folder() != null ? place.name() + " – " + items.size() : "");
+                    : place != null && (place.folder() != null || isAll) ? place.name() + " – " + items.size() : "");
             // While letters are fetched something changes a few times in a second, mostly elsewhere: a list
             // that is the same as the one shown is left as it is, with what is chosen in it and where it stands.
             if (isOther || !isShown(items)) {
@@ -1009,6 +1026,16 @@ final class Window {
             if (all.size() > 1) {
                 items.sort(Comparator.comparingLong((Item item) -> item.entry().arrived()).reversed());
             }
+        } else if (place != null && place.isAll()) {
+            for (Collector one : all) {
+                Shelf.Folder inbox = one.folder("inbox");
+                if (inbox != null) {
+                    for (Entry entry : one.shelf().list(inbox.number())) {
+                        items.add(new Item(one, entry));
+                    }
+                }
+            }
+            items.sort(Comparator.comparingLong((Item item) -> item.entry().arrived()).reversed());
         } else if (place != null && place.folder() != null) {
             Collector one = desk.collector(place.account());
             if (one != null) {
@@ -1022,6 +1049,9 @@ final class Window {
 
     /** How often the list was filled. For the tests. */
     int fills;
+
+    /** The list shows the inboxes of all accounts: each row says whose it is. */
+    private boolean isAllShown;
 
     private boolean isShown(List<Item> items) {
         List<Item> shown = list.getItems();
@@ -1140,7 +1170,8 @@ final class Window {
             subject.setText(entry.subject().isBlank() ? text("letter.nosubject") : entry.subject());
             marks.setText((entry.is(Entry.FLAGGED) ? "★ " : "") + (entry.is(Entry.ANSWERED) ? "↩ " : "")
                     + (entry.is(Entry.HAS_ATTACHMENTS) ? "\uD83D\uDCCE" : ""));
-            String where = search.getText().isBlank() || folder == null ? "" : Show.folder(folder) + " · ";
+            String where = isAllShown ? item.collector().account().name() + " · "
+                    : search.getText().isBlank() || folder == null ? "" : Show.folder(folder) + " · ";
             preview.setText(where + (entry.is(Entry.UNREADABLE) ? text("letter.unreadable") : entry.preview()));
             box.getStyleClass().remove("new");
             if (!entry.is(Entry.SEEN)) {

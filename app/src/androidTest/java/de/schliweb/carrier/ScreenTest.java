@@ -732,6 +732,41 @@ public class ScreenTest {
         by.runOnMainSync(() -> Asking.last().getWindow().getDecorView().findViewWithTag(tag).performClick());
     }
 
+    /** Who has several mailboxes sees what has come in one list, and each letter stays what it is in its own. */
+    @Test
+    public void theInboxesOfAllAccountsAreOneList() throws Exception {
+        try (Post other = new Post()) {
+            java.time.Instant now = java.time.Instant.now();
+            other.put("INBOX", "From: b@example.org\nSubject: Neu im Verein\n\nx", "", now.plusSeconds(60));
+            other.put("INBOX", "From: b@example.org\nSubject: Alt im Verein\n\nx", "\\Seen", java.time.Instant.parse("2001-01-01T00:00:00Z"));
+            Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+            String club = Desk.newId();
+            Carrier.desk(app).put(new Account(club, "Verein", "localhost", other.port(), Post.USER, other.fingerprint()), Post.PASSWORD);
+            start();
+            until("both listed", () -> rows() == 55);
+            assertTrue(text("title"), text("title").startsWith(app.getString(R.string.places_all)));
+            ListView list = (ListView) view0("list");
+            assertEquals("the newest of both comes first", "Neu im Verein", onMain(() -> ((Entry) list.getAdapter().getItem(0)).subject()));
+            assertEquals("and the oldest last", "Alt im Verein", onMain(() -> ((Entry) list.getAdapter().getItem(54)).subject()));
+            click("title");
+            until("asked", () -> asked("folder-all") != null);
+            assertTrue("the one shown is marked", onMain(() -> asked("folder-all").isSelected()));
+            assertFalse(onMain(() -> asked("folder-Erika/INBOX").isSelected()));
+            press("folder-Verein/INBOX");
+            until("one mailbox", () -> rows() == 2);
+            click("title");
+            press("folder-all");
+            until("both again", () -> rows() == 55);
+            // a letter is opened, and marked as read, in its own mailbox
+            MainActivity.readAfter = 0;
+            List<String> before = post.commands.stream().filter(one -> one.contains("STORE")).toList();
+            by.runOnMainSync(() -> list.performItemClick(list.getAdapter().getView(0, null, list), 0, 0));
+            until("read there", () -> other.box("INBOX").letters.values().stream().allMatch(one -> one.flags.contains("\\Seen")));
+            Thread.sleep(500);
+            assertEquals("nothing happened in the other one", before, post.commands.stream().filter(one -> one.contains("STORE")).toList());
+        }
+    }
+
     /**
      * The folders come up from the lower edge: each with what it is called here and how much is unread in it, the
      * one that is shown marked; a letter is moved by choosing from the same.

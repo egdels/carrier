@@ -1034,6 +1034,56 @@ public class WindowTrial {
         assertTrue(new String(office.taken.get(0).raw(), StandardCharsets.UTF_8).contains("<e.mueller@example.net>"));
     }
 
+    /** Who has several mailboxes sees what has come in one list, and each letter stays what it is in its own. */
+    @Test
+    public void theInboxesOfAllAccountsAreOneList() throws Exception {
+        try (Post other = new Post()) {
+            Instant now = Instant.now();
+            post.put("INBOX", "From: a@example.org\nSubject: Erste bei Erika\n\nx", "", now.minusSeconds(300));
+            post.put("INBOX", "From: a@example.org\nSubject: Dritte bei Erika\n\nx", "", now.minusSeconds(100));
+            post.put("Archiv", "From: a@example.org\nSubject: Abgelegt\n\nx", "", now.minusSeconds(50));
+            other.put("INBOX", "From: b@example.org\nSubject: Zweite im Verein\n\nx", "", now.minusSeconds(200));
+            other.put("INBOX", "From: b@example.org\nSubject: Vierte im Verein\n\nx", "\\Seen", now.minusSeconds(10));
+            try (Desk desk = new Desk(data, secrets, new Desk.Listener() {
+                @Override
+                public void changed(String account) {}
+
+                @Override
+                public void state(String account, de.schliweb.carrier.core.Collector.State state) {}
+            })) {
+                Account a = post.account();
+                desk.put(new Account(Desk.newId(), "Erika", a.host(), a.port(), a.user(), a.pin()), Post.PASSWORD);
+                Account b = other.account();
+                desk.put(new Account(Desk.newId(), "Verein", b.host(), b.port(), b.user(), b.pin()), Post.PASSWORD);
+            }
+            start();
+            upToDate();
+            Window.Place all = get(() -> window.places.getRoot().getChildren().get(0).getValue());
+            assertTrue(all.isAll());
+            assertEquals("Alle Posteingänge", all.name());
+            assertEquals("what is unread in both", 3, all.unread());
+            assertEquals("it is what is shown first", all, get(() -> window.place()));
+            until("listed", () -> get(() -> window.list.getItems().size()) == 4);
+            assertEquals(List.of("Vierte im Verein", "Dritte bei Erika", "Zweite im Verein", "Erste bei Erika"),
+                    get(() -> window.list.getItems().stream().map(one -> one.entry().subject()).toList()));
+            assertEquals(List.of("Verein", "Erika", "Verein", "Erika"),
+                    get(() -> window.list.getItems().stream().map(one -> one.collector().account().name()).toList()));
+            assertEquals("Alle Posteingänge – 4", get(() -> window.count.getText()));
+            assertFalse("it is no folder to move letters to", get(() -> window.canDrop(all)));
+            picture("all-inboxes");
+            // reading marks the letter in its own mailbox
+            select(2);
+            until("read there", () -> other.box("INBOX").letters.values().stream().allMatch(one -> one.flags.contains("\\Seen")));
+            until("counted", () -> get(() -> window.places.getRoot().getChildren().get(0).getValue().unread()) == 2);
+            // a new letter in either of them comes into the list
+            other.put("INBOX", "From: c@example.org\nSubject: Neu im Verein\n\nx", "", Instant.now());
+            run(() -> window.desk.refresh());
+            until("there", () -> get(() -> window.list.getItems().size()) == 5);
+            assertEquals("Neu im Verein", get(() -> window.list.getItems().get(0).entry().subject()));
+            assertEquals("what was read is still chosen", "Zweite im Verein", get(() -> window.list.getSelectionModel().getSelectedItem().entry().subject()));
+        }
+    }
+
     private static String resource(String name) throws Exception {
         try (var in = WindowTrial.class.getResourceAsStream("/" + name)) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);

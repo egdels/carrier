@@ -18,6 +18,7 @@
     <string name="account_remove">Konto entfernen</string>
     <string name="account_remove_yes">Von diesem Gerät entfernen</string>
     <string name="account_remove_words">„%1$s“ mit dem Kennwort und den Mails auf diesem Gerät entfernen? Auf dem Server bleibt alles, wie es ist.</string>
+    <string name="places_all">Alle Posteingänge</string>
     <string name="account_address">E-Mail-Adresse</string>
     <string name="account_seeking">Frage %1$s nach dem Server …</string>
     <string name="account_found_said">%1$s nennt diesen Server. Bitte prüfen.</string>

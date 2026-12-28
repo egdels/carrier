@@ -19,6 +19,7 @@
     <string name="account_remove">Remove account</string>
     <string name="account_remove_yes">Remove from this device</string>
     <string name="account_remove_words">Remove “%1$s” with its password and the letters on this device? On the server everything stays as it is.</string>
+    <string name="places_all">All inboxes</string>
     <string name="account_address">E-mail address</string>
     <string name="account_seeking">Asking %1$s for the server …</string>
     <string name="account_found_said">%1$s names this server. Please check.</string>
