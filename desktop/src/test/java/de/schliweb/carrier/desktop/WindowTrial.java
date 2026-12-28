@@ -965,6 +965,7 @@ public class WindowTrial {
             writing.send.fire();
         });
         sent(1);
+        until("kept", () -> post.box("Sent").letters.size() == 2); // the copy is on its way until then
         // without the name it is the login for reading again, which this server does not know
         Account plain = known.withSender(new Account.Sender("Erika Müller", "erika@example.org", "localhost", office.port(), known.sender().pin()));
         run(() -> {
@@ -1028,6 +1029,7 @@ public class WindowTrial {
             answer.send.fire();
         });
         sent(1);
+        until("kept", () -> post.box("Sent").letters.size() == 2); // the copy is on its way until then
         assertEquals("e.mueller@example.net", office.taken.get(0).from());
         assertTrue(new String(office.taken.get(0).raw(), StandardCharsets.UTF_8).contains("<e.mueller@example.net>"));
     }
