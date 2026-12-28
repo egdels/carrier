@@ -10,7 +10,7 @@
     <string name="cancel">Cancel</string>
     <string name="close">Close</string>
     <string name="back">Back</string>
-    <string name="account_welcome">Welcome! Which mail server shall Carrier connect to?</string>
+    <string name="account_welcome">Welcome! Which mailbox shall Carrier fetch?</string>
     <string name="account_new">Add account</string>
     <string name="account_new_menu">Add account …</string>
     <string name="account_change">Change account</string>
@@ -19,6 +19,11 @@
     <string name="account_remove">Remove account</string>
     <string name="account_remove_yes">Remove from this device</string>
     <string name="account_remove_words">Remove “%1$s” with its password and the letters on this device? On the server everything stays as it is.</string>
+    <string name="account_address">E-mail address</string>
+    <string name="account_seeking">Asking %1$s for the server …</string>
+    <string name="account_found_said">%1$s names this server. Please check.</string>
+    <string name="account_found_usual">%1$s has a server with the usual name. Please check.</string>
+    <string name="account_found_none">%1$s names no server. Please enter server and port by hand.</string>
     <string name="account_name">Name</string>
     <string name="account_name_hint">as it shall be shown</string>
     <string name="account_host">IMAP server</string>

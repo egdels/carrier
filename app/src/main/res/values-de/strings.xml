@@ -9,7 +9,7 @@
     <string name="cancel">Abbrechen</string>
     <string name="close">Schließen</string>
     <string name="back">Zurück</string>
-    <string name="account_welcome">Willkommen! Mit welchem Mailserver soll Carrier sich verbinden?</string>
+    <string name="account_welcome">Willkommen! Welches Postfach soll Carrier abrufen?</string>
     <string name="account_new">Konto hinzufügen</string>
     <string name="account_new_menu">Konto hinzufügen …</string>
     <string name="account_change">Konto ändern</string>
@@ -18,6 +18,11 @@
     <string name="account_remove">Konto entfernen</string>
     <string name="account_remove_yes">Von diesem Gerät entfernen</string>
     <string name="account_remove_words">„%1$s“ mit dem Kennwort und den Mails auf diesem Gerät entfernen? Auf dem Server bleibt alles, wie es ist.</string>
+    <string name="account_address">E-Mail-Adresse</string>
+    <string name="account_seeking">Frage %1$s nach dem Server …</string>
+    <string name="account_found_said">%1$s nennt diesen Server. Bitte prüfen.</string>
+    <string name="account_found_usual">Bei %1$s gibt es einen Server mit dem üblichen Namen. Bitte prüfen.</string>
+    <string name="account_found_none">%1$s nennt keinen Server. Bitte Server und Port von Hand eintragen.</string>
     <string name="account_name">Name</string>
     <string name="account_name_hint">wie er angezeigt werden soll</string>
     <string name="account_host">IMAP-Server</string>

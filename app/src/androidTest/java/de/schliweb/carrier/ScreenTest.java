@@ -45,6 +45,7 @@ public class ScreenTest {
         office = new Office();
         Samples.fill(post);
         MainActivity.readAfter = 600_000; // nothing is marked as read unless a test wants it
+        MainActivity.finder = address -> null; // a test asks nobody on the net
     }
 
     @After
@@ -1105,6 +1106,40 @@ public class ScreenTest {
         assertEquals(0, post.logins);
         assertEquals("", text("said"));
         assertTrue(Carrier.desk(app).collectors().isEmpty());
+    }
+
+    /** Whoever gives the address need not know the names of the servers. */
+    @Test
+    public void theServersOfAnAddressAreFound() throws Exception {
+        java.util.List<String> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        MainActivity.finder = address -> {
+            asked.add(address);
+            return address.endsWith("@example.org") ? new de.schliweb.carrier.core.Setup.Found("localhost", post.port(), Post.USER, "localhost", 465, true) : null;
+        };
+        start();
+        until("form", () -> view0("connect") != null);
+        by.runOnMainSync(() -> {
+            ((EditText) view0("mailaddress")).setText("erika@nirgends.example");
+            view0("mailaddress").requestFocus();
+            view0("password").requestFocus();
+        });
+        until("nothing found is said", () -> text("said").equals(app.getString(R.string.account_found_none, "nirgends.example")));
+        assertEquals("", text("host"));
+        by.runOnMainSync(() -> {
+            ((EditText) view0("mailaddress")).setText("erika@example.org");
+            view0("mailaddress").requestFocus();
+            view0("password").requestFocus();
+        });
+        until("found", () -> "localhost".equals(text("host")));
+        assertEquals(String.valueOf(post.port()), text("port"));
+        assertEquals(Post.USER, text("user"));
+        assertEquals(app.getString(R.string.account_found_said, "example.org"), text("said"));
+        // leaving the field once more asks nobody again
+        by.runOnMainSync(() -> {
+            view0("mailaddress").requestFocus();
+            view0("password").requestFocus();
+        });
+        assertEquals(java.util.List.of("erika@nirgends.example", "erika@example.org"), asked);
     }
 
     private View view0(String tag) {

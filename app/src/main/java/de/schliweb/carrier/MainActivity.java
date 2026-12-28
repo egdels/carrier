@@ -36,6 +36,7 @@ import de.schliweb.carrier.core.Entry;
 import de.schliweb.carrier.core.Folded;
 import de.schliweb.carrier.core.Letter;
 import de.schliweb.carrier.core.Links;
+import de.schliweb.carrier.core.Setup;
 import de.schliweb.carrier.core.Shelf;
 import de.schliweb.carrier.core.Tls;
 import java.io.IOException;
@@ -432,6 +433,50 @@ public final class MainActivity extends Activity implements Carrier.Listener {
 
     // ---- An account
 
+    /** Finds the servers of an address; another one in tests, which ask nobody. */
+    static volatile java.util.function.Function<String, Setup.Found> finder = Setup::find;
+
+    /**
+     * Once an address stands in the field and the field is left, its domain is asked for the servers: only if
+     * they are still wanted, and only once for an address.
+     */
+    private void seek(EditText address, java.util.function.BooleanSupplier isWanted, TextView said, java.util.function.Consumer<Setup.Found> fill) {
+        String[] asked = {""};
+        Runnable seek = () -> {
+            String whose = address.getText().toString().trim();
+            if (Setup.places(whose).isEmpty() || whose.equals(asked[0]) || !isWanted.getAsBoolean()) {
+                return;
+            }
+            asked[0] = whose;
+            String domain = whose.substring(whose.lastIndexOf('@') + 1);
+            said.setText(getString(R.string.account_seeking, domain));
+            Carrier.WORK.execute(() -> {
+                Setup.Found found = finder.apply(whose);
+                runOnUiThread(() -> {
+                    if (isDestroyed() || !address.isAttachedToWindow() || !whose.equals(address.getText().toString().trim())) {
+                        return;
+                    }
+                    if (found == null || !isWanted.getAsBoolean()) {
+                        said.setText(found == null ? getString(R.string.account_found_none, domain) : "");
+                        return;
+                    }
+                    fill.accept(found);
+                    said.setText(getString(found.isSaid() ? R.string.account_found_said : R.string.account_found_usual, domain));
+                });
+            });
+        };
+        address.setOnFocusChangeListener((v, has) -> {
+            if (!has) {
+                seek.run();
+            }
+        });
+        address.setOnEditorActionListener((v, action, event) -> {
+            seek.run();
+            return false; // the keyboard goes on to the next field as it would
+        });
+        address.post(seek); // what stands there from the beginning
+    }
+
     private EditText field(LinearLayout form, int label, int hint, String value, int type) {
         TextView named = Ui.text(this, getString(label), true);
         named.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 6));
@@ -470,6 +515,9 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             form.addView(Ui.text(this, words, true), Ui.wide(this, 8));
         }
         int plain = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        // a new account begins with the address: its domain is asked which servers belong to it
+        EditText address = known != null ? null
+                : field(form, R.string.account_address, R.string.sender_address_hint, "", plain | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         EditText name = field(form, R.string.account_name, R.string.account_name_hint, known == null ? "" : known.name(), plain);
         EditText host = field(form, R.string.account_host, 0, known == null ? "" : known.host(), plain | InputType.TYPE_TEXT_VARIATION_URI);
         EditText port = field(form, R.string.account_port, 0, String.valueOf(known == null ? Account.PORT : known.port()),
@@ -485,6 +533,16 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         TextView said = Ui.aloud(Ui.text(this, "", true));
         said.setTag("said");
         form.addView(said, Ui.wide(this, 12));
+        if (address != null) {
+            address.setTag("mailaddress");
+            seek(address, () -> host.getText().toString().trim().isEmpty(), said, found -> {
+                host.setText(found.host());
+                port.setText(String.valueOf(found.port()));
+                if (user.getText().toString().trim().isEmpty()) {
+                    user.setText(found.user());
+                }
+            });
+        }
         Button connect = Ui.filled(this, getString(R.string.account_connect));
         connect.setTag("connect");
         form.addView(connect, Ui.wide(this, 16));
@@ -2397,6 +2455,14 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         TextView said = Ui.aloud(Ui.text(this, "", true));
         said.setTag("said");
         form.addView(said, Ui.wide(this, 12));
+        if (known == null) { // as long as the guess stands there, what the domain says is better
+            seek(address, () -> host.getText().toString().trim().equals(its.host()), said, found -> {
+                if (!found.sendHost().isEmpty()) {
+                    host.setText(found.sendHost());
+                    port.setText(String.valueOf(found.sendPort()));
+                }
+            });
+        }
         Button check = Ui.filled(this, getString(R.string.sender_check));
         check.setTag("check");
         form.addView(check, Ui.wide(this, 16));

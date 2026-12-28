@@ -8,6 +8,7 @@ import de.schliweb.carrier.core.Address;
 import de.schliweb.carrier.core.Collector;
 import de.schliweb.carrier.core.Draft;
 import de.schliweb.carrier.core.Links;
+import de.schliweb.carrier.core.Setup;
 import de.schliweb.carrier.core.Tls;
 import java.io.File;
 import java.io.IOException;
@@ -409,6 +410,7 @@ class Dialogs {
         Dialog<Filled> dialog = dialog(before == null ? text("account.new") : text("account.change"));
         ButtonType ok = new ButtonType(text("account.connect"), ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().addAll(ok, CANCEL);
+        TextField address = field("address", "", text("sender.address.hint"));
         TextField name = field("name", before == null ? "" : before.name(), text("account.name.hint"));
         TextField host = field("host", before == null ? "" : before.host(), "mail.example.org");
         TextField port = field("port", before == null ? "993" : String.valueOf(before.port()), "");
@@ -418,10 +420,24 @@ class Dialogs {
         password.setPromptText(before == null ? "" : text("account.password.again"));
         port.setPrefColumnCount(5);
         port.setMaxWidth(80);
-        GridPane grid = grid(new String[] {"account.name", "account.host", "account.port", "account.user", "account.password"},
-                name, host, port, user, password);
+        // a new account begins with the address: its domain is asked which servers belong to it
+        GridPane grid = before != null
+                ? grid(new String[] {"account.name", "account.host", "account.port", "account.user", "account.password"},
+                        name, host, port, user, password)
+                : grid(new String[] {"account.address", "account.host", "account.port", "account.user", "account.password", "account.name"},
+                        address, host, port, user, password, name);
         Label said = words("");
         said.setId("said");
+        AtomicBoolean isGone = new AtomicBoolean();
+        if (before == null) {
+            seek(address, () -> host.getText().isBlank(), said, isGone, found -> {
+                host.setText(found.host());
+                port.setText(String.valueOf(found.port()));
+                if (user.getText().isBlank()) {
+                    user.setText(found.user());
+                }
+            });
+        }
         VBox box = new VBox(12);
         if (isFirst) {
             box.getChildren().add(words(text("account.welcome")));
@@ -435,7 +451,6 @@ class Dialogs {
         dialog.getDialogPane().setContent(box);
 
         Button connect = (Button) dialog.getDialogPane().lookupButton(ok);
-        AtomicBoolean isGone = new AtomicBoolean();
         Filled[] result = {null};
         dialog.setResultConverter(button -> button == ok ? result[0] : null);
         dialog.setOnHidden(e -> isGone.set(true));
@@ -461,6 +476,9 @@ class Dialogs {
                     && before.port() == wanted.port(), pin -> Collector.check(wanted.withPin(pin), password.getText()), isGone, new Outcome() {
                 @Override
                 public void good(String pin) {
+                    if (!Setup.places(address.getText()).isEmpty()) {
+                        addresses.put(wanted.id(), address.getText().strip()); // for sending, which is asked next
+                    }
                     result[0] = new Filled(wanted.withPin(pin), password.getText());
                     dialog.setResult(result[0]);
                     dialog.close();
@@ -474,8 +492,55 @@ class Dialogs {
                 }
             });
         });
-        Platform.runLater(() -> (before == null ? name : password).requestFocus());
+        Platform.runLater(() -> (before == null ? address : password).requestFocus());
         return show(dialog);
+    }
+
+    /** The addresses given with new accounts, by the account's id: the user name need not be one. */
+    private final java.util.Map<String, String> addresses = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Finds the servers of an address; another one in trials, which ask nobody. */
+    static volatile java.util.function.Function<String, Setup.Found> finder = Setup::find;
+
+    /**
+     * Once an address stands in the field and the field is left, its domain is asked for the servers: only if
+     * they are still wanted, and only once for an address.
+     */
+    private static void seek(TextField address, java.util.function.BooleanSupplier isWanted, Label said, AtomicBoolean isGone,
+            java.util.function.Consumer<Setup.Found> fill) {
+        String[] asked = {""};
+        Runnable seek = () -> {
+            String whose = address.getText().strip();
+            if (Setup.places(whose).isEmpty() || whose.equals(asked[0]) || !isWanted.getAsBoolean()) {
+                return;
+            }
+            asked[0] = whose;
+            String domain = whose.substring(whose.lastIndexOf('@') + 1);
+            tell(said, text("account.seeking", domain), false);
+            Thread thread = new Thread(() -> {
+                Setup.Found found = finder.apply(whose);
+                Platform.runLater(() -> {
+                    if (isGone.get() || !whose.equals(address.getText().strip())) {
+                        return;
+                    }
+                    if (found == null || !isWanted.getAsBoolean()) {
+                        tell(said, found == null ? text("account.found.none", domain) : "", false);
+                        return;
+                    }
+                    fill.accept(found);
+                    tell(said, text(found.isSaid() ? "account.found.said" : "account.found.usual", domain), false);
+                });
+            }, "setup");
+            thread.setDaemon(true);
+            thread.start();
+        };
+        address.focusedProperty().addListener((it, was, is) -> {
+            if (!is) {
+                seek.run();
+            }
+        });
+        address.setOnAction(e -> seek.run());
+        Platform.runLater(seek); // what stands there from the beginning
     }
 
     private interface Outcome {
@@ -533,9 +598,10 @@ class Dialogs {
         dialog.getDialogPane().getButtonTypes().addAll(ok, CANCEL);
         Account.Sender before = account.sender();
         TextField name = field("name", before == null ? "" : before.name(), text("sender.name.hint"));
-        TextField address = field("address", before != null ? before.address() : account.user().contains("@") ? account.user() : "",
+        TextField address = field("address", before != null ? before.address() : account.user().contains("@") ? account.user() : addresses.getOrDefault(account.id(), ""),
                 text("sender.address.hint"));
-        TextField host = field("host", before != null ? before.host() : account.host().replaceFirst("^imap\\.", "smtp."), "");
+        String guessed = account.host().replaceFirst("^imap\\.", "smtp.");
+        TextField host = field("host", before != null ? before.host() : guessed, "");
         TextField port = field("port", before != null ? String.valueOf(before.port()) : "465", "");
         GridPane grid = grid(new String[] {"sender.name", "sender.address", "sender.host", "account.port"}, name, address, host, port);
         port.setMaxWidth(80);
@@ -553,6 +619,14 @@ class Dialogs {
         dialog.getDialogPane().setContent(box);
         Button connect = (Button) dialog.getDialogPane().lookupButton(ok);
         AtomicBoolean isGone = new AtomicBoolean();
+        if (before == null) { // as long as the guess stands there, what the domain says is better
+            seek(address, () -> host.getText().strip().equals(guessed), said, isGone, found -> {
+                if (!found.sendHost().isEmpty()) {
+                    host.setText(found.sendHost());
+                    port.setText(String.valueOf(found.sendPort()));
+                }
+            });
+        }
         Account[] result = {null};
         dialog.setResultConverter(button -> button == ok ? result[0] : null);
         dialog.setOnHidden(e -> isGone.set(true));

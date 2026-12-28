@@ -92,6 +92,7 @@ public class WindowTrial {
         post = new Post();
         office = new Office();
         data = temporary.newFolder("data").toPath();
+        Dialogs.finder = address -> null; // a trial asks nobody on the net
     }
 
     @After
@@ -676,6 +677,54 @@ public class WindowTrial {
 
     private static void picture2(String name, Dialog<?> dialog) {
         run(() -> picture(name, dialog));
+    }
+
+    /** Whoever gives the address need not know the names of the servers. */
+    @Test
+    public void theServersOfAnAddressAreFound() throws Exception {
+        letters();
+        List<String> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Dialogs.finder = address -> {
+            asked.add(address);
+            return address.endsWith("@example.org")
+                    ? new de.schliweb.carrier.core.Setup.Found("localhost", post.port(), Post.USER, "localhost", office.port(), true) : null;
+        };
+        AtomicReference<Dialog<?>> account = new AtomicReference<>();
+        fillers.add(dialog -> {
+            field(dialog, "address").setText("erika@nirgends.example");
+            field(dialog, "address").getOnAction().handle(new javafx.event.ActionEvent());
+            account.set(dialog);
+            return false;
+        });
+        start();
+        until("dialog", () -> account.get() != null);
+        until("nothing found is said", () -> get(() -> label(account.get(), "said").getText()).contains("nennt keinen Server"));
+        assertEquals("", get(() -> field(account.get(), "host").getText()));
+        run(() -> {
+            field(account.get(), "address").setText(" erika@example.org ");
+            field(account.get(), "address").getOnAction().handle(new javafx.event.ActionEvent());
+        });
+        until("found", () -> get(() -> field(account.get(), "host").getText()).equals("localhost"));
+        assertEquals(String.valueOf(post.port()), get(() -> field(account.get(), "port").getText()));
+        assertEquals(Post.USER, get(() -> field(account.get(), "user").getText()));
+        assertTrue(get(() -> label(account.get(), "said").getText()).contains("example.org nennt diesen Server"));
+        picture2("account-found", account.get());
+        // asking again changes nothing, and what the user has written stays
+        run(() -> {
+            field(account.get(), "host").setText("anders.example.org");
+            field(account.get(), "address").getOnAction().handle(new javafx.event.ActionEvent());
+        });
+        assertEquals(List.of("erika@nirgends.example", "erika@example.org"), asked);
+        next(dialog -> { }); // the certificate
+        run(() -> {
+            field(account.get(), "host").setText("localhost");
+            field(account.get(), "password").setText(Post.PASSWORD);
+            connect(account.get());
+        });
+        until("let in", () -> account.get().getResult() != null);
+        Dialogs.Filled filled = (Dialogs.Filled) account.get().getResult();
+        assertEquals(Post.USER, filled.account().name());
+        assertEquals("localhost", filled.account().host());
     }
 
     private void nextAccount(AtomicReference<Dialog<?>> to, String password) {
