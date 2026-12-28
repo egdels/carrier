@@ -135,15 +135,22 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
      * @param intro the line before what is quoted
      */
     public static Draft answer(Letter letter, Address me, boolean isToAll, String intro) {
+        return answer(letter, me, isToAll, intro, List.of(me.address()));
+    }
+
+    /** @param own all addresses of the one who answers: none of them gets a copy */
+    public static Draft answer(Letter letter, Address me, boolean isToAll, String intro, List<String> own) {
+        List<Address> mine = new ArrayList<>(List.of(me));
+        own.forEach(one -> mine.add(new Address("", one)));
         List<Address> to = letter.replyTo().isEmpty() ? letter.from() : letter.replyTo();
-        if (letter.from().stream().anyMatch(one -> isSame(one, me))) {
+        if (letter.from().stream().anyMatch(one -> isIn(one, mine))) {
             to = letter.to(); // my own letter: this goes on with it
         }
         List<Address> cc = new ArrayList<>();
         if (isToAll) {
             for (List<Address> some : List.of(letter.to(), letter.cc())) {
                 for (Address one : some) {
-                    if (!isSame(one, me) && !isIn(one, to) && !isIn(one, cc) && isGood(one)) {
+                    if (!isIn(one, mine) && !isIn(one, to) && !isIn(one, cc) && isGood(one)) {
                         cc.add(one);
                     }
                 }

@@ -128,15 +128,18 @@ public final class Smtp implements Closeable {
     }
 
     static void send(Account account, String password, List<String> recipients, byte[] message) throws IOException {
-        send(account, password, recipients, message, smtp -> { });
+        send(account, password, account.sender().address(), recipients, message, smtp -> { });
     }
 
     /** @param opened is given the connection once one is in, so that {@link #stop} can be called from elsewhere */
-    static void send(Account account, String password, List<String> recipients, byte[] message,
+    static void send(Account account, String password, String from, List<String> recipients, byte[] message,
             java.util.function.Consumer<Smtp> opened) throws IOException {
+        if (!account.sender().isOwn(from)) {
+            throw new IOException("not an address of this account"); // before any connection
+        }
         try (Smtp smtp = new Smtp(account, password)) {
             opened.accept(smtp);
-            smtp.send(Draft.exact(account.sender().address()), recipients, message);
+            smtp.send(Draft.exact(account.sender().from(from).address()), recipients, message);
             smtp.leave();
         }
     }

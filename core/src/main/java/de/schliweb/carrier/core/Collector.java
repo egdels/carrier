@@ -1581,7 +1581,7 @@ public final class Collector implements Closeable {
         stopped.remove(id);
         byte[] message = draft.message(id, now, false, sealer, false); // fails before any connection if it cannot be protected
         try {
-            Smtp.send(account, new String(secret), draft.recipients(), message, smtp -> {
+            Smtp.send(account, new String(secret), draft.from().address(), draft.recipients(), message, smtp -> {
                 sending.put(id, smtp);
                 if (stopped.contains(id)) {
                     smtp.stop(); // said while the connection was being made

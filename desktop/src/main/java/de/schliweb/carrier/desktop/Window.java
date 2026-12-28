@@ -1621,7 +1621,7 @@ final class Window {
         }
         String key = kept == null ? Desk.newId() : kept.key();
         List<String> own = desk.collectors().stream().map(one -> one.account().sender()).filter(Objects::nonNull)
-                .map(Account.Sender::address).toList();
+                .flatMap(one -> one.addresses().stream()).toList();
         List<Shelf> shelves = desk.collectors().stream().map(Collector::shelf).toList();
         work(lists, () -> new Contacts(shelves, own), (made, problem) -> contacts = made);
         Writing writing = new Writing(begin.apply(account), kept == null ? null : kept.id(), kept != null && kept.wasSending(),
@@ -1699,8 +1699,13 @@ final class Window {
             }
 
             @Override
-            public boolean canSeal() {
-                return account.sender() != null && desk.hasOwnKey(account.sender().from().address());
+            public boolean canSeal(String address) {
+                return desk.hasOwnKey(address);
+            }
+
+            @Override
+            public List<Address> senders() {
+                return account.sender().addresses().stream().map(account.sender()::from).toList();
             }
 
             @Override
@@ -1814,7 +1819,7 @@ final class Window {
         // that answers, the answer is encrypted too; without one nothing of the letter is quoted.
         boolean cameEncrypted = !isResumed && letter.seal().lock() == de.schliweb.carrier.core.Envelope.Lock.OPENED;
         boolean isSealed = cameEncrypted && now != null && now.account().sender() != null
-                && desk.hasOwnKey(now.account().sender().from().address());
+                && desk.hasOwnKey(now.account().sender().answering(letter).address());
         boolean wasEncrypted = cameEncrypted && !isSealed;
         if (wasEncrypted && !dialogs.unprotected()) {
             return;
@@ -1829,8 +1834,9 @@ final class Window {
             return;
         }
         write(now.account(), isAnswer ? spot : Spot.NONE, isResumed ? spot : Spot.NONE, null, account -> isResumed
-                ? Draft.resumed(letter, account.sender().from()) : (isAnswer
-                ? Draft.answer(quoted, account.sender().from(), kind == Paper.Answer.ALL, text("write.intro", Show.full(arrived), from))
+                ? Draft.resumed(letter, account.sender().answering(letter)) : (isAnswer
+                ? Draft.answer(quoted, account.sender().answering(letter), kind == Paper.Answer.ALL, text("write.intro", Show.full(arrived), from),
+                        account.sender().addresses())
                 : Draft.forward(quoted, account.sender().from(), text("write.forwarded", from, Show.full(arrived), letter.subject(),
                         Draft.written(letter.to())))).signed(account.sender().signature()).sealed(isSealed, isSealed), writing -> {
             if (isHeldBack) {

@@ -58,7 +58,12 @@ final class Writing {
         List<Address> like(String typed);
 
         /** Whether there is an OpenPGP key of one's own for the address this is written from. Not on the screen's thread. */
-        boolean canSeal();
+        boolean canSeal(String address);
+
+        /** The addresses this can be written from; more than one where the account has several. */
+        default List<Address> senders() {
+            return List.of();
+        }
 
         /** Those of a draft there is no key for. */
         List<String> withoutKey(Draft draft) throws IOException;
@@ -139,21 +144,51 @@ final class Writing {
         form.addView(sealed, Ui.wide());
         showSeals();
         if (canSeal == null) {
-            checking.execute(() -> {
-                boolean can;
-                try {
-                    can = office.canSeal();
-                } catch (RuntimeException e) {
-                    can = false;
+            ownKey();
+        }
+    }
+
+    /** The address this is written from. */
+    private Address from;
+
+    /** Whether there is a key of one's own for the address this is written from. */
+    private void ownKey() {
+        Address whose = from;
+        checking.execute(() -> {
+            boolean can;
+            try {
+                can = office.canSeal(whose.address());
+            } catch (RuntimeException e) {
+                can = false;
+            }
+            boolean is = can;
+            MAIN.post(() -> {
+                if (whose != from) {
+                    return; // another address was chosen meanwhile
                 }
-                boolean is = can;
-                MAIN.post(() -> {
-                    canSeal = is;
-                    showSeals();
-                    checkKeys();
-                });
+                canSeal = is;
+                showSeals();
+                checkKeys();
+            });
+        });
+    }
+
+    /** Several addresses: written from the one that was written to, or from another. */
+    private void chooseFrom(TextView shown, List<Address> senders) {
+        Sheet sheet = new Sheet(screen, screen.getString(R.string.write_from));
+        for (int i = 0; i < senders.size(); i++) {
+            Address one = senders.get(i);
+            sheet.button("from-" + i, one.toString(), () -> {
+                if (one != from) {
+                    from = one;
+                    shown.setText(screen.getString(R.string.write_from) + ": " + one + " \u25be");
+                    canSeal = null;
+                    changed();
+                    ownKey();
+                }
             });
         }
+        sheet.show();
     }
 
     /** The two are offered once there is a key to do it with; what was begun protected stays in sight without one. */
@@ -161,7 +196,7 @@ final class Writing {
         boolean can = Boolean.TRUE.equals(canSeal);
         seals.setVisibility(can || isSigned || isEncrypted ? View.VISIBLE : View.GONE);
         if (Boolean.FALSE.equals(canSeal) && (isSigned || isEncrypted)) {
-            saySealed(screen.getString(R.string.write_nokey_own, begun.from().address()), false); // it stays as asked for, and is not sent
+            saySealed(screen.getString(R.string.write_nokey_own, from.address()), false); // it stays as asked for, and is not sent
         } else {
             saySealed(sealedSaid, isSealedFine);
         }
@@ -297,6 +332,9 @@ final class Writing {
         this.office = office;
         this.isUnsure = isUnsure;
         id = before == null ? Draft.newId(begun.from()) : before;
+        List<Address> senders = office.senders();
+        from = senders.size() < 2 ? begun.from()
+                : senders.stream().filter(one -> one.address().equalsIgnoreCase(begun.from().address())).findFirst().orElse(senders.get(0));
         isChanged = before != null;
         isSigned = begun.isSigned();
         isEncrypted = begun.isEncrypted();
@@ -363,9 +401,17 @@ final class Writing {
         LinearLayout form = Ui.column(screen);
         form.setPadding(Ui.dp(screen, 24), 0, Ui.dp(screen, 24), Ui.dp(screen, 16));
         scroll.addView(form);
-        TextView from = Ui.text(screen, screen.getString(R.string.write_from) + ": " + begun.from(), true);
-        from.setPadding(0, Ui.dp(screen, 4), 0, Ui.dp(screen, 8));
-        form.addView(from, Ui.wide());
+        List<Address> senders = office.senders();
+        TextView shown = Ui.text(screen, screen.getString(R.string.write_from) + ": " + from + (senders.size() > 1 ? " \u25be" : ""), true);
+        shown.setPadding(0, Ui.dp(screen, 4), 0, Ui.dp(screen, 8));
+        shown.setTag("from");
+        if (senders.size() > 1) {
+            shown.setMinHeight(Ui.dp(screen, 48)); // large enough for a finger
+            shown.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            shown.setContentDescription(screen.getString(R.string.write_from_choose, from.toString()));
+            shown.setOnClickListener(v -> chooseFrom(shown, senders));
+        }
+        form.addView(shown, Ui.wide());
         buildSeals(form);
         int people = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         to = field(form, R.string.write_to, written(now.to()), people, "to");
@@ -561,7 +607,7 @@ final class Writing {
 
     /** As it stands there now, finished or not. */
     private Draft draft() {
-        return new Draft(begun.from(), read(to), read(cc), read(bcc), subject.getText().toString(), text.getText().toString(),
+        return new Draft(from, read(to), read(cc), read(bcc), subject.getText().toString(), text.getText().toString(),
                 begun.answered(), begun.references(), List.copyOf(files), isSigned, isEncrypted);
     }
 
@@ -964,7 +1010,7 @@ final class Writing {
             tell(screen.getString(R.string.write_stopped), false);
         } else if (problem instanceof de.schliweb.carrier.core.Envelope.NoKey none) {
             saysNoKey = true;
-            tell(screen.getString(R.string.write_failed, none.isOwn() ? screen.getString(R.string.write_nokey_own, begun.from().address())
+            tell(screen.getString(R.string.write_failed, none.isOwn() ? screen.getString(R.string.write_nokey_own, from.address())
                     : screen.getString(R.string.write_nokey, String.join(", ", none.addresses()))), true);
         } else {
             tell(screen.getString(R.string.write_failed, problem instanceof Smtp.Refused refused && !refused.recipient().isEmpty()

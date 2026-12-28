@@ -979,6 +979,59 @@ public class WindowTrial {
         org.junit.Assert.assertThrows(java.io.IOException.class, () -> window.desk.checkSender(known));
     }
 
+    /** Who has several addresses chooses the one to write from, and answers from the one that was written to. */
+    @Test
+    public void aLetterIsWrittenFromOneOfSeveralAddresses() throws Exception {
+        letters();
+        withAccount();
+        AtomicReference<Dialog<?>> dialog = new AtomicReference<>();
+        fillers.add(asked -> {
+            setUp(asked, "erika@example.org");
+            field(asked, "senderothers").setText("verein@example.org, keine Adresse");
+            connect(asked);
+            assertTrue(label(asked, "said").getText(), label(asked, "said").getText().contains("weiteren Adressen"));
+            field(asked, "senderothers").setText("verein@example.org; ERIKA@example.org  e.mueller@example.net");
+            connect(asked);
+            dialog.set(asked);
+            return false;
+        });
+        next(asked -> { }); // the certificate
+        run(window.write::fire);
+        until("let in", () -> dialog.get().getResult() != null);
+        Dialogs.Sending sending = (Dialogs.Sending) dialog.get().getResult();
+        assertEquals(List.of("verein@example.org", "e.mueller@example.net"), sending.account().sender().others());
+        run(() -> {
+            try {
+                window.desk.put(sending.account(), null, null);
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        start(); // kept
+        upToDate();
+        assertEquals(sending.account().sender(), window.desk.collectors().get(0).account().sender());
+        post.put("INBOX", "From: Karl <karl@example.org>\nTo: b@example.org, Verein@example.org\nCc: erika@example.org\nSubject: An den Verein\n\nHallo", "", Instant.now());
+        run(() -> window.desk.refresh());
+        until("there", () -> get(() -> window.list.getItems().stream().anyMatch(one -> one.entry().subject().equals("An den Verein"))));
+        idle();
+        select(0);
+        run(() -> window.paper.answerAll.fire());
+        Writing answer = writing();
+        @SuppressWarnings("unchecked")
+        javafx.scene.control.ChoiceBox<de.schliweb.carrier.core.Address> from = (javafx.scene.control.ChoiceBox<de.schliweb.carrier.core.Address>) get(() -> answer.stage.getScene().lookup("#from"));
+        assertEquals("the address that was written to", "verein@example.org", get(() -> from.getValue().address()));
+        assertEquals(3, (int) get(() -> from.getItems().size()));
+        assertEquals("b@example.org", get(answer.cc::getText));
+        picture("from", answer);
+        run(() -> {
+            from.setValue(from.getItems().get(2));
+            answer.send.fire();
+        });
+        sent(1);
+        assertEquals("e.mueller@example.net", office.taken.get(0).from());
+        assertTrue(new String(office.taken.get(0).raw(), StandardCharsets.UTF_8).contains("<e.mueller@example.net>"));
+    }
+
     private static String resource(String name) throws Exception {
         try (var in = WindowTrial.class.getResourceAsStream("/" + name)) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);

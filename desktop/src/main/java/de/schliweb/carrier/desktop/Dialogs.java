@@ -626,9 +626,15 @@ class Dialogs {
         passwordLabel.setLabelFor(password);
         grid.addRow(4, userLabel, user);
         grid.addRow(5, passwordLabel, password);
+        // Further addresses of the same mailbox, to write from: the server decides whether it lets them through.
+        TextField others = field("senderothers", before == null ? "" : String.join(", ", before.others()), text("sender.others.hint"));
+        Label othersLabel = new Label(text("sender.others"));
+        othersLabel.setLabelFor(others);
+        grid.addRow(6, othersLabel, others);
+        GridPane.setHgrow(others, Priority.ALWAYS);
         Label its = new Label(text("sender.signature"));
         its.setLabelFor(signature);
-        grid.addRow(6, its, signature);
+        grid.addRow(7, its, signature);
         Label said = words("");
         said.setId("said");
         VBox box = new VBox(12, words(text("sender.words", account.name())), grid, words(text("sender.login"), "quiet"), said);
@@ -655,6 +661,12 @@ class Dialogs {
             int number = port(port);
             String where = host.getText().strip();
             String who = address.getText().strip();
+            List<String> further = java.util.Arrays.stream(others.getText().split("[,;\\s]+")).map(String::strip)
+                    .filter(one -> !one.isEmpty() && !one.equalsIgnoreCase(who)).distinct().toList();
+            if (further.stream().anyMatch(one -> !Draft.isGood(new Address("", one)))) {
+                tell(said, text("sender.others.bad"), true);
+                return;
+            }
             String own = user.getText().strip();
             String secret = own.isEmpty() || password.getText().isEmpty() ? null : password.getText();
             boolean isSameLogin = before != null && before.user().equals(own) && before.host().equalsIgnoreCase(where) && before.port() == number;
@@ -667,7 +679,7 @@ class Dialogs {
                 return;
             }
             Account.Sender wanted = new Account.Sender(name.getText().strip(), who, where, number, "",
-                    signature.getText().strip(), own);
+                    signature.getText().strip(), own, further);
             String pin = before != null && before.host().equalsIgnoreCase(where) && before.port() == number ? before.pin() : "";
             grid.setDisable(true);
             connect.setDisable(true);

@@ -1883,8 +1883,13 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         private volatile de.schliweb.carrier.core.Contacts contacts;
 
         @Override
-        public boolean canSeal() {
-            return account.sender() != null && from.keys().hasOwnKey(account.sender().from().address());
+        public boolean canSeal(String address) {
+            return from.keys().hasOwnKey(address);
+        }
+
+        @Override
+        public List<Address> senders() {
+            return account.sender() == null ? List.of() : account.sender().addresses().stream().map(account.sender()::from).toList();
         }
 
         @Override
@@ -1905,7 +1910,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
 
         Counter(Desk from, Account account, String key, Drafts.Spot answered, Drafts.Spot replaced, String noAccount) {
             List<String> own = from.collectors().stream().map(one -> one.account().sender()).filter(java.util.Objects::nonNull)
-                    .map(Account.Sender::address).toList();
+                    .flatMap(one -> one.addresses().stream()).toList();
             List<de.schliweb.carrier.core.Shelf> shelves = from.collectors().stream().map(Collector::shelf).toList();
             Thread gathering = new Thread(() -> {
                 try {
@@ -2033,7 +2038,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         Desk from = desk;
         Account.Sender sender = collector.account().sender();
         Carrier.WORK.execute(() -> {
-            boolean isSealed = sender != null && from.keys().hasOwnKey(sender.from().address());
+            boolean isSealed = sender != null && from.keys().hasOwnKey(sender.answering(letter).address());
             runOnUiThread(() -> {
                 if (isDestroyed() || asked != reading || shown != letter || showing != Showing.LETTER) {
                     return;
@@ -2065,8 +2070,9 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         boolean isResumed = kind == Answer.RESUME;
         boolean isAnswer = kind == Answer.SENDER || kind == Answer.ALL;
         write(collector.account(), isAnswer ? spot : Drafts.Spot.NONE, isResumed ? spot : Drafts.Spot.NONE, null, account -> isResumed
-                ? Draft.resumed(letter, account.sender().from()) : (isAnswer
-                ? Draft.answer(letter, account.sender().from(), kind == Answer.ALL, getString(R.string.write_intro, when, from))
+                ? Draft.resumed(letter, account.sender().answering(letter)) : (isAnswer
+                ? Draft.answer(letter, account.sender().answering(letter), kind == Answer.ALL, getString(R.string.write_intro, when, from),
+                        account.sender().addresses())
                 : Draft.forward(letter, account.sender().from(), getString(R.string.write_forwarded, from, when, letter.subject(),
                         Draft.written(letter.to())))).signed(account.sender().signature()).sealed(isSealed, isSealed), made -> {
             if (isHeldBack) {
@@ -2464,6 +2470,10 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 ownPassword.setEnabled(!text.toString().trim().isEmpty());
             }
         });
+        // Further addresses of the same mailbox, to write from: the server decides whether it lets them through.
+        EditText others = field(form, R.string.sender_others, R.string.sender_others_hint, known == null ? "" : String.join(", ", known.others()),
+                plain | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        others.setTag("senderothers");
         EditText signature = field(form, R.string.sender_signature, R.string.sender_signature_hint, known == null ? "" : known.signature(),
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         signature.setMinLines(2);
@@ -2505,6 +2515,12 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             }
             // The accepted certificate counts only for the server it was accepted for.
             boolean isSame = known != null && known.host().equalsIgnoreCase(server) && known.port() == number;
+            List<String> further = java.util.Arrays.stream(others.getText().toString().split("[,;\\s]+")).map(String::trim)
+                    .filter(one -> !one.isEmpty() && !one.equalsIgnoreCase(from.address())).distinct().toList();
+            if (further.stream().anyMatch(one -> !Draft.isGood(new Address("", one)))) {
+                said.setText(R.string.sender_others_bad);
+                return;
+            }
             String user = own.getText().toString().trim();
             String secret = user.isEmpty() || ownPassword.getText().length() == 0 ? null : ownPassword.getText().toString();
             if (!user.isEmpty() && secret == null && !(isSame && known.user().equals(user))) {
@@ -2512,7 +2528,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 return;
             }
             checkSender(its.withSender(new Account.Sender(from.name(), from.address(), server, number, isSame ? known.pin() : "",
-                    signature.getText().toString().strip(), user)), secret, check, said, host, then);
+                    signature.getText().toString().strip(), user, further)), secret, check, said, host, then);
         });
         show(Showing.SENDER, scroll);
     }

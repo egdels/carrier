@@ -59,8 +59,13 @@ final class Writing {
 
         List<Address> like(String typed);
 
-        /** Whether what is sent from here can be signed and encrypted: there is a key of one's own for the sender. */
-        boolean canSeal();
+        /** Whether what is sent from this address can be signed and encrypted: there is a key of one's own for it. */
+        boolean canSeal(String address);
+
+        /** The addresses this can be written from; more than one where the account has several. */
+        default List<Address> senders() {
+            return List.of();
+        }
 
         /** Those of a draft there is no key for. */
         List<String> withoutKey(Draft draft) throws IOException;
@@ -153,9 +158,31 @@ final class Writing {
         head.setHgap(10);
         head.setVgap(6);
         head.setPadding(new Insets(16, 16, 10, 16));
-        Label from = new Label(begun.from().toString());
-        from.setMinWidth(0);
-        head.addRow(0, label("write.from"), from);
+        from = begun.from();
+        List<Address> senders = office.senders();
+        if (senders.size() > 1) {
+            // several addresses: written from the one that was written to, or from another
+            javafx.scene.control.ChoiceBox<Address> choice = new javafx.scene.control.ChoiceBox<>();
+            choice.setId("from");
+            choice.getItems().setAll(senders);
+            from = senders.stream().filter(one -> one.address().equalsIgnoreCase(begun.from().address())).findFirst().orElse(senders.get(0));
+            choice.setValue(from);
+            choice.setMaxWidth(Double.MAX_VALUE);
+            choice.valueProperty().addListener((it, was, is) -> {
+                if (is != null) {
+                    from = is;
+                    changed();
+                    ownKey();
+                }
+            });
+            Label label = label("write.from");
+            label.setLabelFor(choice);
+            head.addRow(0, label, choice);
+        } else {
+            Label shown = new Label(from.toString());
+            shown.setMinWidth(0);
+            head.addRow(0, label("write.from"), shown);
+        }
         TextField[] fields = {to, cc, bcc, subject};
         String[] names = {"write.to", "write.cc", "write.bcc", "write.subject"};
         for (int i = 0; i < fields.length; i++) {
@@ -241,17 +268,7 @@ final class Writing {
         sealed.setPadding(new Insets(8, 16, 0, 16));
         sealed.getStyleClass().add("warning");
         sealed.managedProperty().bind(sealed.textProperty().isNotEmpty());
-        keeping.submit(() -> {
-            boolean can = office.canSeal();
-            Platform.runLater(() -> {
-                sign.setVisible(can);
-                encrypt.setVisible(can);
-                if (!can && (begun.isSigned() || begun.isEncrypted())) {
-                    sealed.setText(text("write.nokey.own", begun.from().address())); // it stays as asked for, and is not sent
-                }
-                checkKeys();
-            });
-        });
+        ownKey();
         lost.setWrapText(true);
         lost.setMinHeight(Region.USE_PREF_SIZE);
         lost.setPadding(new Insets(0, 16, 10, 16));
@@ -376,9 +393,30 @@ final class Writing {
         }
     }
 
+    /** The address this is written from. */
+    private Address from;
+
+    /** Signing and encrypting are offered where there is a key of one's own for the address this is written from. */
+    private void ownKey() {
+        Address whose = from;
+        keeping.submit(() -> {
+            boolean can = office.canSeal(whose.address());
+            Platform.runLater(() -> {
+                if (whose != from) {
+                    return; // another address was chosen meanwhile
+                }
+                sign.setVisible(can);
+                encrypt.setVisible(can);
+                boolean isAsked = begun.isSigned() || begun.isEncrypted() || sign.isSelected() || encrypt.isSelected();
+                sealed.setText(!can && isAsked ? text("write.nokey.own", whose.address()) : ""); // it stays as asked for, and is not sent
+                checkKeys();
+            });
+        });
+    }
+
     /** As it stands there now, finished or not. */
     private Draft draft() {
-        return new Draft(begun.from(), to.read(), cc.read(), bcc.read(),
+        return new Draft(from, to.read(), cc.read(), bcc.read(),
                 subject.getText(), text.getText(), begun.answered(), begun.references(), List.copyOf(files),
                 sign.isSelected(), encrypt.isSelected());
     }

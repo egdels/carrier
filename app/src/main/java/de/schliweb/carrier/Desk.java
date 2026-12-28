@@ -173,7 +173,9 @@ final class Desk implements AutoCloseable {
                                         all.getProperty(i + ".sender.host", ""),
                                         Integer.parseInt(all.getProperty(i + ".sender.port", "465")),
                                         all.getProperty(i + ".sender.pin", ""), all.getProperty(i + ".sender.signature", ""),
-                                        all.getProperty(i + ".sender.user", ""))));
+                                        all.getProperty(i + ".sender.user", ""),
+                                    java.util.Arrays.stream(all.getProperty(i + ".sender.others", "").split(",")).map(String::strip)
+                                            .filter(one -> !one.isEmpty()).toList())));
             }
         } catch (NumberFormatException e) {
             throw new IOException(e);
@@ -201,6 +203,9 @@ final class Desk implements AutoCloseable {
                 if (one.sender().hasOwnLogin()) {
                     all.setProperty(i + ".sender.user", one.sender().user());
                 }
+                if (!one.sender().others().isEmpty()) {
+                    all.setProperty(i + ".sender.others", String.join(",", one.sender().others()));
+                }
             }
         }
         keep(all);
@@ -216,7 +221,8 @@ final class Desk implements AutoCloseable {
     private static String binding(Account a) {
         Account.Sender s = a.sender();
         String all = String.join("\0", a.id(), a.host(), String.valueOf(a.port()), a.user(), a.pin(), s == null ? ""
-                : String.join("\0", s.address(), s.host(), String.valueOf(s.port()), s.pin()) + (s.hasOwnLogin() ? "\0" + s.user() : ""));
+                : String.join("\0", s.address(), s.host(), String.valueOf(s.port()), s.pin()) + (s.hasOwnLogin() ? "\0" + s.user() : "")
+                        + (s.others().isEmpty() ? "" : "\0\0" + String.join("\0", s.others())));
         try {
             return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(all.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {

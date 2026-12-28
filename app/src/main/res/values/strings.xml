@@ -176,6 +176,10 @@
     <string name="sender_address">Your e-mail address</string>
     <string name="sender_address_hint">name@example.org</string>
     <string name="sender_host">SMTP server</string>
+    <string name="sender_others">Further addresses</string>
+    <string name="sender_others_hint">separated by commas; may stay empty</string>
+    <string name="sender_others_bad">One of the further addresses is not a complete e-mail address.</string>
+    <string name="write_from_choose">From %1$s. Choose another address</string>
     <string name="sender_user">User name</string>
     <string name="sender_user_hint">empty: as for receiving</string>
     <string name="sender_password_kept">empty: the one so far</string>

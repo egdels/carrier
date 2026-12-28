@@ -127,6 +127,64 @@ public class SendTest {
         assertEquals(List.of(), Draft.forward(letter, ME, "").to());
     }
 
+    /** Who has several addresses answers from the one that was written to, and gets no copy at any of them. */
+    @Test
+    public void anAnswerComesFromTheAddressThatWasWrittenTo() throws Exception {
+        Account.Sender sender = new Account.Sender(ME.name(), ME.address(), "localhost", 465, "", "", "",
+                List.of("Verein@example.org", "erika@example.org", "e.mueller@example.net"));
+        assertEquals(List.of("erika@example.org", "Verein@example.org", "e.mueller@example.net"), sender.addresses());
+        assertTrue(sender.isOwn(" verein@EXAMPLE.org "));
+        assertFalse(sender.isOwn("karl@example.org"));
+        assertEquals(new Address(ME.name(), "Verein@example.org"), sender.from("verein@example.org"));
+        assertEquals(ME, sender.from("karl@example.org"));
+        Letter letter = Letter.open(("From: Karl <karl@example.org>\r\nTo: b@example.org, verein@example.org\r\n"
+                + "Cc: E.Mueller@example.net, erika@example.org, d@example.org\r\nSubject: Termin\r\n\r\nPasst es?\r\n").getBytes(StandardCharsets.UTF_8)).letter();
+        Address me = sender.answering(letter);
+        assertEquals(new Address(ME.name(), "Verein@example.org"), me);
+        Draft all = Draft.answer(letter, me, true, "", sender.addresses());
+        assertEquals(me, all.from());
+        assertEquals("[Karl <karl@example.org>]", all.to().toString());
+        assertEquals("[b@example.org, d@example.org]", all.cc().toString());
+        // a letter of one's own, written from another address: it goes on from there
+        Letter mine = Letter.open("From: e.mueller@example.net\r\nTo: karl@example.org\r\nSubject: x\r\n\r\ny\r\n".getBytes(StandardCharsets.UTF_8)).letter();
+        assertEquals("e.mueller@example.net", sender.answering(mine).address());
+        assertEquals("[karl@example.org]", Draft.answer(mine, sender.answering(mine), true, "", sender.addresses()).to().toString());
+        // to none of them: from the usual one
+        Letter other = Letter.open("From: karl@example.org\r\nTo: liste@example.org\r\nSubject: x\r\n\r\ny\r\n".getBytes(StandardCharsets.UTF_8)).letter();
+        assertEquals(ME, sender.answering(other));
+    }
+
+    /** The server is told the address the letter is written from, and only an address of this account. */
+    @Test
+    public void aLetterGoesOutFromTheAddressItIsWrittenFrom() throws Exception {
+        post.box("Sent Items");
+        Account own = post.account().withSender(new Account.Sender(ME.name(), ME.address(), "localhost", office.port(), post.fingerprint(), "", "",
+                List.of("verein@example.org")));
+        try (Collector collector = new Collector(own, Post.PASSWORD, folder.newFolder().toPath(), new byte[32],
+                letters -> letters.stream().map(Digest::of).toList(), new Collector.Listener() {
+                    @Override
+                    public void state(Collector.State state) {}
+
+                    @Override
+                    public void changed() {}
+                })) {
+            collector.start();
+            until(() -> collector.state().doing() == Collector.Doing.WAITING);
+            Address club = own.sender().from("verein@example.org");
+            collector.send(new Draft(club, Draft.addresses("b@example.org"), List.of(), List.of(), "Vom Verein", "Hallo", "", List.of(), List.of()),
+                    Draft.newId(club));
+            assertEquals("verein@example.org", office.taken.get(0).from());
+            assertTrue(new String(office.taken.get(0).raw(), StandardCharsets.UTF_8).contains("<verein@example.org>"));
+            int before = office.commands.size();
+            Address strange = new Address("Erika Müller", "chef@example.com");
+            IOException none = org.junit.Assert.assertThrows(IOException.class, () -> collector.send(
+                    new Draft(strange, Draft.addresses("b@example.org"), List.of(), List.of(), "x", "y", "", List.of(), List.of()), Draft.newId(strange)));
+            assertEquals("not an address of this account", none.getMessage());
+            assertEquals("nobody was asked", before, office.commands.size());
+            assertEquals(1, office.taken.size());
+        }
+    }
+
     /** The copy is written like the letter: a server that takes none of it must not hold the window for ever. */
     @Test
     public void aCopyTheServerDoesNotTakeIsGivenUpAndCanBeStopped() throws Exception {

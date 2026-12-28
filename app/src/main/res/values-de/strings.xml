@@ -175,6 +175,10 @@
     <string name="sender_address">Ihre E-Mail-Adresse</string>
     <string name="sender_address_hint">name@example.org</string>
     <string name="sender_host">SMTP-Server</string>
+    <string name="sender_others">Weitere Adressen</string>
+    <string name="sender_others_hint">durch Komma getrennt; kann leer bleiben</string>
+    <string name="sender_others_bad">Unter den weiteren Adressen ist eine, die keine vollständige E-Mail-Adresse ist.</string>
+    <string name="write_from_choose">Von %1$s. Andere Adresse wählen</string>
     <string name="sender_user">Benutzername</string>
     <string name="sender_user_hint">leer: wie beim Empfangen</string>
     <string name="sender_password_kept">leer: das bisherige</string>

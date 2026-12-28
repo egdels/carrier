@@ -17,8 +17,55 @@ public record Account(String id, String name, String host, int port, String user
      * @param name of the person, as others see it; may be empty
      * @param signature put under every new letter; may be empty
      * @param user the name to log in with there; empty if it is the one for reading
+     * @param others further addresses letters may be written from, as the server allows them for this login
      */
-    public record Sender(String name, String address, String host, int port, String pin, String signature, String user) {
+    public record Sender(String name, String address, String host, int port, String pin, String signature, String user,
+            java.util.List<String> others) {
+        public Sender {
+            others = java.util.List.copyOf(others);
+        }
+
+        public Sender(String name, String address, String host, int port, String pin, String signature, String user) {
+            this(name, address, host, port, pin, signature, user, java.util.List.of());
+        }
+
+        /** All addresses letters may be written from, the usual one first. */
+        public java.util.List<String> addresses() {
+            java.util.List<String> all = new java.util.ArrayList<>();
+            all.add(address);
+            for (String other : others) {
+                if (all.stream().noneMatch(other::equalsIgnoreCase)) {
+                    all.add(other);
+                }
+            }
+            return all;
+        }
+
+        /** Whether this is one of them. */
+        public boolean isOwn(String other) {
+            return addresses().stream().anyMatch(one -> one.equalsIgnoreCase(other.strip()));
+        }
+
+        /** The sender with this address, as it is written here; with the usual one if this is none of them. */
+        public Address from(String other) {
+            return new Address(name, addresses().stream().filter(one -> one.equalsIgnoreCase(other.strip())).findFirst().orElse(address));
+        }
+
+        /**
+         * Whom an answer to this letter comes from: the address the letter went to, if it is one of them. For a
+         * letter of one's own, the address it was written from.
+         */
+        public Address answering(Letter letter) {
+            for (java.util.List<Address> some : java.util.List.of(letter.from(), letter.to(), letter.cc())) {
+                for (Address one : some) {
+                    if (isOwn(one.address())) {
+                        return from(one.address());
+                    }
+                }
+            }
+            return from();
+        }
+
         /** Encrypted from the first byte on, as with {@link Account#PORT}. */
         public static final int PORT = 465;
 
@@ -40,7 +87,7 @@ public record Account(String id, String name, String host, int port, String user
         }
 
         public Sender withPin(String fingerprint) {
-            return new Sender(name, address, host, port, fingerprint, signature, user);
+            return new Sender(name, address, host, port, fingerprint, signature, user, others);
         }
     }
 

@@ -576,6 +576,32 @@ public class ScreenTest {
         org.junit.Assert.assertThrows(java.io.IOException.class, () -> Carrier.desk(app).checkSender(known));
     }
 
+    /** Who has several addresses chooses the one to write from. */
+    @Test
+    public void aLetterIsWrittenFromOneOfSeveralAddresses() throws Exception {
+        post.box("Sent", "\\Sent");
+        Account account = new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint());
+        Carrier.desk(app).put(account.withSender(new Account.Sender("Erika Muster", "erika@example.org", "localhost", office.port(), post.fingerprint(),
+                "", "", List.of("verein@example.org", "e.muster@example.net"))), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        click("write");
+        until("writing", () -> view0("send") != null);
+        assertTrue(text("from"), text("from").contains("<erika@example.org>"));
+        click("from");
+        until("asked", () -> asked("from-2") != null);
+        press("from-2");
+        until("chosen", () -> text("from").contains("<e.muster@example.net>"));
+        type("to", "karl@example.org");
+        type("subject", "Von der anderen Adresse");
+        click("send");
+        until("taken", () -> office.taken.size() == 1);
+        assertEquals("e.muster@example.net", office.taken.get(0).from());
+        assertTrue(raw(office.taken.get(0).raw()).contains("<e.muster@example.net>"));
+        // and it is kept
+        assertEquals(List.of("verein@example.org", "e.muster@example.net"), Carrier.desk(app).collectors().get(0).account().sender().others());
+    }
+
     /** An answer goes to who wrote, quotes the letter and marks it; without a folder for sent ones that is asked about. */
     @Test
     public void anAnswerMarksTheLetterAndTheCopyIsAskedAbout() throws Exception {
