@@ -1,0 +1,30 @@
+Carrier ist ein quelloffener E-Mail-Client für dein eigenes IMAP-Postfach: schnell, auf dem Gerät verschlüsselt und vorsichtig mit allem, was Fremde schicken. Benannt ist er nach der Brieftaube.
+
+Funktionen:
+
+* mehrere Konten, auf Wunsch alle Posteingänge in einer Liste
+* alle Ordner liegen auf dem Gerät und sind auch ohne Netz lesbar
+* Suche in allen Ordnern schon beim Tippen, auch nach Wortteilen und ohne Umlaute (koln findet Köln)
+* Sortieren nach Datum, Absender, Betreff oder Größe
+* Schreiben, Antworten und Weiterleiten mit Anhängen, mehrere Absenderadressen und eine Signatur je Konto
+* Entwürfe werden beim Schreiben laufend gesichert
+* Löschen und Verschieben lassen sich rückgängig machen
+* OpenPGP eingebaut: signieren, verschlüsseln und prüfen, ohne Zusatz-App
+* neue Mails kommen von selbst, solange die App offen ist; auf Wunsch sieht sie sonst etwa alle 15 Minuten nach
+* bedienbar mit Screenreader und großer Schrift, heller und dunkler Modus
+
+Sicherheit:
+
+* nur TLS 1.2 und 1.3 vom ersten Byte an; ein eigenes Zertifikat wird per Fingerabdruck angenommen
+* Mails, Entwürfe und Kontodaten liegen verschlüsselt auf dem Gerät, der Schlüssel im Android Keystore
+* jede Mail wird in einem eigenen Prozess ohne Zugang zu Netz, Dateien und Schlüsseln gelesen
+* keine Skripte und keine nachgeladenen Bilder: Absender erfahren nicht, ob du gelesen hast
+* vor dem Öffnen eines Links steht, wohin er wirklich führt
+
+Was du wissen solltest:
+
+* Anmeldung nur mit Benutzername und Passwort, kein OAuth. Microsoft-Konten (Outlook.com, Hotmail, Microsoft 365) funktionieren nicht.
+* Zum Senden muss der Server TLS auf Port 465 anbieten.
+* Geschrieben wird reiner Text.
+
+Carrier ist freie Software (GPL-3.0): keine Werbung, keine Telemetrie, keine In-App-Käufe, kein Server des Entwicklers dazwischen.

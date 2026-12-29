@@ -120,6 +120,9 @@ if `local.properties` names an Android SDK (`sdk.dir=…`), so that the desktop 
     adb shell am instrument -w de.schliweb.carrier.test/de.schliweb.carrier.CoreOnAndroid    # the core's tests and the app's
     adb shell am instrument -e demo full de.schliweb.carrier.test/de.schliweb.carrier.CoreOnAndroid   # invented letters to look at
 
+`sh fastlane/shots.sh <emulator>` takes the pictures for the stores anew, in German and English; texts and pictures are
+in `fastlane/metadata/android`.
+
 See [ANDROID.md](ANDROID.md) for what is different there.
 
 ## License

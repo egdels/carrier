@@ -1,0 +1,1 @@
+First release for Android: several IMAP accounts with a common inbox, search in all folders while typing, sorting, writing with attachments and several sender addresses, OpenPGP without another app. Everything is encrypted on the device and can be read offline. No ads, no telemetry.

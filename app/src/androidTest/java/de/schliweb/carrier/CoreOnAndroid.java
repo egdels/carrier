@@ -38,12 +38,15 @@ public final class CoreOnAndroid extends Instrumentation {
     private String only;
     /** "-e demo full" or "-e demo empty": no tests, see {@link Demo}. */
     private String demo;
+    /** "-e shots de" or "-e shots en": no tests, but the pictures for the stores, see {@link Shots}. */
+    private String shots;
 
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         only = arguments == null ? null : arguments.getString("only");
         demo = arguments == null ? null : arguments.getString("demo");
+        shots = arguments == null ? null : arguments.getString("shots");
         if (arguments != null && arguments.getString("megabytes") != null) {
             MeasureTest.megabytes = Integer.parseInt(arguments.getString("megabytes"));
         }
@@ -62,6 +65,10 @@ public final class CoreOnAndroid extends Instrumentation {
         System.setProperty("carrier.keys", "kept"); // no test asks the web for anybody's key
         if (demo != null) {
             Demo.start(this, demo.equals("empty")); // and stays, for somebody to look at the app
+            return;
+        }
+        if (shots != null) {
+            Shots.take(this, shots);
             return;
         }
         JUnitCore core = new JUnitCore();

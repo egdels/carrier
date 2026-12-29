@@ -1,0 +1,1 @@
+Erste Veröffentlichung für Android: mehrere IMAP-Konten mit gemeinsamem Posteingang, Suche beim Tippen über alle Ordner, Sortieren, Schreiben mit Anhängen und mehreren Absenderadressen, OpenPGP ohne Zusatz-App. Alles liegt verschlüsselt auf dem Gerät und ist offline lesbar. Keine Werbung, keine Telemetrie.

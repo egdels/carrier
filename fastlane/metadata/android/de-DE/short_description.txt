@@ -1,0 +1,1 @@
+Schneller E-Mail-Client für den eigenen IMAP-Server, verschlüsselt, ohne Tracker

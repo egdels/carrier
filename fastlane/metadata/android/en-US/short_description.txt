@@ -1,0 +1,1 @@
+Fast e-mail client for your own IMAP server, encrypted and without trackers
