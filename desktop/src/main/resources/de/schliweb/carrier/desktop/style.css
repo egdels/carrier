@@ -51,11 +51,14 @@
 .split-pane > .split-pane-divider { -fx-padding: 0 0.5; -fx-background-color: -hair; }
 .scroll-pane, .scroll-pane > .viewport { -fx-background-color: transparent; }
 .scroll-bar { -fx-background-color: transparent; }
-.scroll-bar:vertical { -fx-pref-width: 0.85em; }
-.scroll-bar:horizontal { -fx-pref-height: 0.85em; }
+.scroll-bar:vertical { -fx-pref-width: 0.85em; -fx-min-width: 0.85em; }
+.scroll-bar:horizontal { -fx-pref-height: 0.85em; -fx-min-height: 0.85em; }
 .scroll-bar > .thumb { -fx-background-color: -line; -fx-opacity: 0.55; -fx-background-radius: 1em; -fx-background-insets: 2; }
 .scroll-bar > .track, .scroll-bar > .track-background { -fx-background-color: transparent; }
 .scroll-bar > .increment-button, .scroll-bar > .decrement-button { -fx-padding: 0; -fx-background-color: transparent; }
+/* Not to be seen. But the thumb is at least one and a half times as long as they are wide, however long the list is. */
+.scroll-bar:vertical > .increment-button, .scroll-bar:vertical > .decrement-button { -fx-padding: 0 0.85em; }
+.scroll-bar:horizontal > .increment-button, .scroll-bar:horizontal > .decrement-button { -fx-padding: 0.85em 0; }
 .scroll-bar > .increment-button > .increment-arrow, .scroll-bar > .decrement-button > .decrement-arrow { -fx-padding: 0; -fx-shape: null; }
 
 /* Folders and the list: no lines between the rows; what is chosen is a rounded field. */
@@ -123,6 +126,13 @@
 .dialog-pane > .header-panel { -fx-background-color: -screen; }
 .dialog-pane > .header-panel .label { -fx-font-size: 1.23em; -fx-font-weight: bold; }
 .context-menu { -fx-background-color: -line, -paper; -fx-background-insets: 0, 1; -fx-background-radius: 8, 7; -fx-padding: 0.31em; }
+/* Where the menus stand in the window: words in a row, not buttons. */
+.menu-bar { -fx-background-color: -screen; -fx-padding: 0.15em 0.46em; }
+.menu-bar > .container > .menu-button { -fx-background-color: transparent; -fx-background-radius: 5; -fx-background-insets: 0; }
+.menu-bar > .container > .menu-button > .label { -fx-padding: 0.31em 0.77em; }
+.menu-bar > .container > .menu-button > .arrow-button, .menu-bar > .container > .menu-button > .arrow-button > .arrow { -fx-padding: 0; }
+.menu-bar > .container > .menu-button:hover, .menu-bar > .container > .menu-button:focused, .menu-bar > .container > .menu-button:showing {
+    -fx-background-color: -note; }
 .menu-item { -fx-background-radius: 5; -fx-padding: 0.42em 0.92em; }
 .menu-item:focused { -fx-background-color: -note; }
 .menu-item:focused > .label { -fx-text-fill: -ink; }

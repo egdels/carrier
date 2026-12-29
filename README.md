@@ -64,7 +64,7 @@ apps into a letter, mail told at once (that would need a notice shown all the ti
   not work and are not meant to: they would need OAuth and sending over STARTTLS. Gmail was not tried; it would need
   an app password.
 - Tried on macOS 12 (Intel) and against the mail servers of its own tests. Windows and Linux are prepared, not tried.
-  There the process that reads letters cannot be shut in yet; letters are shown as text only, without pictures.
+  There the process that reads letters cannot be shut in yet; letters are shown as text only, without pictures; links can be opened.
 - Only the first 256 KB of a letter are searched; text usually stands there, before what is attached.
   Attachments are not searched.
 - Folders other than the inbox are looked into every ten minutes, or with *Check*.

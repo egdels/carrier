@@ -165,6 +165,7 @@ the keychain; on Android both go with the app.
 - **Deleted letters** leave the list at once, and the opened copy goes with them, but their encrypted text stays in the file until it is written anew.
 - Passwords and letters are in memory while the app runs, and Java cannot erase them reliably.
 - **Holes in Java and JavaFX.** The runtime is part of the package, so a new version of Java needs a new package.
-- **Windows and Linux**: no sandbox yet; see README.
+- **Windows and Linux**: no sandbox yet; see README. Of a letter only its text and its links are shown there; a link is
+  checked and asked about as everywhere.
 - `sandbox-exec` is marked as outdated by Apple. If it is gone one day, the app shows text only, as on other systems.
 - Nobody but its author's tools has reviewed this code.

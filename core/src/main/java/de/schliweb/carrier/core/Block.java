@@ -70,6 +70,49 @@ public record Block(Kind kind, int quote, int indent, String bullet, List<Run> r
         return all;
     }
 
+    /**
+     * The same as {@link #text(List)}, with nothing of how it looked but the links, which stay links. Only so many of
+     * them: each is a piece of its own to draw, and a hostile letter has 100,000.
+     */
+    public static List<Run> onlyLinks(List<Block> blocks, int most) {
+        List<Run> all = new java.util.ArrayList<>();
+        StringBuilder words = new StringBuilder(); // since the last link
+        int count = 0;
+        for (Block block : blocks) {
+            String mark = "> ".repeat(block.quote());
+            if (block.text().isEmpty() && mark.isEmpty()) {
+                continue;
+            }
+            words.append(mark).append(block.bullet().isEmpty() ? "" : block.bullet() + " ");
+            List<Run> runs = new java.util.ArrayList<>(block.runs());
+            for (List<List<Run>> row : block.rows()) {
+                for (List<Run> cell : row) {
+                    runs.addAll(cell);
+                    runs.add(Run.plain("\t"));
+                }
+                runs.add(Run.plain("\n"));
+            }
+            for (Run run : runs) {
+                String text = mark.isEmpty() ? run.text() : run.text().replace("\n", "\n" + mark);
+                if (run.link().isEmpty() || text.isEmpty() || count >= most) {
+                    words.append(text);
+                    continue;
+                }
+                if (words.length() > 0) {
+                    all.add(Run.plain(words.toString()));
+                    words.setLength(0);
+                }
+                all.add(new Run(text, false, false, false, false, run.link()));
+                count++;
+            }
+            words.append('\n');
+        }
+        if (words.length() > 0) {
+            all.add(Run.plain(words.toString()));
+        }
+        return all;
+    }
+
     private static String bare(String link) {
         return link.strip().toLowerCase(java.util.Locale.ROOT).replaceFirst("^(?:https?://|mailto:)", "").replaceFirst("/$", "");
     }

@@ -598,6 +598,39 @@ public class WindowTrial {
         return names;
     }
 
+    /** As on Windows and Linux: text only, but its links can be pressed; the menus stand in the window; a long list can be dragged. */
+    @Test
+    public void whereNothingIsShutInAndTheMenusAreInTheWindow() throws Exception {
+        letters();
+        for (int i = 0; i < 600; i++) {
+            post.put("INBOX", "From: Karl <karl@example.org>\nTo: erika@example.org\nSubject: Nummer " + i + "\n\nText\n", "\\Seen", NOW.minusSeconds(90_000L + i));
+        }
+        withAccount();
+        run(() -> window.menus.setUseSystemMenuBar(false));
+        select(0);
+        Letter letter = Workshop.plain(Letter.open(("From: Post <post@example.org>\r\nSubject: Ihr Paket\r\nContent-Type: text/html\r\n\r\n"
+                + "<p>Guten Tag,</p><p><a href='https://www.post.example/a'>Hier klicken</a> f&uuml;r mehr.</p>").getBytes(StandardCharsets.US_ASCII)).letter());
+        run(() -> {
+            window.paper.begin("", "", "", "");
+            window.paper.letter(letter, List.of(), false);
+        });
+        picture("windows");
+        assertEquals("a picture for the title bar", List.of(16.0, 32.0, 48.0, 256.0),
+                get(() -> Window.icons().stream().map(one -> one.isError() ? 0.0 : one.getWidth()).toList()));
+        assertTrue(get(() -> window.paper.links.isVisible()));
+        next(dialog -> says(dialog, "www.post.example"));
+        click("Hier klicken");
+        assertEquals(List.of("https://www.post.example/a"), browsed);
+        laidOut();
+        var thumb = get(() -> window.stage.getScene().getRoot().lookupAll(".list-view .scroll-bar:vertical > .thumb").stream()
+                .map(javafx.scene.layout.Region.class::cast).filter(one -> one.getParent().isVisible() && one.getHeight() > 0).findFirst().orElseThrow());
+        assertTrue("can be taken hold of: " + get(thumb::getHeight), get(thumb::getHeight) >= 24);
+        assertTrue("as narrow as before: " + get(thumb::getWidth), get(thumb::getWidth) <= 14);
+        run(() -> window.dark(true));
+        picture("windows-dark");
+        run(() -> window.dark(false));
+    }
+
     @Test
     public void linksAskAndAttachmentsAreMarked() throws Exception {
         shutIn();

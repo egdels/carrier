@@ -305,6 +305,7 @@ final class Writing {
         root.setStyle(Window.typed());
         Scene scene = new Scene(root, 720, 600);
         scene.getStylesheets().add(Window.class.getResource("style.css").toExternalForm());
+        Window.icon(stage);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.ENTER, KeyCombination.SHORTCUT_DOWN), this::send);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.W, KeyCombination.SHORTCUT_DOWN), this::close);
         scene.setOnDragOver(e -> {

@@ -378,13 +378,23 @@ public class DeskTest {
 
     /** Where the process cannot be shut in. */
     @Test
-    public void onlyTextIsLeftWithoutASandbox() {
+    public void onlyTextAndLinksAreLeftWithoutASandbox() {
         Letter letter = Letter.open(("Content-Type: text/html\r\n\r\n<p>eins <a href='https://a.example'>zwei</a></p><img src='cid:x'>"
+                + "<blockquote><p>drei<br><b>vier</b></p></blockquote><ul><li>f\u00fcnf <a href='javascript:x'>sechs</a></ul>"
                 + "<table><tr><td>a<td>b</table>").getBytes(java.nio.charset.StandardCharsets.US_ASCII)).letter();
         Letter plain = Workshop.plain(letter);
         assertEquals(1, plain.blocks().size());
         assertEquals(Block.Kind.TEXT, plain.blocks().get(0).kind());
-        assertTrue(plain.blocks().get(0).runs().stream().allMatch(run -> run.link().isEmpty()));
+        assertEquals(List.of("zwei: https://a.example"), plain.blocks().get(0).runs().stream().filter(run -> !run.link().isEmpty())
+                .map(run -> run.text() + ": " + run.link()).toList());
+        assertTrue(plain.blocks().get(0).runs().stream().noneMatch(run -> run.bold() || run.italic()));
+        assertEquals("not a letter more or less than before", Block.text(letter.blocks().stream().filter(b -> b.kind() != Block.Kind.IMAGE).toList()),
+                plain.blocks().get(0).text());
+        // too many are text again: every one is a piece to draw
+        Letter many = Workshop.plain(Letter.open(("Content-Type: text/html\r\n\r\n" + "<a href='https://a.example'>x</a> y ".repeat(5000))
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII)).letter());
+        assertEquals(1000, many.blocks().get(0).runs().stream().filter(run -> !run.link().isEmpty()).count());
+        assertEquals(5000, many.blocks().get(0).text().chars().filter(c -> c == 'x').count());
         assertTrue(plain.blocks().get(0).text().contains("eins zwei"));
     }
 

@@ -367,6 +367,7 @@ final class Window {
         });
         stage.setScene(scene);
         stage.setTitle("Carrier");
+        icon(stage);
         stage.setMinWidth(700);
         stage.setMinHeight(400);
         fillAccounts();
@@ -708,6 +709,18 @@ final class Window {
             });
             accounts.getItems().addAll(new javafx.scene.control.SeparatorMenuItem(), more);
         }
+    }
+
+    /** Its picture for the title bar. A Mac shows none there, and would show it in the Dock in place of the window. */
+    static void icon(Stage stage) {
+        if (!System.getProperty("os.name").startsWith("Mac")) {
+            stage.getIcons().setAll(icons());
+        }
+    }
+
+    static List<javafx.scene.image.Image> icons() {
+        String from = Window.class.getResource("icon.png").toExternalForm();
+        return java.util.stream.Stream.of(16, 32, 48, 256).map(size -> new javafx.scene.image.Image(from, size, size, true, true)).toList();
     }
 
     private void showKeys() {

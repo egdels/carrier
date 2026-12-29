@@ -382,9 +382,12 @@ class Workshop implements AutoCloseable, Digest.Maker {
         }
     }
 
+    private static final int MOST_LINKS = 1000;
+
+    /** Only its text, for where the process cannot be shut in. Links stay: where one leads is said, and asked, before it opens. */
     static Letter plain(Letter all) {
-        String text = Block.text(all.blocks().stream().filter(b -> b.kind() != Block.Kind.IMAGE).toList());
-        Block one = new Block(Block.Kind.TEXT, 0, 0, "", List.of(new Block.Run(text, false, false, false, false, "")), -1, List.of());
+        List<Block.Run> runs = Block.onlyLinks(all.blocks().stream().filter(b -> b.kind() != Block.Kind.IMAGE).toList(), MOST_LINKS);
+        Block one = new Block(Block.Kind.TEXT, 0, 0, "", runs, -1, List.of());
         List<Letter.Attachment> attachments = all.attachments().stream()
                 .map(a -> new Letter.Attachment(a.number(), a.name(), a.type(), a.size(), false)).toList();
         return new Letter(all.subject(), all.from(), all.to(), all.cc(), all.bcc(), all.replyTo(), all.messageId(),
