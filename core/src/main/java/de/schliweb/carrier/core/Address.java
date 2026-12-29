@@ -59,11 +59,13 @@ public record Address(String name, String address) {
     }
 
     private static final java.util.regex.Pattern WORD = java.util.regex.Pattern.compile("=\\?[^?\\s]{1,80}\\?[BbQq]\\?[^?\\s]{0,1000}\\?=");
+    private static final int LONGEST_WORD = 1087;
 
     /** Where the encoded word that begins there ends, or -1. */
     private static int word(String header, int at) {
-        java.util.regex.Matcher found = WORD.matcher(header).region(at, header.length());
-        return found.lookingAt() ? found.end() : -1;
+        // Only as much as such a word can be long: Android copies all a matcher is given, and a header may have thousands of them.
+        java.util.regex.Matcher found = WORD.matcher(header.substring(at, Math.min(header.length(), at + LONGEST_WORD)));
+        return found.lookingAt() ? at + found.end() : -1;
     }
 
     /**
