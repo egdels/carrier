@@ -1,3 +1,12 @@
+buildscript {
+    repositories {
+        google { content { includeGroupByRegex '(com\\.android|androidx|com\\.google\\.testing)(\\..*)?' } }
+        mavenCentral()
+    }
+    // Leaves out what is not used, see shrink.pro. The one that comes with the plugin 9.5.3 makes code of Bouncy
+    // Castle that Android refuses (VerifyError, no signature could be checked); this goes when the plugin 9.6 is here.
+    dependencies { classpath 'com.android.tools:r8:9.6.3' }
+}
 plugins { id 'com.android.application' version '9.5.3' }
 
 android {
@@ -29,8 +38,17 @@ android {
     }
     // -PnotDebuggable: the debug build as Android runs an app that is released, for measuring (see MeasureTest).
     // A debuggable app is run without much of what makes Java fast.
+    // -Pminified: the debug build without what is not used, as a release is: so the device's tests try that.
     buildTypes {
-        debug { debuggable !project.hasProperty('notDebuggable') }
+        debug {
+            debuggable !project.hasProperty('notDebuggable')
+            minifyEnabled project.hasProperty('minified')
+            proguardFiles 'shrink.pro'
+        }
+        release {
+            minifyEnabled true
+            proguardFiles 'shrink.pro'
+        }
     }
     // The core is compiled here once more instead of being a library: only so does lint notice what
     // the oldest Android does not have.
