@@ -2057,6 +2057,11 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         }
 
         @Override
+        public List<String> unanswered(List<String> addresses) {
+            return from.keys().unanswered(addresses);
+        }
+
+        @Override
         public List<de.schliweb.carrier.pgp.Keys.Found> findKeys(List<String> addresses) {
             return from.keys().findKeys(addresses);
         }
@@ -2203,8 +2208,10 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                     answer(collector, entry, kind, letter, isSealed, sender == null);
                     return;
                 }
-                new Asking(this).setTitle(R.string.seal_answer_title).setMessage(R.string.seal_answer_words)
+                new Asking(this).setTitle(R.string.seal_answer_title)
+                        .setMessage(getString(R.string.seal_answer_words, sender.answering(letter).address()))
                         .setNegativeButton(R.string.cancel, null)
+                        .setNeutralButton(R.string.seal_answer_keys, (dialog, which) -> showKeys(""))
                         .setPositiveButton(R.string.seal_answer_yes, (dialog, which) -> answer(collector, entry, kind, letter, false, true)).show();
             });
         });

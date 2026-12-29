@@ -171,9 +171,22 @@ class Dialogs {
     }
 
     /** Before answering or forwarding a letter that came encrypted. */
-    boolean unprotected() {
-        return ask(text("seal.answer.title"), text("seal.answer.yes"), words(text("seal.answer.words")));
+    Unprotected unprotected(String address) {
+        Dialog<Unprotected> dialog = dialog(text("seal.answer.title"));
+        ButtonType bare = new ButtonType(text("seal.answer.yes"), ButtonBar.ButtonData.OK_DONE);
+        ButtonType keys = new ButtonType(text("seal.answer.keys"), ButtonBar.ButtonData.LEFT);
+        dialog.getDialogPane().getButtonTypes().addAll(bare, keys, CANCEL);
+        // Return must not say yes to something nobody has read
+        ((Button) dialog.getDialogPane().lookupButton(bare)).setDefaultButton(false);
+        ((Button) dialog.getDialogPane().lookupButton(CANCEL)).setDefaultButton(true);
+        VBox box = new VBox(words(text("seal.answer.words", address)));
+        box.setPrefWidth(560);
+        dialog.getDialogPane().setContent(box);
+        dialog.setResultConverter(button -> button == bare ? Unprotected.BARE : button == keys ? Unprotected.KEYS : Unprotected.STAY);
+        return show(dialog).orElse(Unprotected.STAY);
     }
+
+    enum Unprotected { BARE, KEYS, STAY }
 
     /** Before the encryption is taken from a letter that quotes one that came encrypted. */
     boolean unprotect() {

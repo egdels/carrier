@@ -226,6 +226,14 @@ public final class Keys {
         return found;
     }
 
+    /** Those of these addresses whose domain has not said anything yet: it was not asked, or could not be reached. */
+    public List<String> unanswered(List<String> addresses) {
+        return addresses.stream().filter(one -> {
+            Asked last = asked.get(plain(one));
+            return last == null || last.pause() == TRY_AGAIN;
+        }).toList();
+    }
+
     /** Those a letter goes to that there is no key for, as they were written. */
     public List<String> withoutKey(Draft draft) throws IOException {
         Known known = known();

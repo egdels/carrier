@@ -695,12 +695,7 @@ final class Window {
         accounts.getItems().add(add);
         if (desk != null) {
             MenuItem keys = new MenuItem(text("keys.menu"));
-            keys.setOnAction(e -> {
-                dialogs.keys(desk);
-                if (reading != null) {
-                    read(reading); // the letter that is open may read differently now
-                }
-            });
+            keys.setOnAction(e -> showKeys());
             accounts.getItems().addAll(new javafx.scene.control.SeparatorMenuItem(), keys);
             var more = new javafx.scene.control.CheckMenuItem(text("notice.more"));
             more.setSelected(desk.tellsMore());
@@ -712,6 +707,13 @@ final class Window {
                 }
             });
             accounts.getItems().addAll(new javafx.scene.control.SeparatorMenuItem(), more);
+        }
+    }
+
+    private void showKeys() {
+        dialogs.keys(desk);
+        if (reading != null) {
+            read(reading); // the letter that is open may read differently now
         }
     }
 
@@ -1802,6 +1804,11 @@ final class Window {
             }
 
             @Override
+            public List<String> unanswered(List<String> addresses) {
+                return desk.unanswered(addresses);
+            }
+
+            @Override
             public List<Keys.Found> findKeys(List<String> addresses) {
                 return desk.findKeys(addresses);
             }
@@ -1909,8 +1916,15 @@ final class Window {
         boolean isSealed = cameEncrypted && now != null && now.account().sender() != null
                 && desk.hasOwnKey(now.account().sender().answering(letter).address());
         boolean wasEncrypted = cameEncrypted && !isSealed;
-        if (wasEncrypted && !dialogs.unprotected()) {
-            return;
+        if (wasEncrypted) {
+            Account its = reading.collector().account(); // without a sender yet, the name for its login says which it is
+            Dialogs.Unprotected chosen = dialogs.unprotected(its.sender() == null ? its.user() : its.sender().answering(letter).address());
+            if (chosen == Dialogs.Unprotected.KEYS) {
+                showKeys();
+            }
+            if (chosen != Dialogs.Unprotected.BARE) {
+                return;
+            }
         }
         // Nor to somebody who only sent it on, see Draft.mayBeQuoted.
         boolean isHeldBack = isAnswer && !wasEncrypted && !Draft.mayBeQuoted(letter);

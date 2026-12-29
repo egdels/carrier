@@ -75,6 +75,11 @@ final class Writing {
 
         /** Asks the domains of these for their keys and keeps what they offer; waits for them. */
         List<de.schliweb.carrier.pgp.Keys.Found> findKeys(List<String> addresses);
+
+        /** Those of these addresses whose domain has not said yet whether it offers a key. */
+        default List<String> unanswered(List<String> addresses) {
+            return List.of();
+        }
     }
 
     // ---- Signing and encrypting
@@ -153,6 +158,12 @@ final class Writing {
         }
     }
 
+    /** That there is no key, and what the domain has to do with it: only what it said is said of it. */
+    private String noKey(android.content.Context words, List<String> missing) {
+        return words.getString(office.unanswered(missing).isEmpty() ? R.string.write_nokey
+                : R.string.write_nokey_unreached, String.join(", ", missing));
+    }
+
     /** The address this is written from. */
     private Address from;
 
@@ -229,8 +240,18 @@ final class Writing {
         sealed.setTextColor(screen.getColor(isFine ? R.color.muted : R.color.error));
     }
 
+    /** The addresses in this field that are written to the end: none while the cursor is in it, and nothing that is no address. */
+    private static List<Address> written(EditText field, boolean isMeant) {
+        return !isMeant && field.isFocused() ? List.of() : read(field).stream().filter(Draft::isGood).toList();
+    }
+
     /** Says while writing whom there is no key for, and asks their domains for one; asked again whenever the draft is kept. */
     private void checkKeys() {
+        checkKeys(false);
+    }
+
+    /** @param isMeant the letter is being sent: the addresses are written, wherever the cursor still stands */
+    private void checkKeys(boolean isMeant) {
         int mine = ++askedKeys;
         if (!Boolean.TRUE.equals(canSeal)) {
             return;
@@ -240,22 +261,19 @@ final class Writing {
             return;
         }
         Draft draft = draft();
-        // Once an address is written, and not for every letter of it.
-        boolean isWritten = !to.isFocused() && !cc.isFocused() && !bcc.isFocused();
-        // Not for an answer nobody has written a word of yet: where it goes was chosen by whoever sent the
-        // letter, and their domain would learn that somebody is about to answer, and from where.
-        boolean isTouched = isChanged;
+        // Whom it goes to as far as that is written: neither asked about nor missed before.
+        Draft written = new Draft(draft.from(), written(to, isMeant), written(cc, isMeant), written(bcc, isMeant), "", "", "", List.of(), List.of());
         android.content.Context words = screen.getApplicationContext();
         checked = checking.submit(() -> {
             String said;
             boolean isFine = false;
             try {
-                List<String> without = office.withoutKey(draft);
-                if (!without.isEmpty() && isWritten && isTouched && draft.canBeEncrypted()) {
+                List<String> without = office.withoutKey(written);
+                if (!without.isEmpty() && draft.canBeEncrypted()) {
                     List<de.schliweb.carrier.pgp.Keys.Found> offered = office.findKeys(without);
                     if (!offered.isEmpty()) {
                         fetched.addAll(offered);
-                        without = office.withoutKey(draft);
+                        without = office.withoutKey(written);
                     }
                 }
                 // What was fetched is said for as long as the letter goes to that address: one may want to compare it.
@@ -265,7 +283,7 @@ final class Writing {
                                 Ui.fingerprint(one.fingerprint()))).distinct().collect(java.util.stream.Collectors.joining("\n"));
                 isFine = draft.canBeEncrypted() && without.isEmpty();
                 said = !draft.canBeEncrypted() ? words.getString(R.string.write_bcc_encrypted)
-                        : without.isEmpty() ? taken : words.getString(isTouched ? R.string.write_nokey : R.string.write_nokey_later, String.join(", ", without))
+                        : without.isEmpty() ? taken : noKey(words, without)
                                 + (taken.isEmpty() ? "" : "\n" + taken);
             } catch (IOException | RuntimeException e) {
                 said = words.getString(R.string.write_nokey_own, draft.from().address());
@@ -930,8 +948,9 @@ final class Writing {
             return;
         }
         Draft draft = draft();
-        isChanged = true; // whoever sends means it: the keys are looked for now, if they were not yet
+        isChanged = true; // what was to be sent is not thrown away without a word
         Future<Exception> kept = keep(true); // if the app ends now, nobody knows whether it was sent
+        checkKeys(true);
         isSending = true;
         isOnItsWay = true;
         isStopping = false;
@@ -1031,7 +1050,7 @@ final class Writing {
         } else if (problem instanceof de.schliweb.carrier.core.Envelope.NoKey none) {
             saysNoKey = true;
             tell(screen.getString(R.string.write_failed, none.isOwn() ? screen.getString(R.string.write_nokey_own, from.address())
-                    : screen.getString(R.string.write_nokey, String.join(", ", none.addresses()))), true);
+                    : noKey(screen, none.addresses())), true);
         } else {
             tell(screen.getString(R.string.write_failed, problem instanceof Smtp.Refused refused && !refused.recipient().isEmpty()
                     ? screen.getString(R.string.write_refused, refused.recipient(), refused.getMessage())

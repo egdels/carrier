@@ -78,6 +78,11 @@ final class Writing {
         /** Asks the domains of these for their keys and keeps what they offer; waits for them. */
         List<Keys.Found> findKeys(List<String> addresses);
 
+        /** Those of these addresses whose domain has not said yet whether it offers a key. */
+        default List<String> unanswered(List<String> addresses) {
+            return List.of();
+        }
+
         /** It could not be sent or saved, and stays open. */
         void stays();
 
@@ -342,9 +347,21 @@ final class Writing {
     // ---- Keeping
 
     private boolean isAsking;
+    /** The cursor is in this field for addresses: what stands there may not be finished. Another one for the tests, which have no focus. */
+    java.util.function.Predicate<TextField> isTyping = TextField::isFocused;
+
+    /** The addresses in this field that are written to the end: none while the cursor is in it, and nothing that is no address. */
+    private List<Address> written(People field, boolean isMeant) {
+        return !isMeant && isTyping.test(field) ? List.of() : field.read().stream().filter(Draft::isGood).toList();
+    }
 
     /** Says while writing whom there is no key for; asked again whenever the draft is kept. */
     private void checkKeys() {
+        checkKeys(false);
+    }
+
+    /** @param isMeant the letter is being sent: the addresses are written, wherever the cursor still stands */
+    private void checkKeys(boolean isMeant) {
         int mine = ++asked;
         if (!encrypt.isSelected()) {
             if (encrypt.isVisible()) {
@@ -353,20 +370,18 @@ final class Writing {
             return;
         }
         Draft draft = draft();
-        boolean isWritten = !to.isFocused() && !cc.isFocused() && !bcc.isFocused();
-        // Not for an answer nobody has written a word of yet: where it goes was chosen by whoever sent the
-        // letter, and their domain would learn that somebody is about to answer, and from where.
-        boolean isTouched = isChanged;
+        // Whom it goes to as far as that is written: neither asked about nor missed before.
+        Draft written = new Draft(draft.from(), written(to, isMeant), written(cc, isMeant), written(bcc, isMeant), "", "", "", List.of(), List.of());
         checked = checking.submit(() -> {
             String words;
             String fine = null;
             try {
-                List<String> missing = office.withoutKey(draft);
-                if (!missing.isEmpty() && isWritten && isTouched && draft.canBeEncrypted()) {
+                List<String> missing = office.withoutKey(written);
+                if (!missing.isEmpty() && draft.canBeEncrypted()) {
                     List<Keys.Found> offered = office.findKeys(missing);
                     if (!offered.isEmpty()) {
                         fetched.addAll(offered);
-                        missing = office.withoutKey(draft);
+                        missing = office.withoutKey(written);
                     }
                 }
                 // What was fetched is said for as long as the letter goes to that address: one may want to compare it.
@@ -376,7 +391,7 @@ final class Writing {
                                 Dialogs.fingerprint(one.fingerprint()))).distinct().collect(java.util.stream.Collectors.joining("\n"));
                 fine = taken;
                 words = !draft.canBeEncrypted() ? text("write.bcc.encrypted")
-                        : missing.isEmpty() ? taken : text(isTouched ? "write.nokey" : "write.nokey.later", String.join(", ", missing))
+                        : missing.isEmpty() ? taken : noKey(missing)
                                 + (taken.isEmpty() ? "" : "\n" + taken);
             } catch (IOException | RuntimeException e) {
                 words = text("write.nokey.own", draft.from().address());
@@ -391,6 +406,14 @@ final class Writing {
                 }
             });
         });
+    }
+
+    /** Waits until keys were looked for and what came of it is shown. For the tests. */
+    void looked() throws Exception {
+        checked.get();
+        java.util.concurrent.CountDownLatch shown = new java.util.concurrent.CountDownLatch(1);
+        Platform.runLater(shown::countDown);
+        shown.await();
     }
 
     /** Keys fetched from the domains of those this letter goes to. */
@@ -408,6 +431,13 @@ final class Writing {
         if (keepSoon.getStatus() != javafx.animation.Animation.Status.RUNNING) {
             keepSoon.playFromStart();
         }
+    }
+
+    /** That there is no key, and what the domain has to do with it: only what it said is said of it. */
+    private String noKey(List<String> missing) {
+        String who = String.join(", ", missing);
+        return office.unanswered(missing).isEmpty() ? text("write.nokey", who)
+                : text("write.nokey.unreached", who);
     }
 
     /** The address this is written from. */
@@ -680,8 +710,9 @@ final class Writing {
             tell(text("write.bcc.encrypted"), true);
             return;
         }
-        isChanged = true; // whoever sends means it: the keys are looked for now, if they were not yet
+        isChanged = true; // what was to be sent is not thrown away without a word
         var kept = keep(true); // if the app ends now, nobody knows whether it was sent
+        checkKeys(true);
         isSending = true;
         enable(false);
         tell(text("write.sending"), false);
@@ -768,6 +799,7 @@ final class Writing {
             tell(text("write.failed", problem instanceof Smtp.Refused refused && !refused.recipient().isEmpty()
                     ? text("write.refused", refused.recipient(), refused.getMessage())
                     : problem instanceof Smtp.TooLarge large ? text("write.toolarge", Show.size(large.most() * 7 / 10))
+                    : problem instanceof de.schliweb.carrier.core.Envelope.NoKey none && !none.isOwn() ? noKey(none.addresses())
                     : Show.problem(problem)), true);
         }
     }

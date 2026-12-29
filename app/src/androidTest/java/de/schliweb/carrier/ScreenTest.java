@@ -608,6 +608,73 @@ public class ScreenTest {
         assertEquals(List.of("verein@example.org", "e.muster@example.net"), Carrier.desk(app).collectors().get(0).account().sender().others());
     }
 
+    /** Sent with the cursor still where the address stands, as a tap on the button leaves it: the key is fetched all the same. */
+    @Test
+    public void theKeyIsLookedForWhenSending() throws Exception {
+        Writing.keepAfter = 0;
+        post.box("Sent", "\\Sent");
+        Desk desk = Carrier.desk(app);
+        desk.put(withSender(), Post.PASSWORD);
+        desk.keys().keepOwnKey(file("erika-secret.asc"), "geheim-12345");
+        byte[] theirs = file("fremd-public.asc");
+        List<String> askedOf = new java.util.concurrent.CopyOnWriteArrayList<>();
+        desk.keys().setWeb(where -> {
+            askedOf.add(where.getHost());
+            if (where.getHost().endsWith("weg.example")) {
+                throw new java.net.ConnectException("away");
+            }
+            return theirs;
+        });
+        start();
+        until("listed", () -> rows() == 53);
+        click("write");
+        until("can be encrypted", () -> view0("encrypt") != null && view0("encrypt").isShown());
+        type("subject", "Geheim");
+        by.runOnMainSync(() -> view0("to").requestFocus());
+        type("to", "fre");
+        click("encrypt");
+        type("cc", "hal");
+        Thread.sleep(1000);
+        assertEquals("nothing is missed before it is written", "", text("sealed"));
+        type("cc", "");
+        type("to", "fremd@weg.example");
+        Thread.sleep(1000);
+        assertEquals("", text("sealed"));
+        assertEquals("not for every letter of it", List.of(), askedOf);
+        assertTrue(onMain(() -> view0("to").isFocused()));
+        click("send");
+        until("not sent", () -> text("status").contains(app.getString(R.string.write_nokey_unreached, "fremd@weg.example")));
+        by.runOnMainSync(() -> view0("to").requestFocus());
+        type("to", "fremd@example.org");
+        click("send");
+        until("sent", () -> office.taken.size() == 1);
+        assertTrue(raw(office.taken.get(0).raw()).contains("Content-Type: multipart/encrypted"));
+        until("kept", () -> post.box("Sent").letters.size() == 1);
+    }
+
+    /** Where an answer goes stands there from the start: the key is fetched at once, with nothing typed. */
+    @Test
+    public void theKeyIsLookedForWhenAnswering() throws Exception {
+        post.put("INBOX", fromKarl(), "", java.time.Instant.now().plusSeconds(60));
+        Desk desk = Carrier.desk(app);
+        desk.put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint())
+                .withSender(new Account.Sender("Erika Muster", "erika@example.org", "localhost", office.port(), post.fingerprint(), "Erika")), Post.PASSWORD);
+        desk.keys().keepOwnKey(file("erika-secret.asc"), "geheim-12345");
+        byte[] karl = file("karl-public.asc");
+        desk.keys().setWeb(where -> where.toString().contains("?l=karl") ? karl : null);
+        start();
+        until("listed", () -> rows() == 54);
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened", () -> app.getString(R.string.seal_opened).equals(text("seal-lock")));
+        assertEquals("reading asks nobody", 0, desk.keys().otherKeys().size());
+        click("answer");
+        until("writing", () -> view0("send") != null && isChecked("encrypt"));
+        until("fetched", () -> !desk.keys().otherKeys().isEmpty()
+                && text("sealed").equals(app.getString(R.string.write_key_found, "karl@example.org", "example.org",
+                Ui.fingerprint(desk.keys().otherKeys().get(0).fingerprint()))));
+        assertEquals(1, desk.keys().otherKeys().size());
+    }
+
     /** A new letter may come from any account; the address chosen decides whose server, copy, draft and signature it is. */
     @Test
     public void aLetterIsWrittenFromTheAccountChosen() throws Exception {
@@ -1109,7 +1176,19 @@ public class ScreenTest {
         until("asked", () -> Asking.last() != null);
         answer(android.content.DialogInterface.BUTTON_NEGATIVE);
         assertTrue("not written then", view0("send") == null);
+        // which address it is about is said, and from there it is one step to the keys
         click("answer");
+        until("asked again", () -> Asking.last() != null);
+        String said = onMain(() -> ((android.widget.TextView) Asking.last().findViewById(android.R.id.message)).getText().toString());
+        assertTrue(said, said.contains("anders@example.org"));
+        answer(android.content.DialogInterface.BUTTON_NEUTRAL);
+        until("the keys", () -> view0("keys-own-take") != null);
+        click("keys-back");
+        until("listed again", () -> view0("list") != null && rows() == 54);
+        by.runOnMainSync(() -> ((ListView) view0("list")).performItemClick(null, 0, 0));
+        until("opened again", () -> app.getString(R.string.seal_opened).equals(text("seal-lock")));
+        click("answer");
+        until("asked once more", () -> Asking.last() != null);
         answer(android.content.DialogInterface.BUTTON_POSITIVE);
         until("writing", () -> view0("send") != null);
         assertEquals("Karl Beispiel <karl@example.org>", text("to"));

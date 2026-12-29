@@ -16,7 +16,7 @@ Each of these connections is encrypted with TLS. As with every connection, the o
 
 - **Your mail server**, which you enter in the account: it receives your user name and password to log in, the mail you send, copies and drafts that are stored there, and what you do with mail, such as reading, marking, moving or deleting it. How it is handled there is covered by your provider's privacy policy.
 - **The domain of your e-mail address**, when you set up an account or sending: the app asks it which mail servers belong to it. Only the name of the domain is transmitted, not your address.
-- **The domain of a recipient**, only if you use OpenPGP, are writing an encrypted message and have no key for the address yet: the app asks it for the public key (Web Key Directory). That domain learns which of its addresses is asked about.
+- **The domain of a recipient**, only if you use OpenPGP, are writing or answering an encrypted message and have no key for the address yet: the app asks it for the public key (Web Key Directory). That domain learns which of its addresses is asked about.
 
 Your device looks up the names of these servers through the DNS service of your network, as usual. The app never loads pictures or other content on the internet that a message refers to. A link opens in your browser only after a question.
 

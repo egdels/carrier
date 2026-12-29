@@ -1117,6 +1117,61 @@ public class WindowTrial {
         }
     }
 
+    /** Sent with the cursor still where the address stands: the key is fetched all the same. Of a domain only what it said is said. */
+    @Test
+    public void theKeyIsLookedForWhenSending() throws Exception {
+        withSender();
+        post.box("Sent", "\\Sent");
+        window.desk.keepOwnKey(resource("erika-secret.asc").getBytes(StandardCharsets.US_ASCII), "geheim-12345");
+        byte[] theirs = resource("fremd-public.asc").getBytes(StandardCharsets.US_ASCII);
+        List<String> askedOf = new java.util.concurrent.CopyOnWriteArrayList<>();
+        window.desk.setWeb(where -> {
+            askedOf.add(where.getHost());
+            if (where.getHost().endsWith("weg.example")) {
+                throw new java.net.ConnectException("away");
+            }
+            return theirs;
+        });
+        run(window.write::fire);
+        Writing letter = writing();
+        until("can be encrypted", () -> letter.encrypt.isVisible());
+        run(() -> {
+            letter.isTyping = field -> field == letter.to;
+            letter.subject.setText("Geheim");
+            letter.to.setText("fre");
+            letter.encrypt.setSelected(true);
+            letter.cc.setText("hal");
+        });
+        run(() -> letter.keep(false));
+        letter.looked();
+        assertEquals("nothing is missed before it is written", "", get(letter.sealed::getText));
+        run(() -> letter.cc.setText(""));
+        run(() -> letter.to.setText("fremd@weg.example"));
+        run(() -> letter.keep(false));
+        letter.looked();
+        assertEquals("", get(letter.sealed::getText));
+        assertEquals("not for every letter of it", List.of(), askedOf);
+        run(letter.send::fire);
+        until("not sent", () -> get(letter.status::getText).contains("war nicht zu erreichen"));
+        assertEquals(List.of("openpgpkey.weg.example"), askedOf);
+        // on to the next field for addresses: the one before is written
+        run(() -> {
+            letter.isTyping = field -> field == letter.cc;
+            letter.to.setText("anders@weg.example");
+            letter.keep(false);
+        });
+        until("asked", () -> get(letter.sealed::getText).contains("anders@weg.example"));
+        run(() -> {
+            letter.isTyping = field -> field == letter.to;
+            letter.to.setText("fremd@example.org");
+        });
+        run(letter.send::fire);
+        sent(1);
+        assertTrue(new String(office.taken.get(0).raw(), StandardCharsets.US_ASCII).contains("Content-Type: multipart/encrypted"));
+        until("kept", () -> post.box("Sent").letters.size() == 2); // else the server goes first, and the next test is asked about it
+        until("done", () -> !letter.stage.isShowing());
+    }
+
     /** A new letter may come from any account; the address chosen decides whose server, copy, draft and signature it is. */
     @Test
     public void aLetterIsWrittenFromTheAccountChosen() throws Exception {
@@ -1368,8 +1423,8 @@ public class WindowTrial {
         picture("pgp-opened-dark");
         run(() -> window.dark(false));
 
-        // An answer to whoever only sent it on quotes nothing: they would get to read it. And no domain is asked
-        // for a key before a word is written: where an answer goes was chosen by the other side.
+        // An answer to whoever only sent it on quotes nothing: they would get to read it. Where it goes
+        // stands there from the start, so the domain is asked for a key at once, with nothing written yet.
         List<String> early = new java.util.concurrent.CopyOnWriteArrayList<>();
         window.desk.setWeb(where -> {
             early.add(where.getHost());
@@ -1379,16 +1434,14 @@ public class WindowTrial {
         until("opened", () -> shownText().contains("Geheim: Gr\u00fc\u00dfe aus K\u00f6ln."));
         run(window.paper.answer::fire);
         Writing sentOn = writing();
-        until("said", () -> get(sentOn.sealed::getText).startsWith("Kein OpenPGP-Schl\u00fcssel f\u00fcr: mallory@evil.example. Die Domain der Adresse wird nach einem gefragt"));
+        until("said", () -> get(sentOn.sealed::getText).startsWith("Kein OpenPGP-Schl\u00fcssel f\u00fcr: mallory@evil.example. Auch die Domain der Adresse bietet keinen an"));
+        assertTrue(early.toString(), early.contains("openpgpkey.evil.example"));
         assertEquals("Mallory <mallory@evil.example>", get(sentOn.to::getText));
         assertTrue(get(sentOn.encrypt::isSelected));
         assertFalse(get(sentOn.text::getText), get(sentOn.text::getText).contains("Geheim"));
         assertTrue(get(sentOn.status::getText), get(sentOn.status::getText).contains("Ihr Text wird deshalb nicht zitiert"));
         picture("pgp-not-quoted", sentOn);
-        assertEquals("nobody is asked before a word is written", List.of(), early);
         run(() -> sentOn.text.insertText(0, "x"));
-        until("asked now", () -> early.contains("openpgpkey.evil.example"));
-        until("said", () -> get(sentOn.sealed::getText).contains("Auch die Domain der Adresse bietet keinen an"));
         // A domain that takes its time holds nobody up: the window closes while it is still being asked.
         java.util.concurrent.CountDownLatch slow = new java.util.concurrent.CountDownLatch(1);
         window.desk.setWeb(where -> {
@@ -1540,7 +1593,7 @@ public class WindowTrial {
         idle();
         assertEquals("no without a window", 3, writings.size());
         next(dialog -> {
-            says(dialog, "kein eigener OpenPGP-Schl\u00fcssel");
+            says(dialog, "F\u00fcr erika@example.org, die Adresse, mit der Sie antworten, ist kein eigener OpenPGP-Schl\u00fcssel");
             picture("pgp-answer", dialog);
         });
         run(window.paper.answer::fire);

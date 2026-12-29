@@ -413,6 +413,10 @@ final class Desk implements AutoCloseable {
         keys.setWeb(web);
     }
 
+    List<String> unanswered(List<String> addresses) {
+        return keys.unanswered(addresses);
+    }
+
     List<Keys.Found> findKeys(List<String> addresses) {
         return keys.findKeys(addresses);
     }

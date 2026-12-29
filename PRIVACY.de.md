@@ -16,7 +16,7 @@ Jede dieser Verbindungen ist mit TLS verschlüsselt. Wie bei jeder Verbindung si
 
 - **Ihr Mailserver**, den Sie im Konto eintragen: Er bekommt Benutzername und Kennwort zur Anmeldung, die Mails, die Sie senden, Kopien und Entwürfe, die dort abgelegt werden, und was Sie mit Mails tun, etwa lesen, markieren, verschieben oder löschen. Für den Umgang damit gilt die Datenschutzerklärung Ihres Anbieters.
 - **Die Domain Ihrer E-Mail-Adresse**, wenn Sie ein Konto oder den Versand einrichten: Die App fragt dort, welche Mailserver dazugehören. Übertragen wird nur der Name der Domain, nicht Ihre Adresse.
-- **Die Domain eines Empfängers**, nur wenn Sie OpenPGP nutzen, eine verschlüsselte Mail schreiben und zu der Adresse noch kein Schlüssel vorliegt: Die App fragt dort nach dem öffentlichen Schlüssel (Web Key Directory). Dabei erfährt diese Domain, nach welcher ihrer Adressen gefragt wird.
+- **Die Domain eines Empfängers**, nur wenn Sie OpenPGP nutzen, eine verschlüsselte Mail schreiben oder beantworten und zu der Adresse noch kein Schlüssel vorliegt: Die App fragt dort nach dem öffentlichen Schlüssel (Web Key Directory). Dabei erfährt diese Domain, nach welcher ihrer Adressen gefragt wird.
 
 Die Namen dieser Server löst Ihr Gerät wie üblich über den DNS-Dienst Ihres Netzes auf. Bilder und andere Inhalte, auf die eine Mail im Netz verweist, lädt die App nie. Ein Link öffnet sich erst nach einer Rückfrage in Ihrem Browser.
 

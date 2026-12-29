@@ -310,12 +310,13 @@
     <string name="seal_unknown_key">Signiert mit einem Schlüssel, der hier nicht bekannt ist (%1$s). Über den Absender sagt das nichts.</string>
     <string name="seal_unchecked">Signiert (OpenPGP). Geprüft wurde das nicht: Hier sind keine Schlüssel eingerichtet.</string>
     <string name="seal_answer_title">Diese Mail kam verschlüsselt</string>
-    <string name="seal_answer_words">Für die Adresse, mit der Sie antworten, ist kein eigener OpenPGP-Schlüssel eingerichtet: Was Sie jetzt schreiben, geht für jeden Server auf dem Weg lesbar hinaus. Deshalb wird der Text dieser Mail nicht zitiert und nichts daraus angehängt.</string>
+    <string name="seal_answer_words">Für %1$s, die Adresse, mit der Sie antworten, ist kein eigener OpenPGP-Schlüssel eingerichtet: Was Sie jetzt schreiben, geht für jeden Server auf dem Weg lesbar hinaus. Deshalb wird der Text dieser Mail nicht zitiert und nichts daraus angehängt.</string>
+    <string name="seal_answer_keys">Schlüssel einrichten …</string>
     <string name="seal_answer_yes">Unverschlüsselt schreiben</string>
     <string name="write_sign">Signieren</string>
     <string name="write_encrypt">Verschlüsseln</string>
     <string name="write_nokey">Kein OpenPGP-Schlüssel für: %1$s. Auch die Domain der Adresse bietet keinen an. So wird die Mail nicht gesendet. Öffentlichen Schlüssel unter Menü, „OpenPGP-Schlüssel …“ einlesen oder Verschlüsselung abschalten.</string>
-    <string name="write_nokey_later">Kein OpenPGP-Schlüssel für: %1$s. Die Domain der Adresse wird nach einem gefragt, sobald Sie etwas schreiben.</string>
+    <string name="write_nokey_unreached">Kein OpenPGP-Schlüssel für: %1$s. Die Domain der Adresse war nicht zu erreichen; nach einer Minute wird sie wieder gefragt. So wird die Mail nicht gesendet.</string>
     <string name="write_key_found">Schlüssel für %1$s bei %2$s abgeholt und aufgenommen. Fingerabdruck: %3$s</string>
     <string name="write_nokey_own">Für %1$s ist kein eigener OpenPGP-Schlüssel nutzbar: Er fehlt, ist abgelaufen, oder sein Kennwort stimmt nicht mehr. Siehe Menü, „OpenPGP-Schlüssel …“.</string>
     <string name="write_bcc_encrypted">Eine Mail mit Blindkopie wird nicht verschlüsselt gesendet: Die Schlüssel, an die verschlüsselt wird, würden verraten, wer eine bekommt.</string>
