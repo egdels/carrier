@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carrier: e-mail for your own server</title>
+<meta name="description" content="Free, open-source e-mail client for Android, macOS, Windows and Linux. Speaks directly to your IMAP server, keeps mail encrypted on your device, with OpenPGP built in. No account, ads or trackers.">
+<link rel="canonical" href="https://egdels.github.io/carrier/">
+<link rel="alternate" hreflang="en" href="https://egdels.github.io/carrier/">
+<link rel="alternate" hreflang="de" href="https://egdels.github.io/carrier/index_de.html">
+<link rel="alternate" hreflang="x-default" href="https://egdels.github.io/carrier/">
+<link rel="icon" href="img/icon.png">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://egdels.github.io/carrier/">
+<meta property="og:title" content="Carrier: e-mail for your own server">
+<meta property="og:description" content="Free, open-source e-mail client for Android, macOS, Windows and Linux. Speaks directly to your IMAP server, keeps mail encrypted on your device, with OpenPGP built in. No account, ads or trackers.">
+<meta property="og:image" content="https://egdels.github.io/carrier/img/social-en.png">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="band top"><div class="in">
+<nav><a class="name" href="index.html"><img src="img/icon.png" alt="" width="180" height="180">Carrier</a><a href="#mailbox">Your mailbox</a><a href="#get">Download</a><a href="https://github.com/egdels/carrier">GitHub</a><a href="index_de.html" hreflang="de" lang="de">Deutsch</a></nav>
+<div class="hero">
+<div>
+<h1>E-mail for your own server.</h1>
+<p>Carrier connects your device directly to your mailbox: fast, encrypted, and wary of what strangers send. For Android, macOS, Windows and Linux.</p>
+<div class="go"><a class="main" href="#get">Download</a><a href="https://github.com/egdels/carrier">Source code</a></div>
+</div>
+<div>
+<div class="mail">
+<h2>Your account has been locked</h2>
+<p class="from">From: <b>Your Bank</b> &lt;x@evil.example&gt;</p>
+<p>Dear customer,</p>
+<p>please confirm your details today:<br><button type="button" class="bad">www.bank.example</button></p>
+<p>Otherwise we will have to close your account.</p>
+<dialog class="ask" aria-labelledby="ask">
+<h3 id="ask">Open link?</h3>
+<p>The link leads to:</p>
+<p class="to">http://evil.example/login</p>
+<p class="care">Careful: the text says “www.bank.example”, but the link leads to evil.example.</p>
+<div><button type="button" class="stay" autofocus>Cancel</button><button type="button" class="open">Open in the browser</button></div>
+</dialog>
+</div>
+<p class="say" role="status" data-seen="That is what Carrier shows before any link opens." data-stay="Good choice. The sender learns nothing of it, not even that you have read the letter." data-open="Here the link leads nowhere. In the app your browser would open now.">Try it: tap the link in this letter.</p>
+</div>
+</div>
+</div></header>
+<main>
+<section class="band"><div class="in">
+<h2>All your mail in one window</h2>
+<p class="lead">Several accounts, one inbox. All folders are on your device, so you read and search them without a network too.</p>
+<img class="shot" src="img/desktop-en.webp" alt="Carrier on a computer: folders on the left, the common inbox in the middle, an opened letter on the right" width="1180" height="760">
+<div class="three"><div><h3>Search while typing</h3><p>Finds parts of words in all folders, with or without accents: koln finds Köln.</p></div><div><h3>Sort your way</h3><p>By date, sender, subject or size. An answer stands with the letter it answers.</p></div><div><h3>Write in peace</h3><p>Drafts are kept as you type. Several sender addresses and a signature for each account.</p></div></div>
+</div></section>
+<section class="band paper"><div class="in learn">
+<div class="phones"><img src="img/phone6-en.webp" alt="A letter that came encrypted, with its verified signature" width="600" height="1333"><img src="img/phone3-en.webp" alt="Searching: three letters from two accounts" width="600" height="1333"></div>
+<div>
+<h2>Every letter counts as suspicious</h2>
+<dl><dt>Read behind closed doors</dt><dd>A process of its own takes each letter apart. On Android and macOS it has no access to the network, your files or your keys.</dd><dt>Nothing is loaded</dt><dd>No scripts and no pictures from the internet. Senders do not learn whether you have read their mail.</dd><dt>OpenPGP built in</dt><dd>Sign, encrypt and verify without another program. If a recipient’s domain offers their key, Carrier finds it.</dd><dt>Encrypted everywhere</dt><dd>TLS 1.2 or 1.3 from the first byte to the server, AES-256 on your device.</dd></dl>
+</div>
+</div></section>
+<section class="band" id="mailbox"><div class="in">
+<h2>Does Carrier suit your mailbox?</h2>
+<p class="lead">It needs IMAP on port 993 and sending on port 465, both with TLS, and a login with user name and password.</p>
+<div class="scroll"><table>
+<thead><tr><th scope="col">Mailbox</th><th scope="col">Works?</th><th scope="col">What to know</th></tr></thead>
+<tbody><tr><th scope="row">Your own server</th><td>Yes</td><td>You can accept a certificate of your own by its fingerprint.</td></tr><tr><th scope="row">Providers with IMAP and port 465</th><td>Should work</td><td>Carrier often finds the servers from your address. Some providers want IMAP to be switched on first.</td></tr><tr><th scope="row">Gmail</th><td>Not tried</td><td>Would need an app password; signing in through Google’s page is not supported.</td></tr><tr><th scope="row">Outlook.com, Hotmail, Microsoft 365</th><td>No</td><td>Microsoft demands a kind of login that Carrier leaves out on purpose.</td></tr></tbody>
+</table></div>
+</div></section>
+<section class="band deep"><div class="in">
+<h2>Nobody in between</h2>
+<p>Carrier speaks to your mail server and to no server of ours: there is none. No statistics, no crash reports, no advertising.</p>
+<p><a href="https://github.com/egdels/carrier/blob/main/PRIVACY.en.md">Read the privacy policy</a></p>
+</div></section>
+<section class="band" id="get"><div class="in">
+<h2>Download Carrier</h2>
+<p class="lead">Free of charge. In English and German.</p>
+<div class="get">
+<div><h3>Android 14 and newer</h3><ul>
+<li><a href="https://github.com/egdels/carrier/releases">APK from GitHub</a></li>
+</ul></div>
+<div><h3>Computer</h3><ul>
+<li><a href="https://github.com/egdels/carrier/releases">macOS, Apple silicon and Intel (.dmg)</a></li><li><a href="https://github.com/egdels/carrier/releases">Windows (.msi)</a></li><li><a href="https://github.com/egdels/carrier/releases">Linux, x86-64 and ARM (.deb)</a></li>
+</ul></div>
+</div>
+<p class="note">So far there are only previews (“rc”), all on one page; take the topmost one. The packages for the computer are not signed with a purchased certificate, so Windows and macOS ask before the first start. Carrier has not been tried on real Windows and Linux computers yet; reports are welcome. There it shows letters as text only for now, because the closed-off process does not exist there yet.</p>
+</div></section>
+</main>
+<footer class="band"><div class="in">
+<ul><li><a href="https://github.com/egdels/carrier/issues">Report a problem</a></li><li><a href="https://github.com/egdels/carrier/blob/main/SECURITY-CONCEPT.md">Security concept</a></li><li><a href="https://github.com/egdels/carrier/blob/main/PRIVACY.en.md">Privacy</a></li><li><a href="https://github.com/egdels/carrier/blob/main/THIRD-PARTY-NOTICES.md">Licence notices</a></li></ul>
+<p>Carrier is free software under the GNU GPL v3, named after the carrier pigeon. People and letters in the pictures are invented. This page sets no cookies and loads nothing from other sites.</p>
+</div></footer>
+<script src="mail.js"></script>
+</body>
+</html>
