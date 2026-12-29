@@ -631,6 +631,25 @@ public class WindowTrial {
         run(() -> window.dark(false));
     }
 
+    /** Opened from a menu, a window comes after the menu has closed: else Windows puts the main window before it. */
+    @Test
+    public void aWindowOpenedFromAMenuWaitsForTheMenu() {
+        Stage opened = get(() -> {
+            Stage made = new Stage();
+            made.setScene(new Scene(new javafx.scene.layout.Pane(), 200, 100));
+            Window.inFront(made, true);
+            assertFalse("the menu is still there", made.isShowing());
+            return made;
+        });
+        assertTrue(get(opened::isShowing));
+        run(() -> {
+            Window.inFront(opened, false);
+            opened.close();
+        });
+        run(() -> { });
+        assertFalse("what was closed stays closed", get(opened::isShowing));
+    }
+
     @Test
     public void linksAskAndAttachmentsAreMarked() throws Exception {
         shutIn();

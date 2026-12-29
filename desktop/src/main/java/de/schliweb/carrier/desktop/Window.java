@@ -117,7 +117,7 @@ final class Window {
     Dialogs dialogs;
     /** For the windows letters are written in; the tests answer in their place. */
     java.util.function.Function<Stage, Dialogs> dialogsFor = Dialogs::new;
-    java.util.function.Consumer<Writing> showWriting = writing -> writing.stage.show();
+    java.util.function.Consumer<Writing> showWriting = writing -> inFront(writing.stage, true);
     /** The tests look at it. */
     java.util.function.Consumer<String> browser = Window::browse;
     Desk desk;
@@ -709,6 +709,25 @@ final class Window {
             });
             accounts.getItems().addAll(new javafx.scene.control.SeparatorMenuItem(), more);
         }
+    }
+
+    /**
+     * Once the menu it was chosen from has closed: on Windows that puts the window the menu stands in to the front
+     * again, before whatever was opened meanwhile.
+     *
+     * @param isNew it is not shown yet; one that is not new may have been closed until then, and stays so
+     */
+    static void inFront(Stage stage, boolean isNew) {
+        Platform.runLater(() -> {
+            if (isNew) {
+                stage.show();
+            } else if (!stage.isShowing()) {
+                return;
+            }
+            stage.setIconified(false);
+            stage.toFront();
+            stage.requestFocus();
+        });
     }
 
     /** Its picture for the title bar. A Mac shows none there, and would show it in the Dock in place of the window. */
@@ -1867,7 +1886,7 @@ final class Window {
 
     private void goOn(Collector collector, Unsent which) {
         if (open.containsKey(which.key())) {
-            open.get(which.key()).writing().stage.toFront();
+            inFront(open.get(which.key()).writing().stage, false);
             forget(which);
             return;
         }
@@ -1920,7 +1939,7 @@ final class Window {
         boolean isAnswer = kind == Paper.Answer.SENDER || kind == Paper.Answer.ALL;
         Writing other = open.values().stream().filter(one -> isResumed && one.replaced().equals(spot)).map(Open::writing).findFirst().orElse(null);
         if (other != null) {
-            other.stage.toFront(); // two would replace each other
+            inFront(other.stage, false); // two would replace each other
             return;
         }
         // What was protected on its way here must not go out readable. With a key of one's own for the address
