@@ -15,6 +15,8 @@ import javafx.stage.Popup;
 final class Suggest {
     private static final int MOST = 8;
     private static final double ROW = 26;
+    /** The line around the list and the room within it, as in style.css. */
+    private static final double EDGE = 3;
 
     private static double row() {
         return Math.ceil(ROW * Window.type / Window.USUAL);
@@ -113,10 +115,15 @@ final class Suggest {
             return;
         }
         list.getSelectionModel().clearSelection();
-        list.setPrefSize(Math.max(320, field.getWidth()), found.size() * row() + 4);
+        list.setPrefSize(Math.max(320, field.getWidth()), found.size() * row() + 2 * EDGE);
         if (field.getScene().getWindow().isShowing()) {
             Bounds at = field.localToScreen(field.getBoundsInLocal());
             popup.show(field, at.getMinX(), at.getMaxY() + 1);
+            // It has a scene of its own: it takes over the style sheet from the window, but not that it is dark.
+            list.getStyleClass().remove("dark");
+            if (field.getScene().getRoot().getStyleClass().contains("dark")) {
+                list.getStyleClass().add("dark");
+            }
         }
     }
 

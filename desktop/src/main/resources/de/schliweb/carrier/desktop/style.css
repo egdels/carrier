@@ -116,8 +116,12 @@
 .writing, .writing .content { -fx-background-color: -paper; -fx-background-insets: 0; -fx-background-radius: 0; }
 .writing .content { -fx-padding: 1em 1.23em 1.23em 1.23em; }
 .writing { -fx-font-size: 1.077em; -fx-text-fill: -ink; -fx-border-color: -hair transparent -hair transparent; }
-.suggest { -fx-border-color: -line; -fx-border-radius: 6; -fx-background-radius: 6; -fx-background-color: -fx-control-inner-background; }
+.root .suggest { -fx-border-color: -line; -fx-border-width: 1; -fx-border-radius: 6; -fx-background-radius: 6; -fx-padding: 2;
+    -fx-background-color: -paper; -fx-background-insets: 0; }
 .suggest .list-cell { -fx-padding: 4 8 4 8; }
+.suggest .list-cell:filled:hover { -fx-background-color: -note; }
+/* The keyboard stays in the field above, but it is here that it chooses. */
+.suggest .list-cell:filled:selected { -fx-background-color: -mark; -fx-text-fill: -on-mark; }
 
 /* Questions. */
 .dialog-pane { -fx-background-color: -screen; -fx-padding: 0.46em; }
