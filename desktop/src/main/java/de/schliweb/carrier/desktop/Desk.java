@@ -336,6 +336,16 @@ final class Desk implements AutoCloseable {
         return drafts;
     }
 
+    /** In which order the lists are shown. */
+    de.schliweb.carrier.core.Order order() {
+        return de.schliweb.carrier.core.Order.of(settings.getProperty("order"));
+    }
+
+    synchronized void setOrder(de.schliweb.carrier.core.Order order) throws IOException {
+        settings.setProperty("order", order.name().toLowerCase(java.util.Locale.ROOT));
+        Files.write(folder.resolve("settings.properties"), settings);
+    }
+
     /** Whether notices of the system may say who wrote and about what: they are kept there unencrypted. */
     boolean tellsMore() {
         return settings.getProperty("notices.more", "").equals("yes");

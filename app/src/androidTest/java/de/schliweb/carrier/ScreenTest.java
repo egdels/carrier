@@ -732,6 +732,64 @@ public class ScreenTest {
         by.runOnMainSync(() -> Asking.last().getWindow().getDecorView().findViewWithTag(tag).performClick());
     }
 
+    /** The list is shown in the order chosen in the menu, and that is kept. */
+    @Test
+    public void theListIsShownInTheOrderChosen() throws Exception {
+        try (Post other = new Post()) {
+            java.time.Instant now = java.time.Instant.now();
+            other.put("INBOX", "From: Zoe <zoe@example.org>\nSubject: Re: Angebot\n\nx", "", now.minusSeconds(300));
+            other.put("INBOX", "From: anna <anna@example.org>\nSubject: zebra\n\nx", "", now.minusSeconds(200));
+            other.put("INBOX", "From: bernd@example.org\nSubject: Angebot\n\nx", "", now.minusSeconds(100));
+            Carrier.desk(app).put(new Account(Desk.newId(), "Verein", "localhost", other.port(), Post.USER, other.fingerprint()), Post.PASSWORD);
+            start();
+            until("listed", () -> rows() == 3);
+            ListView list = (ListView) view0("list");
+            java.util.function.Supplier<List<String>> subjects = () -> onMain(() -> {
+                List<String> all = new java.util.ArrayList<>();
+                for (int i = 0; i < list.getAdapter().getCount(); i++) {
+                    all.add(((Entry) list.getAdapter().getItem(i)).subject());
+                }
+                return all;
+            });
+            assertEquals(List.of("Angebot", "zebra", "Re: Angebot"), subjects.get());
+            int[] names = {R.string.order_oldest, R.string.order_sender, R.string.order_subject};
+            List<List<String>> expected = List.of(List.of("Re: Angebot", "zebra", "Angebot"), List.of("zebra", "Angebot", "Re: Angebot"),
+                    List.of("Angebot", "Re: Angebot", "zebra"));
+            for (int n = 0; n < names.length; n++) {
+                for (int name : new int[] {R.string.order_menu, names[n]}) {
+                    if (name == R.string.order_menu) {
+                        click("menu");
+                    }
+                    until("asked", () -> Asking.last() != null && Asking.last().isShowing() && Asking.last().getListView() != null
+                            && has(Asking.last().getListView(), app.getString(name)));
+                    by.runOnMainSync(() -> {
+                        ListView items = Asking.last().getListView();
+                        for (int i = 0; i < items.getCount(); i++) {
+                            if (app.getString(name).equals(items.getItemAtPosition(i).toString())) {
+                                items.performItemClick(null, i, i);
+                            }
+                        }
+                    });
+                }
+                List<String> wanted = expected.get(n);
+                until("in order " + n + ": " + subjects.get(), () -> subjects.get().equals(wanted));
+            }
+            assertEquals("kept", de.schliweb.carrier.core.Order.SUBJECT, Carrier.order(app));
+            Carrier.setOrder(app, de.schliweb.carrier.core.Order.NEWEST);
+        }
+    }
+
+    private boolean has(ListView items, String name) {
+        return onMain(() -> {
+            for (int i = 0; i < items.getCount(); i++) {
+                if (name.equals(items.getItemAtPosition(i).toString())) {
+                    return true;
+                }
+            }
+            return false;
+        });
+    }
+
     /** Who has several mailboxes sees what has come in one list, and each letter stays what it is in its own. */
     @Test
     public void theInboxesOfAllAccountsAreOneList() throws Exception {

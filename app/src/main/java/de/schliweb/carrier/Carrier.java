@@ -176,6 +176,19 @@ final class Carrier {
         }
     }
 
+    /** In which order the lists are shown. */
+    static de.schliweb.carrier.core.Order order(Context context) {
+        try {
+            return de.schliweb.carrier.core.Order.of(setting(context, "order"));
+        } catch (IOException | RuntimeException e) {
+            return de.schliweb.carrier.core.Order.NEWEST;
+        }
+    }
+
+    static void setOrder(Context context, de.schliweb.carrier.core.Order order) throws IOException {
+        set(context, "order", order.name().toLowerCase(java.util.Locale.ROOT));
+    }
+
     /** Pictures of the screen may show letters, and so may the overview of the apps. Not unless the user says so. */
     static boolean isShowable(Context context) {
         try {

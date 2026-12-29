@@ -40,6 +40,10 @@
 .top { -fx-padding: 0.92em 0.92em 0.62em 0.92em; }
 .middle { -fx-padding: 0 0.62em 0.62em 0.62em; }
 .above { -fx-padding: 0.31em 0.15em 0.62em 0.62em; }
+/* The order of the list: two arrows say what it is, a third one would only take room from the folder's name. */
+#order > .label { -fx-padding: 0.46em 0.6em; }
+#order > .arrow-button { -fx-padding: 0; }
+#order > .arrow-button > .arrow { -fx-padding: 0; -fx-shape: null; -fx-background-color: transparent; }
 .status { -fx-padding: 0.31em 1em 0.46em 1em; }
 .bar { -fx-background-color: -bar; -fx-background-radius: 8; -fx-background-insets: 0 0.92em 0.46em 0.92em;
     -fx-padding: 0.62em 1.85em 1.08em 1.85em; }

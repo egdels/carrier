@@ -19,6 +19,13 @@
     <string name="account_remove">Remove account</string>
     <string name="account_remove_yes">Remove from this device</string>
     <string name="account_remove_words">Remove “%1$s” with its password and the letters on this device? On the server everything stays as it is.</string>
+    <string name="order_menu">Sort …</string>
+    <string name="order_title">Order of the lists</string>
+    <string name="order_newest">Newest first</string>
+    <string name="order_oldest">Oldest first</string>
+    <string name="order_sender">By sender</string>
+    <string name="order_subject">By subject</string>
+    <string name="order_largest">Largest first</string>
     <string name="places_all">All inboxes</string>
     <string name="account_address">E-mail address</string>
     <string name="account_seeking">Asking %1$s for the server …</string>

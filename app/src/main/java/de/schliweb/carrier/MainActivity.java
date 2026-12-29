@@ -951,6 +951,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         String of = listed();
         List<Collector> every = desk.collectors();
         boolean isOfAll = isAll(every);
+        de.schliweb.carrier.core.Order order = Carrier.order(this);
+        java.util.Locale language = getResources().getConfiguration().getLocales().get(0);
         Carrier.SEARCH.execute(() -> {
             try {
                 Shelf shelf = collector.shelf();
@@ -971,13 +973,15 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                                 : inbox == null ? List.of() : one.shelf().list(inbox.number());
                         its.forEach(entry -> both.add(new Object[] {entry, one}));
                     }
-                    both.sort(java.util.Comparator.comparingLong((Object[] pair) -> ((Entry) pair[0]).arrived()).reversed());
-                    found = both.stream().map(pair -> (Entry) pair[0]).toList();
-                    owners = both.stream().map(pair -> (Collector) pair[1]).toList();
+                    List<Object[]> inOrder = order.sorted(both, pair -> (Entry) pair[0], language);
+                    found = inOrder.stream().map(pair -> (Entry) pair[0]).toList();
+                    owners = inOrder.stream().map(pair -> (Collector) pair[1]).toList();
                     heading = getString(R.string.places_all);
                     unread = count;
                 } else {
-                    found = !terms.isEmpty() ? shelf.find(terms, () -> wanted.get() != mine) : in == null ? List.of() : shelf.list(in.number());
+                    List<Entry> its = !terms.isEmpty() ? shelf.find(terms, () -> wanted.get() != mine) : in == null ? List.of() : shelf.list(in.number());
+                    // each folder is kept newest first; another order is made here, for what is shown
+                    found = order == de.schliweb.carrier.core.Order.NEWEST ? its : order.sorted(its, java.util.function.Function.identity(), language);
                     heading = in == null ? collector.account().name() : Ui.name(this, in);
                     unread = in == null ? 0 : shelf.unread(in.number());
                 }
@@ -1116,6 +1120,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
             Account its = shown.account();
             names.add(getString(R.string.menu_account, its.name()));
             does.add(() -> accountMenu(its));
+            names.add(getString(R.string.order_menu));
+            does.add(this::askOrder);
         }
         names.add(getString(R.string.account_new_menu));
         does.add(() -> showForm(null, null));
@@ -1128,6 +1134,26 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         names.add(getString(R.string.about_menu));
         does.add(this::about);
         new Asking(this).setItems(names.toArray(new String[0]), (dialog, which) -> does.get(which).run()).show();
+    }
+
+    /** In which order the lists are shown: chosen once, for all of them, and kept. */
+    private void askOrder() {
+        de.schliweb.carrier.core.Order[] all = de.schliweb.carrier.core.Order.values();
+        int[] names = {R.string.order_newest, R.string.order_oldest, R.string.order_sender, R.string.order_subject, R.string.order_largest};
+        String[] shown = new String[all.length];
+        for (int i = 0; i < all.length; i++) {
+            shown[i] = getString(names[i]);
+        }
+        new Asking(this).setTitle(R.string.order_title).setSingleChoiceItems(shown, Carrier.order(this).ordinal(), (dialog, which) -> {
+            try {
+                Carrier.setOrder(this, all[which]);
+            } catch (IOException e) {
+                fail(Ui.why(e));
+            }
+            dialog.dismiss();
+            filledOf = ""; // another order begins at its top
+            reload();
+        }).show();
     }
 
     /** What this is, in which version, what it does with the letters, and under which licence it may be passed on. */

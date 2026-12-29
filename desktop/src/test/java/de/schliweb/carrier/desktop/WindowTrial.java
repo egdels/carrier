@@ -1084,6 +1084,44 @@ public class WindowTrial {
         }
     }
 
+    /** The list is shown in the order chosen above it, and that is kept. */
+    @Test
+    public void theListIsShownInTheOrderChosen() throws Exception {
+        Instant now = Instant.now();
+        post.put("INBOX", "From: Zoe <zoe@example.org>\nSubject: Re: Angebot\n\n" + "x".repeat(500), "", now.minusSeconds(400));
+        post.put("INBOX", "From: \"Ärger, Anton\" <anton@example.org>\nSubject: zebra\n\nx", "", now.minusSeconds(300));
+        post.put("INBOX", "From: bernd@example.org\nSubject: Angebot\n\n" + "x".repeat(9000), "", now.minusSeconds(200));
+        post.put("INBOX", "From: anna <anna@example.org>\nSubject: Österreich\n\nx", "", now.minusSeconds(100));
+        withAccount();
+        java.util.function.Supplier<List<String>> subjects = () -> get(() -> window.list.getItems().stream().map(one -> one.entry().subject()).toList());
+        until("listed", () -> subjects.get().size() == 4);
+        assertEquals(List.of("Österreich", "Angebot", "zebra", "Re: Angebot"), subjects.get());
+        assertEquals(5, (int) get(() -> window.order.getItems().size()));
+        run(() -> window.order.getItems().get(2).fire());
+        until("by sender", () -> subjects.get().equals(List.of("Österreich", "zebra", "Angebot", "Re: Angebot")));
+        picture("order");
+        run(() -> window.order.getItems().get(3).fire());
+        until("by subject", () -> subjects.get().equals(List.of("Angebot", "Re: Angebot", "Österreich", "zebra")));
+        run(() -> window.order.getItems().get(4).fire());
+        until("the largest first", () -> subjects.get().equals(List.of("Angebot", "Re: Angebot", "Österreich", "zebra")));
+        run(() -> window.order.getItems().get(1).fire());
+        until("the oldest first", () -> subjects.get().equals(List.of("Re: Angebot", "zebra", "Angebot", "Österreich")));
+        // a new letter comes where it belongs in this order, and the search keeps to it
+        post.put("INBOX", "From: c@example.org\nSubject: Neu\n\nx", "", Instant.now());
+        run(() -> window.desk.refresh());
+        until("at the end", () -> subjects.get().size() == 5 && subjects.get().get(4).equals("Neu"));
+        run(() -> window.search.setText("angebot"));
+        until("found", () -> subjects.get().equals(List.of("Re: Angebot", "Angebot")));
+        run(() -> window.search.setText(""));
+        idle();
+        start(); // kept
+        upToDate();
+        until("as before", () -> subjects.get().size() == 5 && subjects.get().get(4).equals("Neu"));
+        assertTrue(get(() -> ((javafx.scene.control.RadioMenuItem) window.order.getItems().get(1)).isSelected()));
+        String kept = java.nio.file.Files.readString(data.resolve("settings.properties"));
+        assertTrue(kept, kept.contains("order=oldest"));
+    }
+
     private static String resource(String name) throws Exception {
         try (var in = WindowTrial.class.getResourceAsStream("/" + name)) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);

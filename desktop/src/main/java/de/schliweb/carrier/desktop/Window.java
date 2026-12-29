@@ -292,7 +292,25 @@ final class Window {
         HBox.setHgrow(count, Priority.ALWAYS);
         remove.setMinWidth(Region.USE_PREF_SIZE);
         move.setMinWidth(Region.USE_PREF_SIZE);
-        HBox above = new HBox(6, count, remove, move);
+        order.setId("order");
+        order.setMinWidth(Region.USE_PREF_SIZE);
+        order.setAccessibleText(text("order"));
+        order.setTooltip(new javafx.scene.control.Tooltip(text("order")));
+        javafx.scene.control.ToggleGroup orders = new javafx.scene.control.ToggleGroup();
+        for (de.schliweb.carrier.core.Order one : de.schliweb.carrier.core.Order.values()) {
+            javafx.scene.control.RadioMenuItem item = new javafx.scene.control.RadioMenuItem(switch (one) {
+                case NEWEST -> text("order.newest");
+                case OLDEST -> text("order.oldest");
+                case SENDER -> text("order.sender");
+                case SUBJECT -> text("order.subject");
+                case LARGEST -> text("order.largest");
+            });
+            item.setToggleGroup(orders);
+            item.setUserData(one);
+            item.setOnAction(e -> setOrder(one));
+            order.getItems().add(item);
+        }
+        HBox above = new HBox(6, count, order, remove, move);
         above.setAlignment(Pos.CENTER_LEFT);
         above.getStyleClass().add("above");
         fillTargets();
@@ -481,6 +499,8 @@ final class Window {
                 return;
             }
             desk = made;
+            ordered = made.order();
+            order.getItems().forEach(item -> ((javafx.scene.control.RadioMenuItem) item).setSelected(item.getUserData() == ordered));
             setType(made.type());
             double[] size = made.size();
             if (size != null && !stage.isMaximized() && !stage.isFullScreen()) {
@@ -1044,7 +1064,25 @@ final class Window {
                 }
             }
         }
-        return new Listed(items);
+        // each folder is kept newest first; another order is made here, for what is shown
+        return new Listed(ordered == de.schliweb.carrier.core.Order.NEWEST ? items : ordered.sorted(items, Item::entry, java.util.Locale.getDefault()));
+    }
+
+    /** The order of the lists; chosen above the list and kept. */
+    final javafx.scene.control.MenuButton order = new javafx.scene.control.MenuButton("\u2191\u2193"); // narrow: the name of the folder needs the room
+    private volatile de.schliweb.carrier.core.Order ordered = de.schliweb.carrier.core.Order.NEWEST; // read where lists are made
+
+    void setOrder(de.schliweb.carrier.core.Order wanted) {
+        ordered = wanted;
+        order.getItems().forEach(item -> ((javafx.scene.control.RadioMenuItem) item).setSelected(item.getUserData() == wanted));
+        Desk now = desk;
+        if (now != null) {
+            work(lists, () -> {
+                now.setOrder(wanted);
+                return null;
+            }, (nothing, problem) -> { });
+        }
+        fillList(true);
     }
 
     /** How often the list was filled. For the tests. */

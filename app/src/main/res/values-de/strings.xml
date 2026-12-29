@@ -18,6 +18,13 @@
     <string name="account_remove">Konto entfernen</string>
     <string name="account_remove_yes">Von diesem Gerät entfernen</string>
     <string name="account_remove_words">„%1$s“ mit dem Kennwort und den Mails auf diesem Gerät entfernen? Auf dem Server bleibt alles, wie es ist.</string>
+    <string name="order_menu">Sortieren …</string>
+    <string name="order_title">Reihenfolge der Listen</string>
+    <string name="order_newest">Neueste zuerst</string>
+    <string name="order_oldest">Älteste zuerst</string>
+    <string name="order_sender">Nach Absender</string>
+    <string name="order_subject">Nach Betreff</string>
+    <string name="order_largest">Größte zuerst</string>
     <string name="places_all">Alle Posteingänge</string>
     <string name="account_address">E-Mail-Adresse</string>
     <string name="account_seeking">Frage %1$s nach dem Server …</string>
