@@ -1,4 +1,4 @@
-Ja.# Datenschutzerklärung
+# Datenschutzerklärung
 
 *Carrier für Android, macOS, Windows und Linux. Gültig ab 29. Dezember 2026. Auf Android zeigt die App diesen Text unter Über Carrier.*
 
