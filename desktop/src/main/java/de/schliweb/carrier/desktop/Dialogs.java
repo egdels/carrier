@@ -436,6 +436,7 @@ class Dialogs {
                 if (user.getText().isBlank()) {
                     user.setText(found.user());
                 }
+                return true;
             });
         }
         VBox box = new VBox(12);
@@ -507,7 +508,7 @@ class Dialogs {
      * they are still wanted, and only once for an address.
      */
     private static void seek(TextField address, java.util.function.BooleanSupplier isWanted, boolean isEmpty, Label said, AtomicBoolean isGone,
-            java.util.function.Consumer<Setup.Found> fill) {
+            java.util.function.Predicate<Setup.Found> fill) {
         String[] asked = {""};
         Runnable seek = () -> {
             String whose = address.getText().strip();
@@ -528,8 +529,8 @@ class Dialogs {
                         tell(said, found == null && isEmpty ? text("account.found.none", domain) : "", false);
                         return;
                     }
-                    fill.accept(found);
-                    tell(said, text(found.isSaid() ? "account.found.said" : "account.found.usual", domain), false);
+                    boolean isTaken = fill.test(found);
+                    tell(said, isTaken ? text(found.isSaid() ? "account.found.said" : "account.found.usual", domain) : "", false);
                 });
             }, "setup");
             thread.setDaemon(true);
@@ -642,12 +643,16 @@ class Dialogs {
         dialog.getDialogPane().setContent(box);
         Button connect = (Button) dialog.getDialogPane().lookupButton(ok);
         AtomicBoolean isGone = new AtomicBoolean();
-        if (before == null) { // as long as the guess stands there, what the domain says is better
+        // As long as the guess stands there, what the domain says is better; but only for its own server: who reads
+        // from another one, chosen by hand, sends over that one too.
+        if (before == null) {
             seek(address, () -> host.getText().strip().equals(guessed), false, said, isGone, found -> {
-                if (!found.sendHost().isEmpty()) {
-                    host.setText(found.sendHost());
-                    port.setText(String.valueOf(found.sendPort()));
+                if (found.sendHost().isEmpty() || !found.host().equalsIgnoreCase(account.host())) {
+                    return false;
                 }
+                host.setText(found.sendHost());
+                port.setText(String.valueOf(found.sendPort()));
+                return true;
             });
         }
         Sending[] result = {null};

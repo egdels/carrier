@@ -445,7 +445,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
      * they are still wanted, and only once for an address.
      */
     private void seek(EditText address, java.util.function.BooleanSupplier isWanted, boolean isEmpty, TextView said,
-            java.util.function.Consumer<Setup.Found> fill) {
+            java.util.function.Predicate<Setup.Found> fill) {
         String[] asked = {""};
         Runnable seek = () -> {
             String whose = address.getText().toString().trim();
@@ -466,8 +466,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                         said.setText(found == null && isEmpty ? getString(R.string.account_found_none, domain) : "");
                         return;
                     }
-                    fill.accept(found);
-                    said.setText(getString(found.isSaid() ? R.string.account_found_said : R.string.account_found_usual, domain));
+                    boolean isTaken = fill.test(found);
+                    said.setText(isTaken ? getString(found.isSaid() ? R.string.account_found_said : R.string.account_found_usual, domain) : "");
                 });
             });
         };
@@ -547,6 +547,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
                 if (user.getText().toString().trim().isEmpty()) {
                     user.setText(found.user());
                 }
+                return true;
             });
         }
         Button connect = Ui.filled(this, getString(R.string.account_connect));
@@ -2575,12 +2576,16 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         TextView said = Ui.aloud(Ui.text(this, "", true));
         said.setTag("said");
         form.addView(said, Ui.wide(this, 12));
-        if (known == null) { // as long as the guess stands there, what the domain says is better
+        // As long as the guess stands there, what the domain says is better; but only for its own server: who reads
+        // from another one, chosen by hand, sends over that one too.
+        if (known == null) {
             seek(address, () -> host.getText().toString().trim().equals(its.host()), false, said, found -> {
-                if (!found.sendHost().isEmpty()) {
-                    host.setText(found.sendHost());
-                    port.setText(String.valueOf(found.sendPort()));
+                if (found.sendHost().isEmpty() || !found.host().equalsIgnoreCase(its.host())) {
+                    return false;
                 }
+                host.setText(found.sendHost());
+                port.setText(String.valueOf(found.sendPort()));
+                return true;
             });
         }
         Button check = Ui.filled(this, getString(R.string.sender_check));

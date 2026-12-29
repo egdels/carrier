@@ -727,6 +727,39 @@ public class WindowTrial {
         assertEquals("localhost", filled.account().host());
     }
 
+    /** Who reads from a server chosen by hand sends over that one, whatever the domain of the address names. */
+    @Test
+    public void aServerChosenByHandIsNotReplacedForSending() throws Exception {
+        List<String> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Dialogs.finder = address -> {
+            asked.add(address);
+            return new de.schliweb.carrier.core.Setup.Found(address.endsWith("@example.org") ? "imap.example.org" : "localhost", 993, address,
+                    "smtp.example.org", 465, true);
+        };
+        letters();
+        withAccount();
+        AtomicReference<Dialog<?>> sender = new AtomicReference<>();
+        fillers.add(dialog -> {
+            field(dialog, "address").setText("erika@example.org"); // its domain names imap.example.org, the account is at localhost
+            field(dialog, "address").getOnAction().handle(new javafx.event.ActionEvent());
+            sender.set(dialog);
+            return false;
+        });
+        run(window.write::fire);
+        until("asked", () -> sender.get() != null && asked.contains("erika@example.org"));
+        until("answered", () -> get(() -> label(sender.get(), "said").getText()).isEmpty());
+        idle();
+        assertEquals("localhost", get(() -> field(sender.get(), "host").getText()));
+        assertEquals("nothing is said of a server that is not taken", "", get(() -> label(sender.get(), "said").getText()));
+        // the domain's own server: then what it says about sending holds
+        run(() -> {
+            field(sender.get(), "address").setText("erika@example.com");
+            field(sender.get(), "address").getOnAction().handle(new javafx.event.ActionEvent());
+        });
+        until("taken", () -> get(() -> field(sender.get(), "host").getText()).equals("smtp.example.org"));
+        assertTrue(get(() -> label(sender.get(), "said").getText()).contains("example.com nennt diesen Server"));
+    }
+
     private void nextAccount(AtomicReference<Dialog<?>> to, String password) {
         fillers.add(dialog -> {
             field(dialog, "name").setText("Mein Konto");

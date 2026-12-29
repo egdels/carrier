@@ -1298,6 +1298,40 @@ public class ScreenTest {
         assertEquals(java.util.List.of("erika@nirgends.example", "erika@example.org"), asked);
     }
 
+    /** Who reads from a server chosen by hand sends over that one, whatever the domain of the address names. */
+    @Test
+    public void aServerChosenByHandIsNotReplacedForSending() throws Exception {
+        List<String> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        MainActivity.finder = address -> {
+            asked.add(address);
+            return new de.schliweb.carrier.core.Setup.Found(address.endsWith("@example.org") ? "imap.example.org" : "localhost", 993, address,
+                    "smtp.example.org", 465, true);
+        };
+        Carrier.desk(app).put(new Account(Desk.newId(), "Erika", "localhost", post.port(), Post.USER, post.fingerprint()), Post.PASSWORD);
+        start();
+        until("listed", () -> rows() == 53);
+        click("write");
+        until("asked how to send", () -> view0("check") != null);
+        // its domain names imap.example.org, the account is at localhost
+        leave("erika@example.org");
+        until("asked", () -> asked.contains("erika@example.org"));
+        until("answered", () -> text("said").isEmpty());
+        assertEquals("localhost", text("senderhost"));
+        // the domain's own server: then what it says about sending holds
+        leave("erika@example.com");
+        until("taken", () -> "smtp.example.org".equals(text("senderhost")));
+        assertEquals(app.getString(R.string.account_found_said, "example.com"), text("said"));
+    }
+
+    /** Writes the address one sends from, and goes on to the next field. */
+    private void leave(String address) {
+        by.runOnMainSync(() -> {
+            ((EditText) view0("address")).setText(address);
+            view0("address").requestFocus();
+            view0("sendername").requestFocus();
+        });
+    }
+
     private View view0(String tag) {
         return screen.findViewById(android.R.id.content).findViewWithTag(tag);
     }
