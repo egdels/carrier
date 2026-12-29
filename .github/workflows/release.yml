@@ -93,9 +93,10 @@ jobs:
             name=${GITHUB_REF_NAME#v}
             case "$name" in *-*) stage=${name#*-} ;; *) stage=final ;; esac
           fi
-          ./gradlew :core:build :pgp:build :app:lintRelease :app:assembleRelease ${stage:+"-PappStage=$stage"}
+          ./gradlew :core:build :pgp:build :app:lintRelease :app:assembleRelease :app:bundleRelease ${stage:+"-PappStage=$stage"}
           mkdir unsigned
           cp app/build/outputs/apk/release/app-release-unsigned.apk "unsigned/Carrier-$name.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "unsigned/Carrier-$name.aab" # for Google Play
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned
@@ -142,6 +143,23 @@ jobs:
             test "$found" = "$expected" || { echo "::error::Expected was: $expected"; exit 1; }
             test -f "apk/Carrier-$name.apk"
           fi
+          # The bundle for Google Play has to be the same app: the same code, byte for byte, and the same numbers.
+          python3 -I - "$found" apk/*.apk apk/*.aab <<'END'
+          import re, sys, zipfile
+          said, apk, aab = sys.argv[1:]
+          apk, aab = zipfile.ZipFile(apk), zipfile.ZipFile(aab)
+          code = lambda file, folder: {n[len(folder):]: file.read(n) for n in file.namelist() if n.startswith(folder) and n.endswith('.dex')}
+          mine = {n: data for n, data in code(apk, '').items()}
+          if not mine or code(aab, 'base/dex/') != mine or sum(n.endswith('.dex') for n in aab.namelist()) != len(mine):
+              sys.exit('::error::The code in the bundle is not that of the package')
+          manifest = aab.read('base/manifest/AndroidManifest.xml')
+          for key, name in (('name', 'package'), ('versionCode', 'versionCode'), ('versionName', 'versionName')):
+              value = re.search(r"\b" + key + r"='([^']*)'", said).group(1).encode()
+              # an attribute as the bundle writes it: its name, then its value, each with its length before it
+              if bytes([0x12, len(name)]) + name.encode() + bytes([0x1a, len(value)]) + value not in manifest:
+                  sys.exit(f'::error::The bundle has another {name} than the package')
+          print('The bundle is the same app')
+          END
       - name: Sign
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -173,6 +191,21 @@ jobs:
             fi
           done
           rm -f apk/*.idsig
+          # A bundle is signed as a .jar is. "jarsigner -verify" also lets one pass that is not signed at all, so what
+          # counts is the certificate that is found in it.
+          expected=$(tr -d '[:space:]' < "$RUNNER_TEMP/certificate.sha256")
+          for aab in apk/*.aab; do
+            jarsigner -keystore "$key" -storepass:env SIGNING_STORE_PASSWORD -keypass:env SIGNING_KEY_PASSWORD \
+              "$aab" "$SIGNING_KEY_ALIAS" > signed || { cat signed; exit 1; }
+            jarsigner -J-Duser.language=en -verify "$aab" > verified || { cat verified; exit 1; }
+            grep -q '^jar verified' verified || { cat verified; echo "::error::The bundle is not signed"; exit 1; }
+            found=$(keytool -printcert -jarfile "$aab" | sed -n 's/^.*SHA256: *//p' | tr -d ':' | tr 'A-F' 'a-f' | sort -u)
+            echo "bundle: $found"
+            if [ "$found" != "$expected" ] && { [ -n "$expected" ] || [ "$GITHUB_REF_TYPE" = tag ]; }; then
+              echo "::error::The bundle's certificate is '$found', but app/certificate.sha256 says '$expected'"
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-android

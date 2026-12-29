@@ -103,6 +103,8 @@ GitHub built the files from this repository:
     gh attestation verify <file> --repo egdels/carrier \
         --signer-workflow egdels/carrier/.github/workflows/release.yml --source-ref refs/tags/v<version>
 
+The `.aab` of a release is the same app for Google Play, signed with the same key; it cannot be installed as it is.
+
 What to do if something goes wrong with a release is in `SECURITY.md`.
 
 `-Ptrial=<folder>` puts pictures of the window there; `:core:test --tests '*measure' -Pmeasure -i` measures the search.
@@ -119,6 +121,9 @@ if `local.properties` names an Android SDK (`sdk.dir=…`), so that the desktop 
     ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
     adb shell am instrument -w de.schliweb.carrier.test/de.schliweb.carrier.CoreOnAndroid    # the core's tests and the app's
     adb shell am instrument -e demo full de.schliweb.carrier.test/de.schliweb.carrier.CoreOnAndroid   # invented letters to look at
+
+`-Pminified -PnotDebuggable` builds what is tested as a release is: without the parts of Bouncy Castle nobody calls
+(`app/shrink.pro`).
 
 `sh fastlane/shots.sh <emulator>` takes the pictures for the stores anew, in German and English; texts and pictures are
 in `fastlane/metadata/android`.
