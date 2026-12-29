@@ -26,6 +26,8 @@ final class Suggest {
     private final TextField field;
     private final Function<String, List<Address>> like;
     private final Popup popup = new Popup();
+    /** Whether the list is open. Something else for the tests, which open no windows. */
+    java.util.function.BooleanSupplier isOpen = popup::isShowing;
 
     Suggest(TextField field, Function<String, List<Address>> like) {
         this.field = field;
@@ -59,7 +61,7 @@ final class Suggest {
     }
 
     private void key(KeyEvent e) {
-        if (!popup.isShowing() || e.isShortcutDown()) {
+        if (!isOpen.getAsBoolean() || e.isShortcutDown()) {
             return;
         }
         switch (e.getCode()) {
@@ -116,14 +118,14 @@ final class Suggest {
         }
         list.getSelectionModel().clearSelection();
         list.setPrefSize(Math.max(320, field.getWidth()), found.size() * row() + 2 * EDGE);
-        if (field.getScene().getWindow().isShowing()) {
+        // It has a scene of its own: it takes over the style sheet from the window, but not that it is dark.
+        list.getStyleClass().remove("dark");
+        if (field.getScene().getRoot().getStyleClass().contains("dark")) {
+            list.getStyleClass().add("dark");
+        }
+        if (field.getScene().getWindow() != null && field.getScene().getWindow().isShowing()) {
             Bounds at = field.localToScreen(field.getBoundsInLocal());
             popup.show(field, at.getMinX(), at.getMaxY() + 1);
-            // It has a scene of its own: it takes over the style sheet from the window, but not that it is dark.
-            list.getStyleClass().remove("dark");
-            if (field.getScene().getRoot().getStyleClass().contains("dark")) {
-                list.getStyleClass().add("dark");
-            }
         }
     }
 

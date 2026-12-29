@@ -632,82 +632,60 @@ public class WindowTrial {
         run(() -> window.dark(false));
     }
 
-    /** Opened from a menu, a window comes after the menu has closed: else Windows puts the main window before it. */
+    /** With the keys as they come to the field. No window is opened for it: on a Mac without a screen that ended the whole process. */
     @Test
-    public void aWindowOpenedFromAMenuWaitsForTheMenu() {
-        Stage opened = get(() -> {
-            Stage made = new Stage();
-            made.setScene(new Scene(new javafx.scene.layout.Pane(), 200, 100));
-            Window.inFront(made, true);
-            assertFalse("the menu is still there", made.isShowing());
+    public void aSuggestionIsChosenWithTheArrows() {
+        TextField field = get(() -> new TextField());
+        javafx.scene.layout.VBox root = get(() -> new javafx.scene.layout.VBox(field));
+        String style = Window.class.getResource("style.css").toExternalForm();
+        Suggest suggest = get(() -> {
+            new Scene(root, 400, 300).getStylesheets().add(style);
+            Suggest made = new Suggest(field, typed -> List.of(new de.schliweb.carrier.core.Address("Anna", "anna@example.org"),
+                    new de.schliweb.carrier.core.Address("Karl", "karl@example.org")));
+            new Scene(new javafx.scene.layout.VBox(made.list), 400, 300).getStylesheets().add(style); // else it gets it when it opens
+            field.setText("ex");
+            field.positionCaret(2);
+            made.look();
             return made;
         });
-        assertTrue(get(opened::isShowing));
+        press(field, KeyCode.DOWN);
+        assertEquals("not while the list is closed", -1, (int) get(() -> suggest.list.getSelectionModel().getSelectedIndex()));
+        run(() -> suggest.isOpen = () -> true);
+        press(field, KeyCode.DOWN);
+        assertEquals("the first", 0, (int) get(() -> suggest.list.getSelectionModel().getSelectedIndex()));
+        press(field, KeyCode.DOWN);
+        assertEquals("the second", 1, (int) get(() -> suggest.list.getSelectionModel().getSelectedIndex()));
+        // and it is to be seen which one, with nothing cut off
+        assertEquals(List.of("Karl <karl@example.org>"), marked(suggest, "#2f6fab"));
+        if (System.getProperty("trial") != null) {
+            picture("suggest", get(() -> suggest.list.snapshot(null, null)));
+        }
         run(() -> {
-            Window.inFront(opened, false);
-            opened.close();
+            root.getStyleClass().add("dark");
+            suggest.look();
         });
-        run(() -> { });
-        assertFalse("what was closed stays closed", get(opened::isShowing));
+        press(field, KeyCode.DOWN);
+        assertEquals("dark as well", List.of("Anna <anna@example.org>"), marked(suggest, "#8ab8e6"));
+        if (System.getProperty("trial") != null) {
+            picture("suggest-dark", get(() -> suggest.list.snapshot(null, null)));
+        }
+        press(field, KeyCode.DOWN);
+        press(field, KeyCode.UP);
+        press(field, KeyCode.ENTER);
+        assertEquals("Anna <anna@example.org>, ", get(field::getText));
     }
 
-    /** With the keys as they come: through the window, past the list that is open below the field. */
-    @Test
-    public void aSuggestionIsChosenWithTheArrows() throws Exception {
-        TextField field = get(() -> new TextField());
-        Stage stage = get(() -> {
-            Stage made = new Stage();
-            Scene scene = new Scene(new javafx.scene.layout.VBox(field, new TextField()), 400, 300);
-            scene.getStylesheets().add(Window.class.getResource("style.css").toExternalForm());
-            made.setScene(scene);
-            made.show();
-            made.requestFocus();
-            field.requestFocus();
-            return made;
+    /** The lines of the list that have this colour. */
+    private static List<String> marked(Suggest suggest, String colour) {
+        return get(() -> {
+            suggest.list.getScene().getRoot().applyCss();
+            suggest.list.getScene().getRoot().layout();
+            assertTrue("nothing to scroll", suggest.list.lookupAll(".scroll-bar").stream().noneMatch(Node::isVisible));
+            return suggest.list.lookupAll(".list-cell").stream().map(javafx.scene.control.ListCell.class::cast)
+                    .filter(one -> one.getBackground() != null && one.getBackground().getFills().stream()
+                            .anyMatch(fill -> javafx.scene.paint.Color.web(colour).equals(fill.getFill())))
+                    .map(one -> one.getText()).toList();
         });
-        try {
-            Suggest suggest = get(() -> new Suggest(field, typed -> List.of(new de.schliweb.carrier.core.Address("Anna", "anna@example.org"),
-                    new de.schliweb.carrier.core.Address("Karl", "karl@example.org"))));
-            run(() -> {
-                field.setText("ex");
-                field.positionCaret(2);
-                suggest.look();
-            });
-            idleFx();
-            press(field, KeyCode.DOWN);
-            assertEquals("the first", 0, (int) get(() -> suggest.list.getSelectionModel().getSelectedIndex()));
-            press(field, KeyCode.DOWN);
-            assertEquals("the second", 1, (int) get(() -> suggest.list.getSelectionModel().getSelectedIndex()));
-            if (System.getProperty("trial") != null) {
-                picture("suggest", get(() -> suggest.list.getScene().snapshot(null)));
-            }
-            // and it is to be seen which one, with nothing cut off
-            run(() -> {
-                suggest.list.applyCss();
-                suggest.list.layout();
-            });
-            assertEquals(List.of("Karl <karl@example.org>"), get(() -> suggest.list.lookupAll(".list-cell").stream()
-                    .map(javafx.scene.control.ListCell.class::cast).filter(one -> one.isSelected() && one.getBackground() != null
-                            && one.getBackground().getFills().stream().anyMatch(fill -> javafx.scene.paint.Color.web("#2f6fab").equals(fill.getFill())))
-                    .map(one -> one.getText()).toList()));
-            assertTrue(get(() -> suggest.list.lookupAll(".scroll-bar").stream().noneMatch(Node::isVisible)));
-            press(field, KeyCode.UP);
-            assertEquals("the first again", 0, (int) get(() -> suggest.list.getSelectionModel().getSelectedIndex()));
-            press(field, KeyCode.ENTER);
-            assertEquals("Anna <anna@example.org>, ", get(field::getText));
-            if (System.getProperty("trial") != null) {
-                run(() -> {
-                    stage.getScene().getRoot().getStyleClass().add("dark");
-                    field.setText("ex");
-                    field.positionCaret(2);
-                    suggest.look();
-                });
-                press(field, KeyCode.DOWN);
-                picture("suggest-dark", get(() -> suggest.list.getScene().snapshot(null)));
-            }
-        } finally {
-            run(stage::close);
-        }
     }
 
     private static void idleFx() {
