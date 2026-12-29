@@ -62,9 +62,14 @@ final class Writing {
         /** Whether what is sent from this address can be signed and encrypted: there is a key of one's own for it. */
         boolean canSeal(String address);
 
-        /** The addresses this can be written from; more than one where the account has several. */
+        /** The addresses this can be written from: where it is no answer, those of all accounts. The one chosen decides which account sends. */
         default List<Address> senders() {
             return List.of();
+        }
+
+        /** What is put under a letter from this address; may be empty. */
+        default String signature(Address from) {
+            return "";
         }
 
         /** Those of a draft there is no key for. */
@@ -135,7 +140,9 @@ final class Writing {
     private boolean isUnsure;
     private final List<Draft.File> files = new ArrayList<>();
     /** The same however often it is tried: many servers then notice a letter that comes twice. */
-    private final String id;
+    private volatile String id;
+    /** What stood below the signature at the beginning. */
+    private final String quoted;
     private boolean isSending;
     private int loading;
     private final List<String> missing = new ArrayList<>();
@@ -154,6 +161,7 @@ final class Writing {
         this.dialogs = dialogs.apply(stage);
         id = before == null ? Draft.newId(begun.from()) : before;
         isChanged = before != null;
+        quoted = before == null ? de.schliweb.carrier.core.Senders.quoted(begun.text(), office.signature(begun.from())) : "";
         keepSoon.setOnFinished(e -> keep(this.isUnsure));
         head.setHgap(10);
         head.setVgap(6);
@@ -171,6 +179,15 @@ final class Writing {
             choice.valueProperty().addListener((it, was, is) -> {
                 if (is != null) {
                     from = is;
+                    String signed = de.schliweb.carrier.core.Senders.resigned(text.getText(), office.signature(was), office.signature(is), quoted);
+                    if (!signed.equals(text.getText())) {
+                        int caret = Math.min(text.getCaretPosition(), signed.length());
+                        text.replaceText(0, text.getLength(), signed); // so that it can be undone
+                        text.positionCaret(caret);
+                    }
+                    if (!this.isUnsure) {
+                        id = Draft.newId(is); // it names the domain, and the one before is nobody's business
+                    }
                     changed();
                     ownKey();
                 }
@@ -395,6 +412,10 @@ final class Writing {
 
     /** The address this is written from. */
     private Address from;
+
+    Address from() {
+        return from;
+    }
 
     /** Signing and encrypting are offered where there is a key of one's own for the address this is written from. */
     private void ownKey() {

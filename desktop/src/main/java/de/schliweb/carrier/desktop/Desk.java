@@ -336,6 +336,17 @@ final class Desk implements AutoCloseable {
         return drafts;
     }
 
+    /** The account new letters come from where none is shown: the one chosen for that, else the first. There has to be one. */
+    Collector usual() {
+        Collector chosen = collector(settings.getProperty("usual", ""));
+        return chosen == null ? collectors().get(0) : chosen;
+    }
+
+    synchronized void setUsual(String id) throws IOException {
+        settings.setProperty("usual", id);
+        Files.write(folder.resolve("settings.properties"), settings);
+    }
+
     /** In which order the lists are shown. */
     de.schliweb.carrier.core.Order order() {
         return de.schliweb.carrier.core.Order.of(settings.getProperty("order"));

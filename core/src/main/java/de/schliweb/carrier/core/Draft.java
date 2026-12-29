@@ -188,7 +188,7 @@ public record Draft(Address from, List<Address> to, List<Address> cc, List<Addre
 
     /** With the signature under what will be written, and before what is quoted. */
     public Draft signed(String signature) {
-        return signature.isBlank() ? this : new Draft(from, to, cc, bcc, subject, "\n\n-- \n" + signature.strip() + "\n" + text,
+        return signature.isBlank() ? this : new Draft(from, to, cc, bcc, subject, Senders.block(signature) + text,
                 answered, references, files, isSigned, isEncrypted);
     }
 

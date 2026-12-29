@@ -60,9 +60,14 @@ final class Writing {
         /** Whether there is an OpenPGP key of one's own for the address this is written from. Not on the screen's thread. */
         boolean canSeal(String address);
 
-        /** The addresses this can be written from; more than one where the account has several. */
+        /** The addresses this can be written from: where it is no answer, those of all accounts. The one chosen decides which account sends. */
         default List<Address> senders() {
             return List.of();
+        }
+
+        /** What is put under a letter from this address; may be empty. */
+        default String signature(Address from) {
+            return "";
         }
 
         /** Those of a draft there is no key for. */
@@ -175,12 +180,24 @@ final class Writing {
 
     /** Several addresses: written from the one that was written to, or from another. */
     private void chooseFrom(TextView shown, List<Address> senders) {
+        if (!isEnabled) {
+            return; // it is on its way
+        }
         Sheet sheet = new Sheet(screen, screen.getString(R.string.write_from));
         for (int i = 0; i < senders.size(); i++) {
             Address one = senders.get(i);
             sheet.button("from-" + i, one.toString(), () -> {
-                if (one != from) {
+                if (one != from && isEnabled) {
+                    String signed = de.schliweb.carrier.core.Senders.resigned(text.getText().toString(), office.signature(from), office.signature(one), quoted);
                     from = one;
+                    if (!signed.contentEquals(text.getText())) {
+                        int caret = Math.min(Math.max(text.getSelectionStart(), 0), signed.length());
+                        text.getText().replace(0, text.length(), signed);
+                        text.setSelection(Math.min(caret, text.length()));
+                    }
+                    if (!isUnsure) {
+                        id = Draft.newId(one); // it names the domain, and the one before is nobody's business
+                    }
                     shown.setText(screen.getString(R.string.write_from) + ": " + one + " \u25be");
                     canSeal = null;
                     changed();
@@ -310,7 +327,9 @@ final class Writing {
     private boolean isUnsure;
     private final List<Draft.File> files = new ArrayList<>();
     /** The same however often it is tried: many servers then notice a letter that comes twice. */
-    private final String id;
+    private volatile String id;
+    /** What stood below the signature at the beginning. */
+    private final String quoted;
     private boolean isSending;
     /** The letter is on its way to the server: the button to send is the one to stop it. */
     private boolean isOnItsWay;
@@ -336,6 +355,7 @@ final class Writing {
         from = senders.size() < 2 ? begun.from()
                 : senders.stream().filter(one -> one.address().equalsIgnoreCase(begun.from().address())).findFirst().orElse(senders.get(0));
         isChanged = before != null;
+        quoted = before == null ? de.schliweb.carrier.core.Senders.quoted(begun.text(), office.signature(begun.from())) : "";
         isSigned = begun.isSigned();
         isEncrypted = begun.isEncrypted();
 

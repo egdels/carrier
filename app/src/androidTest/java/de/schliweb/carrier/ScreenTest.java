@@ -608,6 +608,75 @@ public class ScreenTest {
         assertEquals(List.of("verein@example.org", "e.muster@example.net"), Carrier.desk(app).collectors().get(0).account().sender().others());
     }
 
+    /** A new letter may come from any account; the address chosen decides whose server, copy, draft and signature it is. */
+    @Test
+    public void aLetterIsWrittenFromTheAccountChosen() throws Exception {
+        try (Post other = new Post()) {
+            post.box("Sent", "\\Sent");
+            other.box("Sent", "\\Sent");
+            other.put("INBOX", "From: b@example.org\nTo: verein@example.net\nSubject: Neu im Verein\n\nx", "\\Seen", java.time.Instant.now().plusSeconds(60));
+            Carrier.desk(app).put(withSender(), Post.PASSWORD);
+            String club = Desk.newId();
+            Carrier.desk(app).put(new Account(club, "Verein", "localhost", other.port(), Post.USER, other.fingerprint()).withSender(
+                    new Account.Sender("Der Verein", "verein@example.net", "localhost", office.port(), post.fingerprint(), "Der Vorstand")), Post.PASSWORD);
+            start();
+            until("listed", () -> rows() == 54);
+            click("write");
+            until("writing", () -> view0("send") != null);
+            assertTrue("the first is the usual one", text("from").contains("<erika@example.org>"));
+            type("text", "Hallo" + text("text"));
+            click("from");
+            press("from-1");
+            until("chosen", () -> text("from").contains("<verein@example.net>"));
+            assertEquals("Hallo\n\n-- \nDer Vorstand\n", text("text"));
+            type("to", "karl@example.org");
+            type("subject", "Vom Verein");
+            until("kept as the other account's", () -> {
+                try {
+                    List<de.schliweb.carrier.core.Drafts.Kept> all = Carrier.desk(app).drafts().all();
+                    return all.size() == 1 && all.get(0).account().equals(club) && all.get(0).id().endsWith("@example.net>");
+                } catch (java.io.IOException e) {
+                    throw new AssertionError(e);
+                }
+            });
+            click("send");
+            until("taken", () -> office.taken.size() == 1);
+            until("kept there", () -> other.box("Sent").letters.size() == 1);
+            assertEquals(0, post.box("Sent").letters.size());
+            assertEquals("verein@example.net", office.taken.get(0).from());
+            String raw = raw(office.taken.get(0).raw());
+            assertFalse("nothing of the other account", raw.toLowerCase(java.util.Locale.ROOT).contains("erika"));
+            assertTrue(raw, java.util.regex.Pattern.compile("(?i)message-id: <[^>]*@example\\.net>").matcher(raw).find());
+
+            // the usual account is another one, whichever letter was read last
+            until("the list", () -> view0("write") != null && view0("write").isShown());
+            click("title");
+            press("folder-Verein/INBOX");
+            until("one mailbox", () -> rows() == 1);
+            click("menu");
+            until("the menu", () -> Asking.last() != null && Asking.last().getListView() != null);
+            by.runOnMainSync(() -> Asking.last().getListView().performItemClick(null, 1, 1));
+            until("the account", () -> Asking.last() != null && Asking.last().getListView() != null && Asking.last().getListView().getCount() == 5);
+            assertEquals(app.getString(R.string.account_usual), onMain(() -> Asking.last().getListView().getItemAtPosition(4).toString()));
+            by.runOnMainSync(() -> Asking.last().getListView().performItemClick(null, 4, 4));
+            until("chosen", () -> Carrier.usual(app).equals(club));
+            click("title");
+            press("folder-Erika/INBOX");
+            until("the other mailbox", () -> rows() == 53);
+            click("write");
+            until("writing", () -> view0("send") != null && view0("send").isShown());
+            assertTrue("in the folder of an account it is that one", text("from").contains("<erika@example.org>"));
+            click("back");
+            until("the list", () -> view0("write") != null && view0("write").isShown());
+            click("title");
+            press("folder-all");
+            until("both", () -> rows() == 54);
+            click("write");
+            until("writing", () -> view0("send") != null && view0("send").isShown());
+            assertTrue(text("from"), text("from").contains("<verein@example.net>"));
+        }
+    }
+
     /** An answer goes to who wrote, quotes the letter and marks it; without a folder for sent ones that is asked about. */
     @Test
     public void anAnswerMarksTheLetterAndTheCopyIsAskedAbout() throws Exception {

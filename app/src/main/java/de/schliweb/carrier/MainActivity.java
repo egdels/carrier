@@ -36,6 +36,7 @@ import de.schliweb.carrier.core.Entry;
 import de.schliweb.carrier.core.Folded;
 import de.schliweb.carrier.core.Letter;
 import de.schliweb.carrier.core.Links;
+import de.schliweb.carrier.core.Senders;
 import de.schliweb.carrier.core.Setup;
 import de.schliweb.carrier.core.Shelf;
 import de.schliweb.carrier.core.Tls;
@@ -1219,10 +1220,27 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         new Asking(this).setTitle(R.string.privacy).setView(scroll).setPositiveButton(R.string.close, null).show();
     }
 
+    /** The account new letters come from where none is shown: the one chosen for that, else the first. There has to be one. */
+    private Collector usual() {
+        Collector chosen = desk.collector(Carrier.usual(this));
+        return chosen == null ? desk.collectors().get(0) : chosen;
+    }
+
     private void accountMenu(Account its) {
-        String[] names = {getString(R.string.account_change_menu), getString(R.string.sender_title), getString(R.string.account_remove_menu),
-                getString(R.string.notice_menu)};
-        new Asking(this).setTitle(its.name()).setItems(names, (dialog, which) -> {
+        List<String> names = new ArrayList<>(List.of(getString(R.string.account_change_menu), getString(R.string.sender_title),
+                getString(R.string.account_remove_menu), getString(R.string.notice_menu)));
+        if (desk.collectors().size() > 1) {
+            names.add(getString(its.id().equals(usual().account().id()) ? R.string.account_usual_is : R.string.account_usual));
+        }
+        new Asking(this).setTitle(its.name()).setItems(names.toArray(new String[0]), (dialog, which) -> {
+            if (which == 4) {
+                try {
+                    Carrier.setUsual(this, its.id());
+                } catch (IOException e) {
+                    fail(Ui.why(e));
+                }
+                return;
+            }
             if (which == 0) {
                 showForm(its, null);
                 return;
@@ -2014,7 +2032,23 @@ public final class MainActivity extends Activity implements Carrier.Listener {
 
         @Override
         public List<Address> senders() {
-            return account.sender() == null ? List.of() : account.sender().addresses().stream().map(account.sender()::from).toList();
+            return Senders.of(account, all());
+        }
+
+        @Override
+        public String signature(Address from) {
+            Account whose = whose(from);
+            return whose.sender() == null ? "" : whose.sender().signature();
+        }
+
+        /** An answer comes from the account the letter is in, and a draft on a server stays with that server. */
+        private List<Account> all() {
+            return answered.equals(Drafts.Spot.NONE) && replaced.equals(Drafts.Spot.NONE)
+                    ? from.collectors().stream().map(Collector::account).toList() : List.of();
+        }
+
+        private Account whose(Address sender) {
+            return Senders.account(sender, account, all());
         }
 
         @Override
@@ -2056,8 +2090,8 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         }
 
         /** The account may have been opened anew meanwhile. */
-        private Collector collector() throws IOException {
-            Collector collector = from.collector(account.id());
+        private Collector collector(Draft draft) throws IOException {
+            Collector collector = from.collector(whose(draft.from()).id());
             if (collector == null) {
                 throw new IOException(noAccount);
             }
@@ -2066,15 +2100,12 @@ public final class MainActivity extends Activity implements Carrier.Listener {
 
         @Override
         public void stop(String id) {
-            Collector collector = from.collector(account.id());
-            if (collector != null) {
-                collector.stopSending(id);
-            }
+            from.collectors().forEach(one -> one.stopSending(id)); // only one of them knows it
         }
 
         @Override
         public void send(Draft draft, String id) throws IOException {
-            Collector collector = collector();
+            Collector collector = collector(draft);
             try {
                 collector.send(draft, id);
             } catch (Collector.NoCopy e) {
@@ -2086,7 +2117,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
 
         @Override
         public void copy(Draft draft, String id) throws IOException {
-            collector().copy(draft, id);
+            collector(draft).copy(draft, id);
         }
 
         private void sent(Collector collector) {
@@ -2100,7 +2131,7 @@ public final class MainActivity extends Activity implements Carrier.Listener {
 
         @Override
         public void keep(Draft draft, String id, boolean wasSending) throws IOException {
-            from.drafts().save(new Drafts.Kept(key, account.id(), id, draft, answered, replaced, wasSending, System.currentTimeMillis()));
+            from.drafts().save(new Drafts.Kept(key, whose(draft.from()).id(), id, draft, answered, replaced, wasSending, System.currentTimeMillis()));
         }
 
         @Override
@@ -2110,13 +2141,13 @@ public final class MainActivity extends Activity implements Carrier.Listener {
 
         @Override
         public void toServer(Draft draft, String id) throws IOException {
-            collector().saveDraft(draft, id, replaced);
+            collector(draft).saveDraft(draft, id, replaced);
         }
     }
 
-    /** From the account that is shown. */
+    /** From the account that is shown; where the inboxes of all are shown, from the usual one. */
     private void writeTo(List<Address> to, String subject) {
-        Collector collector = collector();
+        Collector collector = isAll(desk.collectors()) ? usual() : collector();
         if (collector == null) {
             return;
         }

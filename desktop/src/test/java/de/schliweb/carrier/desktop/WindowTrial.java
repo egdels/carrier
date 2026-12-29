@@ -1117,6 +1117,94 @@ public class WindowTrial {
         }
     }
 
+    /** A new letter may come from any account; the address chosen decides whose server, copy, draft and signature it is. */
+    @Test
+    public void aLetterIsWrittenFromTheAccountChosen() throws Exception {
+        try (Post other = new Post()) {
+            post.put("INBOX", "From: a@example.org\nTo: erika@example.org\nSubject: Bei Erika\n\nx", "\\Seen", Instant.now().minusSeconds(100));
+            other.put("INBOX", "From: b@example.org\nTo: verein@example.net\nSubject: Im Verein\n\nx", "\\Seen", Instant.now());
+            post.box("Sent", "\\Sent");
+            other.box("Sent", "\\Sent");
+            String club = Desk.newId();
+            try (Desk desk = new Desk(data, secrets, new Desk.Listener() {
+                @Override
+                public void changed(String account) {}
+
+                @Override
+                public void state(String account, de.schliweb.carrier.core.Collector.State state) {}
+            })) {
+                Account a = post.account();
+                desk.put(new Account(Desk.newId(), "Erika", a.host(), a.port(), a.user(), a.pin()).withSender(
+                        new Account.Sender("Erika Müller", "erika@example.org", "localhost", office.port(), a.pin(), "Erika")), Post.PASSWORD);
+                Account b = other.account();
+                desk.put(new Account(club, "Verein", b.host(), b.port(), b.user(), b.pin()).withSender(
+                        new Account.Sender("Der Verein", "verein@example.net", "localhost", office.port(), a.pin(), "Der Vorstand")), Post.PASSWORD);
+            }
+            start();
+            upToDate();
+            until("listed", () -> get(() -> window.list.getItems().size()) == 2);
+            run(window.write::fire);
+            Writing letter = writing();
+            javafx.scene.control.ChoiceBox<de.schliweb.carrier.core.Address> from = from(letter);
+            assertEquals("the first is the usual one", "erika@example.org", get(() -> from.getValue().address()));
+            assertEquals(2, (int) get(() -> from.getItems().size()));
+            run(() -> {
+                letter.text.insertText(0, "Hallo");
+                letter.to.setText("karl@example.org");
+                letter.subject.setText("Vom Verein");
+                from.setValue(from.getItems().get(1));
+            });
+            assertEquals("Hallo\n\n-- \nDer Vorstand\n", get(letter.text::getText));
+            assertNull(get(() -> letter.keep(false)).get());
+            assertEquals("the draft is the other account's", club, window.desk.drafts().all().get(0).account());
+            assertTrue(window.desk.drafts().all().get(0).id().endsWith("@example.net>"));
+            picture("from-accounts", letter);
+            run(letter.send::fire);
+            sent(1);
+            until("kept", () -> other.box("Sent").letters.size() == 1);
+            assertEquals(0, post.box("Sent").letters.size());
+            assertEquals("verein@example.net", office.taken.get(0).from());
+            String raw = new String(office.taken.get(0).raw(), StandardCharsets.UTF_8);
+            assertFalse("nothing of the other account", raw.contains("example.org>\r\nTo") || raw.toLowerCase(java.util.Locale.ROOT).contains("erika"));
+            assertTrue(raw, java.util.regex.Pattern.compile("(?i)message-id: <[^>]*@example\\.net>").matcher(raw).find());
+
+            // the usual account is another one, and that is kept
+            run(() -> item("Verein", "Standardkonto für neue Mails").fire());
+            until("chosen", () -> get(() -> ((javafx.scene.control.CheckMenuItem) item("Verein", "Standardkonto für neue Mails")).isSelected()));
+            assertFalse(get(() -> ((javafx.scene.control.CheckMenuItem) item("Erika", "Standardkonto für neue Mails")).isSelected()));
+            start();
+            upToDate();
+            until("listed", () -> get(() -> window.list.getItems().size()) == 2);
+            writings.clear();
+            run(window.write::fire);
+            assertEquals("verein@example.net", get(() -> from(writing()).getValue().address()));
+            // in the folder of an account it is that one
+            writings.clear();
+            run(() -> window.places.getSelectionModel().select(window.places.getRoot().getChildren().stream()
+                    .filter(one -> one.getValue().name().equals("Erika")).findFirst().orElseThrow().getChildren().get(0)));
+            idle();
+            run(window.write::fire);
+            assertEquals("erika@example.org", get(() -> from(writing()).getValue().address()));
+            // and an answer comes from the account the letter is in, without a choice
+            writings.clear();
+            until("one mailbox", () -> get(() -> window.list.getItems().size()) == 1);
+            select(0);
+            run(() -> window.paper.answer.fire());
+            assertNull(from(writing()));
+            assertTrue(get(() -> writing().text.getText()).contains("Erika"));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static javafx.scene.control.ChoiceBox<de.schliweb.carrier.core.Address> from(Writing letter) {
+        return (javafx.scene.control.ChoiceBox<de.schliweb.carrier.core.Address>) get(() -> letter.stage.getScene().lookup("#from"));
+    }
+
+    private javafx.scene.control.MenuItem item(String account, String name) {
+        return window.accounts.getItems().stream().filter(one -> account.equals(one.getText())).map(one -> (javafx.scene.control.Menu) one)
+                .flatMap(one -> one.getItems().stream()).filter(one -> name.equals(one.getText())).findFirst().orElseThrow();
+    }
+
     /** The list is shown in the order chosen above it, and that is kept. */
     @Test
     public void theListIsShownInTheOrderChosen() throws Exception {

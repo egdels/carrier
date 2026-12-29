@@ -176,6 +176,19 @@ final class Carrier {
         }
     }
 
+    /** Which account new letters come from where none is shown; empty if none was chosen. */
+    static String usual(Context context) {
+        try {
+            return setting(context, "usual");
+        } catch (IOException | RuntimeException e) {
+            return "";
+        }
+    }
+
+    static void setUsual(Context context, String id) throws IOException {
+        set(context, "usual", id);
+    }
+
     /** In which order the lists are shown. */
     static de.schliweb.carrier.core.Order order(Context context) {
         try {

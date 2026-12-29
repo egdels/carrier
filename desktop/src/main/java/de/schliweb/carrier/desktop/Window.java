@@ -15,6 +15,7 @@ import de.schliweb.carrier.core.Drafts.Spot;
 import de.schliweb.carrier.core.Entry;
 import de.schliweb.carrier.core.Folded;
 import de.schliweb.carrier.core.Letter;
+import de.schliweb.carrier.core.Senders;
 import de.schliweb.carrier.core.Shelf;
 import de.schliweb.carrier.core.Tls;
 import java.io.File;
@@ -128,7 +129,7 @@ final class Window {
 
     /** Only what is shown of a letter left behind; the letter itself, with all its files, is read when it is taken up. */
     private record Unsent(String key, String account, String subject, boolean wasSending, long time, boolean isOld) {}
-    private record Open(String account, Spot replaced, Writing writing) {}
+    private record Open(java.util.function.Supplier<String> account, Spot replaced, Writing writing) {}
 
     /** By their names here. */
     private final Map<String, Open> open = new java.util.LinkedHashMap<>();
@@ -725,7 +726,17 @@ final class Window {
         MenuItem folder = new MenuItem(text("folder.new.menu"));
         folder.setOnAction(e -> dialogs.folder(collector.account()).ifPresent(name -> work(changes, () -> collector.makeFolder(name),
                 (made, problem) -> changed(List.of(), problem, "folder.new.failed"))));
-        return List.of(change, sender, folder, gone);
+        List<MenuItem> items = new ArrayList<>(List.of(change, sender, folder, gone));
+        if (desk.collectors().size() > 1) {
+            var usual = new javafx.scene.control.CheckMenuItem(text("account.usual"));
+            usual.setSelected(collector.account().id().equals(desk.usual().account().id()));
+            usual.setOnAction(e -> work(lists, () -> {
+                desk.setUsual(collector.account().id());
+                return null;
+            }, (nothing, problem) -> accountsChanged(problem)));
+            items.add(2, usual);
+        }
+        return items;
     }
 
     private void newAccount(boolean isFirst) {
@@ -744,7 +755,7 @@ final class Window {
     }
 
     private void removeAccount(Account account) {
-        if (open.values().stream().anyMatch(one -> one.account().equals(account.id()))) {
+        if (open.values().stream().anyMatch(one -> one.account().get().equals(account.id()))) {
             dialogs.message(text("account.remove"), text("account.writing", account.name()));
             return;
         }
@@ -1693,11 +1704,15 @@ final class Window {
                 .flatMap(one -> one.addresses().stream()).toList();
         List<Shelf> shelves = desk.collectors().stream().map(Collector::shelf).toList();
         work(lists, () -> new Contacts(shelves, own), (made, problem) -> contacts = made);
+        // An answer comes from the account the letter is in, and a draft on a server stays with that server.
+        boolean isFree = answered.equals(Spot.NONE) && replaced.equals(Spot.NONE);
+        java.util.function.Supplier<List<Account>> all = () -> isFree && desk != null ? desk.collectors().stream().map(Collector::account).toList() : List.of();
+        java.util.function.Function<Address, Account> whose = from -> Senders.account(from, account, all.get());
         Writing writing = new Writing(begin.apply(account), kept == null ? null : kept.id(), kept != null && kept.wasSending(),
                 new Writing.Office() {
             /** The account may have been opened anew meanwhile. */
-            private Collector collector() throws IOException {
-                Collector collector = desk.collector(account.id());
+            private Collector collector(Draft draft) throws IOException {
+                Collector collector = desk.collector(whose.apply(draft.from()).id());
                 if (collector == null) {
                     throw new IOException(text("write.noaccount"));
                 }
@@ -1706,7 +1721,7 @@ final class Window {
 
             @Override
             public void send(Draft draft, String id) throws IOException {
-                Collector collector = collector();
+                Collector collector = collector(draft);
                 try {
                     collector.send(draft, id);
                 } catch (Collector.NoCopy e) {
@@ -1718,9 +1733,8 @@ final class Window {
 
             @Override
             public void stop(String id) {
-                Collector collector = desk == null ? null : desk.collector(account.id());
-                if (collector != null) {
-                    collector.stopSending(id);
+                if (desk != null) {
+                    desk.collectors().forEach(one -> one.stopSending(id)); // only one of them knows it
                 }
             }
 
@@ -1728,7 +1742,7 @@ final class Window {
 
             @Override
             public void copy(Draft draft, String id) throws IOException {
-                collector().copy(draft, id);
+                collector(draft).copy(draft, id);
             }
 
             private void sent(Collector collector) {
@@ -1748,7 +1762,7 @@ final class Window {
 
             @Override
             public void keep(Draft draft, String id, boolean wasSending) throws IOException {
-                desk.drafts().save(new Drafts.Kept(key, account.id(), id, draft, answered, replaced, wasSending, System.currentTimeMillis()));
+                desk.drafts().save(new Drafts.Kept(key, whose.apply(draft.from()).id(), id, draft, answered, replaced, wasSending, System.currentTimeMillis()));
             }
 
             @Override
@@ -1758,7 +1772,7 @@ final class Window {
 
             @Override
             public void toServer(Draft draft, String id) throws IOException {
-                collector().saveDraft(draft, id, replaced);
+                collector(draft).saveDraft(draft, id, replaced);
                 isDone = true;
             }
 
@@ -1774,7 +1788,12 @@ final class Window {
 
             @Override
             public List<Address> senders() {
-                return account.sender().addresses().stream().map(account.sender()::from).toList();
+                return Senders.of(account, all.get());
+            }
+
+            @Override
+            public String signature(Address from) {
+                return whose.apply(from).sender().signature();
             }
 
             @Override
@@ -1807,7 +1826,7 @@ final class Window {
                 }
             }
         }, dialogsFor, root.getStyleClass().contains("dark"));
-        open.put(key, new Open(account.id(), replaced, writing));
+        open.put(key, new Open(() -> whose.apply(writing.from()).id(), replaced, writing));
         showWriting.accept(writing);
         then.accept(writing);
     }
@@ -1858,13 +1877,13 @@ final class Window {
         }
     }
 
-    /** From the account whose folder is shown. */
+    /** From the account whose folder is shown; where the inboxes of all are shown, from the usual one. */
     private void writeTo(List<Address> to, String subject) {
         if (desk == null || desk.collectors().isEmpty()) {
             return;
         }
         Collector collector = place() == null ? null : desk.collector(place().account());
-        write((collector == null ? desk.collectors().get(0) : collector).account(), Spot.NONE, Spot.NONE, null, account -> new Draft(account.sender().from(), to,
+        write((collector == null ? desk.usual() : collector).account(), Spot.NONE, Spot.NONE, null, account -> new Draft(account.sender().from(), to,
                 List.of(), List.of(), subject, "", "", List.of(), List.of()).signed(account.sender().signature()), writing -> { });
     }
 
