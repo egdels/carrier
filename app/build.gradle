@@ -74,7 +74,7 @@ tasks.withType(JavaCompile).configureEach {
     options.compilerArgs += ['-Xlint:all', '-Werror']
 }
 
-// The license goes along, as it asks for.
+// The license goes along, as it asks for, and what the app does with data, to be read in it.
 abstract class CopyLicense extends DefaultTask {
     @InputFiles
     abstract ConfigurableFileCollection getTexts()
@@ -95,7 +95,7 @@ abstract class CopyLicense extends DefaultTask {
 }
 androidComponents.onVariants(androidComponents.selector().all()) { variant ->
     def copy = tasks.register("copy${variant.name.capitalize()}License", CopyLicense) {
-        texts.from(rootProject.file('LICENSE'))
+        texts.from(rootProject.file('LICENSE'), rootProject.file('PRIVACY.de.md'), rootProject.file('PRIVACY.en.md'))
     }
     variant.sources.assets.addGeneratedSourceDirectory(copy) { it.target }
 }

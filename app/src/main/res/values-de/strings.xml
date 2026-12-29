@@ -252,8 +252,10 @@
     <string name="menu">Menü</string>
     <string name="menu_account">Konto „%1$s“ …</string>
     <string name="about_menu">Über Carrier</string>
+    <string name="privacy">Datenschutzerklärung</string>
+    <string name="privacy_file">PRIVACY.de.md</string>
     <string name="about_version">Carrier %1$s</string>
-    <string name="about_words">Carrier holt die Mails Ihres eigenen IMAP-Servers und bewahrt sie verschlüsselt auf diesem Gerät auf. Es spricht mit niemandem außer den Servern, die Sie eingetragen haben: keine Werbung, keine Statistik, keine Fehlerberichte. Bilder und andere Inhalte aus dem Netz werden nie geladen. Kennwörter liegen im Schlüsselspeicher des Geräts.\n\nCarrier ist freie Software unter der folgenden Lizenz.</string>
+    <string name="about_words">Carrier holt die Mails Ihres eigenen IMAP-Servers und bewahrt sie verschlüsselt auf diesem Gerät auf. Es spricht nur mit Ihrem Mailserver und fragt beim Einrichten die Domain Ihrer Adresse nach ihren Servern und beim Verschlüsseln die Domain des Empfängers nach seinem Schlüssel: keine Werbung, keine Statistik, keine Fehlerberichte. Bilder und andere Inhalte aus dem Netz werden nie geladen. Kennwörter liegen im Schlüsselspeicher des Geräts.\n\nCarrier ist freie Software unter der folgenden Lizenz.</string>
     <string name="account_password_again">Bitte geben Sie das Kennwort erneut ein: Es wird mit dem Server geprüft, bevor das Konto geändert wird.</string>
     <string name="letter_save_named">Anhang %1$s speichern</string>
     <string name="write_detach_yes">Entfernen</string>

@@ -1181,7 +1181,42 @@ public final class MainActivity extends Activity implements Carrier.Listener {
         words.addView(licence, Ui.wide(this, 16));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(words);
-        new Asking(this).setTitle(R.string.about_menu).setView(scroll).setPositiveButton(R.string.close, null).show();
+        new Asking(this).setTitle(R.string.about_menu).setView(scroll).setPositiveButton(R.string.close, null)
+                .setNeutralButton(R.string.privacy, (dialog, button) -> privacy()).show();
+    }
+
+    /** What the app does with data: the same text that stands in the project, PRIVACY.*.md. */
+    private void privacy() {
+        LinearLayout words = Ui.column(this);
+        Ui.pad(words, 24);
+        try (java.io.InputStream in = getAssets().open(getString(R.string.privacy_file))) {
+            for (String part : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).split("\n+")) {
+                if (part.startsWith("# ") || part.isBlank()) {
+                    continue; // the title stands above
+                }
+                boolean isHeading = part.startsWith("## ");
+                String line = isHeading ? part.substring(3) : part.startsWith("- ") ? "• " + part.substring(2) : part;
+                android.text.SpannableStringBuilder shown = new android.text.SpannableStringBuilder();
+                String[] pieces = line.split("\\*\\*", -1); // every second one is bold
+                for (int i = 0; i < pieces.length; i++) {
+                    int start = shown.length();
+                    shown.append(pieces[i].replaceAll("[*`<>]", ""));
+                    if (i % 2 == 1 || isHeading) {
+                        shown.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start, shown.length(), 0);
+                    }
+                }
+                TextView view = Ui.text(this, shown, !isHeading);
+                view.setTextIsSelectable(true);
+                view.setAccessibilityHeading(isHeading);
+                words.addView(view, Ui.wide(this, isHeading ? 20 : 8));
+            }
+        } catch (IOException e) {
+            words.addView(Ui.text(this, Ui.why(e), true), Ui.wide());
+        }
+        words.setTag("privacy");
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(words);
+        new Asking(this).setTitle(R.string.privacy).setView(scroll).setPositiveButton(R.string.close, null).show();
     }
 
     private void accountMenu(Account its) {

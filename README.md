@@ -130,6 +130,10 @@ in `fastlane/metadata/android`.
 
 See [ANDROID.md](ANDROID.md) for what is different there.
 
+## Privacy
+
+What the apps do with data: [PRIVACY.en.md](PRIVACY.en.md), [auf Deutsch](PRIVACY.de.md).
+
 ## License
 
 [GPL-3.0](LICENSE)

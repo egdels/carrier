@@ -277,6 +277,12 @@ public class ScreenTest {
         by.runOnMainSync(() -> collect(Asking.last().getWindow().getDecorView(), words));
         assertTrue(words.toString().contains(app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName));
         assertTrue("the licence", words.toString().contains("Apache") || words.toString().contains("MIT") || words.toString().contains("GNU"));
+        by.runOnMainSync(() -> Asking.last().getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick());
+        until("privacy", () -> Asking.last() != null && Asking.last().getWindow().getDecorView().findViewWithTag("privacy") != null);
+        StringBuilder privacy = new StringBuilder();
+        by.runOnMainSync(() -> collect(Asking.last().getWindow().getDecorView(), privacy));
+        assertTrue(privacy.toString(), privacy.toString().contains("christian.kierdorf@schliweb.de") && privacy.toString().contains("Web Key Directory"));
+        assertFalse("no signs of how it is written", privacy.toString().contains("**") || privacy.toString().contains("##"));
         answer(android.content.DialogInterface.BUTTON_POSITIVE);
         assertEquals(app.getString(R.string.why_nohost), Ui.why(new java.net.UnknownHostException("imap.example.org")));
     }
