@@ -1136,7 +1136,7 @@ public class WindowTrial {
         run(() -> window.order.getItems().get(3).fire());
         until("by subject", () -> subjects.get().equals(List.of("Angebot", "Re: Angebot", "Österreich", "zebra")));
         run(() -> window.order.getItems().get(4).fire());
-        until("the largest first", () -> subjects.get().equals(List.of("Angebot", "Re: Angebot", "Österreich", "zebra")));
+        until("the largest first", () -> subjects.get().equals(List.of("Angebot", "Re: Angebot", "zebra", "Österreich"))); // not the order before: that would be found at once
         run(() -> window.order.getItems().get(1).fire());
         until("the oldest first", () -> subjects.get().equals(List.of("Re: Angebot", "zebra", "Angebot", "Österreich")));
         // a new letter comes where it belongs in this order, and the search keeps to it
